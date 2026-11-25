@@ -18,5 +18,33 @@ export async function workflow(db,action,input){
  if(!result.meta.changes)return {status:409,body:{error:'Job must be completed, linked to an approved quote and not already invoiced'}};
  return {status:201,body:{id}};
  }
+ if(action==='quote-recalculate'){
+ // Sums required items plus selected optional items; only draft quotes with at least one line item.
+ const sum="(SELECT coalesce(sum(CAST(round(li.quantity*li.unit_price_cents) AS INTEGER)),0) FROM quote_line_items li WHERE li.quote_id=quotes.id AND (li.optional=0 OR li.selected=1))";
+ const result=await db.prepare("UPDATE quotes SET total_cents="+sum+" WHERE id=? AND status='draft' AND EXISTS (SELECT 1 FROM quote_line_items li WHERE li.quote_id=quotes.id)").bind(sourceId).run();
+ if(!result.meta.changes)return {status:409,body:{error:'Quote must be a draft with at least one line item'}};
+ const row=await db.prepare('SELECT total_cents FROM quotes WHERE id=?').bind(sourceId).first();
+ return {status:200,body:{id:sourceId,total_cents:row?.total_cents??null}};
+ }
+ if(action==='record-payment'){
+ // Manual (cash/check/other) payments only. Stripe payments must come from verified webhooks.
+ const {amount_cents:amount,provider,key}=input;const reference=input.reference==null||input.reference===''?null:input.reference;
+ if(!Number.isSafeInteger(amount)||amount<=0)return {status:400,body:{error:'Payment amount must be a positive whole number of cents'}};
+ if(!['cash','check','other'].includes(provider))return {status:400,body:{error:'Provider must be cash, check or other'}};
+ if(typeof key!=='string'||!/^[A-Za-z0-9-]{8,100}$/.test(key))return {status:400,body:{error:'Idempotency key required'}};
+ if(reference!==null&&(typeof reference!=='string'||reference.length>200||!reference.trim()))return {status:400,body:{error:'Invalid reference'}};
+ const id='manual:'+key;
+ const paid="(SELECT coalesce(sum(p.amount_cents),0) FROM payments p WHERE p.invoice_id=i.id)";
+ // Batch runs as one transaction: insert only if the invoice is open and not overpaid, then derive status from the ledger.
+ const [insert]=await db.batch([
+ db.prepare("INSERT OR IGNORE INTO payments(id,invoice_id,amount_cents,provider,reference) SELECT ?,i.id,?,?,? FROM invoices i WHERE i.id=? AND i.status IN ('sent','partial') AND ?<=i.total_cents-"+paid).bind(id,amount,provider,reference,sourceId,amount),
+ db.prepare("UPDATE invoices SET status=CASE WHEN (SELECT sum(p.amount_cents) FROM payments p WHERE p.invoice_id=invoices.id)>=total_cents THEN 'paid' ELSE 'partial' END WHERE id=? AND status IN ('sent','partial') AND EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id=invoices.id)").bind(sourceId)
+ ]);
+ if(insert.meta.changes)return {status:201,body:{id}};
+ const prior=await db.prepare('SELECT invoice_id,amount_cents FROM payments WHERE id=?').bind(id).first();
+ if(prior&&prior.invoice_id===sourceId&&prior.amount_cents===amount)return {status:200,body:{id,duplicate:true}};
+ if(prior)return {status:409,body:{error:'Idempotency key already used for a different payment'}};
+ return {status:409,body:{error:'Invoice must be sent or partially paid, and the amount cannot exceed the balance'}};
+ }
  return {status:404,body:{error:'Unknown workflow'}};
 }

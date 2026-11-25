@@ -8,3 +8,6 @@ test('allow valid customer',()=>assert.deepEqual(validate('customers',{name:'Tes
 test('reject fake paid invoice',()=>assert.throws(()=>validate('invoices',{job_id:'x',total_cents:100,status:'paid'})));
 test('fail closed when password missing',async()=>assert.equal((await worker.fetch(new Request('https://example.test/'),{})).status,401));
 test('health endpoint',async()=>assert.equal((await worker.fetch(new Request('https://example.test/health'),{})).status,200));
+test('line item quantity must be positive',()=>assert.throws(()=>validate('quote_line_items',{quote_id:'q',description:'Load',quantity:0,unit_price_cents:100})));
+test('line item optional flag normalized',()=>assert.equal(validate('quote_line_items',{quote_id:'q',description:'Load',quantity:1,unit_price_cents:100,optional:true}).optional,1));
+test('line item flags cannot be cleared',()=>assert.throws(()=>validate('quote_line_items',{selected:null},true)));

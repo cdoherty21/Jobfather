@@ -2,9 +2,9 @@
 All items below are pending unless explicitly implemented and tested. Public Jobber documentation must be audited before claiming parity.
 
 - CRM, properties, leads, requests, online booking, custom fields, notes
-- Quotes, optional line items, signatures, deposits, follow-ups
+- Quotes: line items and optional items (implemented, owner-selected; customer selection pending), signatures, deposits, follow-ups
 - Jobs, recurring work, calendar, dispatch, routing, crew assignments, forms, checklists, photos
-- Invoices, recurring billing, Stripe checkout, verified webhooks, refunds, reconciliation
+- Invoices: manual payment ledger and status reconciliation (implemented); invoice line items, recurring billing, Stripe checkout, verified webhooks, refunds, reconciliation
 - QuickBooks OAuth, idempotent sync, mapping, retry queue, error log
 - Customer portal, approvals, secure links, receipts
 - Employee accounts, role checks, timesheets, GPS consent, audit log
