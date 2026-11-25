@@ -3,4 +3,8 @@ main = "src/worker.js"
 compatibility_date = "2026-01-01"
 workers_dev = false
 preview_urls = false
-# Add actual D1 binding after provisioning a separate development database.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+# Add D1 binding DB with actual database ID before running migrations.
