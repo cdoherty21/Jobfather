@@ -1,79 +1,654 @@
-const $=s=>document.querySelector(s), view=$('#view'), notice=$('#notice');
-const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100);
-function el(tag,text,parent){const x=document.createElement(tag);if(text!=null)x.textContent=text;if(parent)parent.append(x);return x;}
-async function api(path,method='GET',body){const r=await fetch('/api/'+path,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');return data;}
-const modules={
- customers:['name','email','phone'],
- properties:['customer_id','address'],
- requests:['customer_id','description','status'],
- quotes:['customer_id','property_id','total_cents','estimated_cost_cents','status'],
- jobs:['customer_id','quote_id','property_id','title','scheduled_start','scheduled_end','status'],
- invoices:['job_id','total_cents','status'],
- expenses:['job_id','category','amount_cents','weight_lb'],
- payments:['invoice_id','amount_cents','provider','reference','created_at']
+// Jobfather web client. Plain ES modules, no build step. All DOM text is set via textContent.
+const $ = s => document.querySelector(s);
+const view = $('#view');
+
+/* ---------- DOM helpers ---------- */
+function h(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k in node && k !== 'list') node[k] = v;
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid instanceof Node ? kid : String(kid));
+  return node;
+}
+const ICONS = {
+  home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  calendar: 'M7 3v3M17 3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
+  users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM22 19v-1a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.74',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+  quote: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6',
+  truck: 'M3 6h11v10H3zM14 9h4l3 3v4h-7M7.5 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM17.5 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
+  invoice: 'M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6M9 16h4',
+  card: 'M3 6h18v12H3zM3 10h18M7 15h3',
+  expense: 'M4 7h16v12H4zM4 7l2-3h12l2 3M16 13h2',
+  calc: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01',
+  plug: 'M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5',
+  plus: 'M12 5v14M5 12h14',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  x: 'M6 6l12 12M18 6 6 18',
+  left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', back: 'M19 12H5M12 19l-7-7 7-7',
+  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
+  mail: 'M4 5h16v14H4zM4 6l8 7 8-7',
+  pin: 'M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+  check: 'M5 12l5 5L20 7',
+  chevron: 'M6 9l6 6 6-6',
 };
-const readOnly=new Set(['payments']);
-const columns=t=>t==='invoices'?[...modules.invoices,'paid_cents']:modules[t];
-const statuses={requests:['new','reviewing','quoted','closed'],quotes:['draft','sent','approved','declined','expired'],jobs:['unscheduled','scheduled','in_progress','completed','cancelled'],invoices:['draft','sent','void']};
-const links={customer_id:'customers',property_id:'properties',quote_id:'quotes',job_id:'jobs'};
-const title=s=>s.replace(/_id$/,'').replace(/_cents$/,' ($)').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
-let current='dashboard',page=0,version=0;
-async function formFor(table,record,parent,refresh){
- const form=el('form',null,parent),controls={};
- for(const k of modules[table]){
- const label=el('label',title(k),form);let input;
- if(k==='status'||links[k]){input=el('select',null,label);el('option','Select…',input).value='';const items=k==='status'?statuses[table].map(s=>({id:s,name:s})):await api(links[k]+'?limit=100');for(const row of items){const opt=el('option',row.name||row.title||row.address||row.id,input);opt.value=row.id;}if(record&&links[k])input.disabled=true;}
- else{input=el('input',null,label);if(k.endsWith('_cents')||k==='weight_lb'){input.type='number';input.min='0';input.step=k.endsWith('_cents')?'0.01':'any';}else if(k.startsWith('scheduled_'))input.type='datetime-local';else if(k==='email')input.type='email';}
- let v=record?.[k];if(v!=null){if(k.endsWith('_cents'))v=v/100;if(k.startsWith('scheduled_')){const d=new Date(v);v=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}input.value=v;}
- controls[k]=input;
- }
- const save=el('button',record?'Save changes':'Create record',form);save.type='submit';
- form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;notice.textContent='';try{const body={};for(const [k,x] of Object.entries(controls)){if(x.disabled)continue;if(!x.value){if(record&&!['status'].includes(k)&&!k.endsWith('_cents'))body[k]=null;continue;}body[k]=k.endsWith('_cents')?Math.round(Number(x.value)*100):k==='weight_lb'?Number(x.value):k.startsWith('scheduled_')?new Date(x.value).toISOString():x.value;}await api(table+(record?'/'+record.id:''),record?'PATCH':'POST',body);notice.textContent='Saved.';await refresh();}catch(err){notice.textContent=err.message;}finally{save.disabled=false;}});
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'i'); svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', ICONS[name]); svg.append(p);
+  return svg;
 }
-async function records(table,root){const rows=await api(table+'?limit=50&offset='+page*50);const toolbar=el('div',null,root);toolbar.className='toolbar';const editor=el('div',null,root);const add=readOnly.has(table)?{}:el('button','New '+title(table).replace(/s$/,''),toolbar);add.onclick=()=>{editor.replaceChildren();formFor(table,null,editor,()=>render()).catch(e=>notice.textContent=e.message);};
- const wrap=el('div',null,root);wrap.className='panel table-wrap';const t=el('table',null,wrap),head=el('tr',null,el('thead',null,t));for(const k of columns(table))el('th',title(k),head);el('th','Action',head);const tb=el('tbody',null,t);
- for(const row of rows){const tr=el('tr',null,tb);for(const k of columns(table)){const v=row[k];const td=el('td',v==null?'—':k.endsWith('_cents')?money(v):k.startsWith('scheduled_')?new Date(v).toLocaleString():v,tr);if(k==='phone'&&v){td.replaceChildren();const a=el('a',v,td);a.href='tel:'+String(v).replace(/[^+0-9]/g,'');}}const actions=el('td',null,tr);const locked=readOnly.has(table)||(table==='invoices'&&['partial','paid'].includes(row.status));const edit=locked?{}:el('button','Edit',actions);edit.onclick=()=>{editor.replaceChildren();formFor(table,row,editor,()=>render()).catch(e=>notice.textContent=e.message);};if(table==='quotes'){const items=el('button','Line items',actions);items.onclick=()=>{editor.replaceChildren();lineItems(row,editor).catch(e=>notice.textContent=e.message);};}if(table==='invoices'&&['sent','partial'].includes(row.status)){const pay=el('button','Record payment',actions);pay.onclick=()=>{editor.replaceChildren();paymentForm(row,editor);};}if(table==='quotes'&&row.status==='approved'){const convert=el('button','Create job',actions);convert.onclick=()=>{editor.replaceChildren();const f=el('form',null,editor);const input=el('input',null,el('label','Job title',f));input.required=true;input.maxLength=200;el('button','Convert approved quote',f).type='submit';f.onsubmit=async e=>{e.preventDefault();try{await api('workflows/quote-to-job','POST',{id:row.id,title:input.value});notice.textContent='Job created.';current='jobs';page=0;await render();}catch(err){notice.textContent=err.message;}};};}if(table==='jobs'&&row.status==='completed'&&row.quote_id){const invoice=el('button','Create invoice',actions);invoice.onclick=async()=>{invoice.disabled=true;try{await api('workflows/job-to-invoice','POST',{id:row.id});notice.textContent='Draft invoice created.';current='invoices';page=0;await render();}catch(err){notice.textContent=err.message;}finally{invoice.disabled=false;}};}}
- if(!rows.length)el('p','No records on this page.',wrap);const prev=el('button','Previous',toolbar),next=el('button','Next',toolbar);prev.disabled=page===0;next.disabled=rows.length<50;prev.onclick=()=>{page--;render();};next.onclick=()=>{page++;render();};el('span','Page '+(page+1),toolbar);
+
+/* ---------- Formatting ---------- */
+const money = c => new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format((c || 0) / 100);
+const moneyShort = c => new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 0}).format((c || 0) / 100);
+const parseDate = v => v ? new Date(/Z$|[+-]\d\d:?\d\d$/.test(v) ? v : v.replace(' ', 'T') + 'Z') : null;
+const fmtDate = v => v ? parseDate(v).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'}) : '—';
+const fmtTime = v => parseDate(v).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'});
+const fmtDateTime = v => v ? parseDate(v).toLocaleString(undefined, {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'Unscheduled';
+const shortId = id => String(id).replace(/^([a-z-]+:)+/, '').slice(0, 6).toUpperCase();
+const PALETTE = ['#2e90fa', '#7a5af8', '#17b26a', '#f79009', '#ee46bc', '#15b79e', '#b9862f', '#6172f3'];
+function initials(name, large) {
+  const parts = String(name || '?').trim().split(/\s+/);
+  const txt = (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+  let hash = 0; for (const ch of String(name)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const node = h('span', {class: 'initials' + (large ? ' lg' : ''), text: txt});
+  node.style.background = PALETTE[hash % PALETTE.length];
+  return node;
 }
-async function dashboard(root){const d=await api('dashboard');const grid=el('div',null,root);grid.className='cards';for(const [label,value] of [['Customers',d.customers],['Active jobs',d.activeJobs],['Approved quotes',money(d.approvedQuoteCents)],['Outstanding invoices',money(d.outstandingInvoiceCents)]]){const c=el('div',null,grid);c.className='card';el('span',label,c);el('strong',value,c);}el('h2','Your command center',root);el('p','Create customers, record requests, prepare quotes and schedule jobs using the navigation. External services are not connected.',root);}
-function estimator(root){const f=el('form',null,root),fields={};const defaults={workers:3,hours:8,days:1,wageCents:2000,weightLb:1000,disposalCentsPerLb:5.2,mileageCents:0,overheadCents:0,marginBps:4500};const names={wageCents:'Hourly wage (cents)',disposalCentsPerLb:'Disposal cents per pound',marginBps:'Target margin (basis points; 4500 = 45%)',mileageCents:'Travel cost (cents)',overheadCents:'Other costs (cents)',weightLb:'Weight (lb)'};
- for(const [k,v] of Object.entries(defaults)){const input=el('input',null,el('label',names[k]||title(k),f));input.type='number';input.min='0';input.step='any';input.required=true;input.value=v;fields[k]=input;}el('button','Calculate',f).type='submit';const result=el('div',null,root);result.className='panel';f.onsubmit=async e=>{e.preventDefault();try{const d=await api('estimate','POST',Object.fromEntries(Object.entries(fields).map(([k,x])=>[k,Number(x.value)])));result.replaceChildren();for(const [k,v] of Object.entries(d))el('p',k.replace('Cents','')+': '+money(v),result);}catch(e){notice.textContent=e.message;}};}
-async function schedule(root){const jobs=await api('jobs?limit=100');const sorted=jobs.filter(j=>j.scheduled_start).sort((a,b)=>a.scheduled_start.localeCompare(b.scheduled_start));const panel=el('div',null,root);panel.className='panel';el('p','Schedule preview — first 100 job records. Edit dates from Jobs.',panel);for(const j of sorted)el('p',new Date(j.scheduled_start).toLocaleString()+' · '+j.title+' · '+j.status,panel);if(!sorted.length)el('p','No scheduled jobs.',panel);}
-async function lineItems(quote,root){
- const panel=el('div',null,root);panel.className='panel';el('h2','Line items',panel);
- const editable=quote.status==='draft';if(!editable)el('p','Line items are locked because this quote is '+quote.status+'.',panel);
- const items=await api('quote_line_items?limit=100&quote_id='+encodeURIComponent(quote.id));
- const reload=async()=>{root.replaceChildren();await lineItems((await api('quotes/'+encodeURIComponent(quote.id))),root);};
- const wrap=el('div',null,panel);wrap.className='table-wrap';const t=el('table',null,wrap),head=el('tr',null,el('thead',null,t));
- for(const h of ['Description','Qty','Unit price','Line total','Type','Action'])el('th',h,head);const tb=el('tbody',null,t);
- let form,controls,editing=null;
- for(const it of items){const tr=el('tr',null,tb);el('td',it.description,tr);el('td',String(it.quantity),tr);el('td',money(it.unit_price_cents),tr);
- const counted=!it.optional||it.selected;el('td',counted?money(Math.round(it.quantity*it.unit_price_cents)):'—',tr);el('td',it.optional?(it.selected?'Optional · selected':'Optional · not selected'):'Required',tr);
- const act=el('td',null,tr);if(editable){const e=el('button','Edit',act);e.onclick=()=>{editing=it;controls.description.value=it.description;controls.quantity.value=it.quantity;controls.unit_price.value=it.unit_price_cents/100;controls.optional.checked=!!it.optional;save.textContent='Save line item';};
- if(it.optional){const tog=el('button',it.selected?'Unselect':'Select',act);tog.onclick=async()=>{try{await api('quote_line_items/'+it.id,'PATCH',{selected:!it.selected});await reload();}catch(err){notice.textContent=err.message;}};}}}
- if(!items.length)el('p','No line items yet.',panel);
- const sum=items.filter(i=>!i.optional||i.selected).reduce((n,i)=>n+Math.round(i.quantity*i.unit_price_cents),0);
- el('p','Line item total: '+money(sum)+' · Quote total on record: '+money(quote.total_cents),panel);
- if(!editable)return;
- form=el('form',null,root);controls={};
- controls.description=el('input',null,el('label','Description',form));controls.description.required=true;controls.description.maxLength=4000;
- controls.quantity=el('input',null,el('label','Quantity',form));Object.assign(controls.quantity,{type:'number',min:'0.01',step:'any',required:true,value:'1'});
- controls.unit_price=el('input',null,el('label','Unit price ($)',form));Object.assign(controls.unit_price,{type:'number',min:'0',step:'0.01',required:true});
- const ol=el('label','Optional item',form);controls.optional=el('input',null,ol);controls.optional.type='checkbox';
- const save=el('button','Add line item',form);save.type='submit';
- form.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{const body={description:controls.description.value,quantity:Number(controls.quantity.value),unit_price_cents:Math.round(Number(controls.unit_price.value)*100),optional:controls.optional.checked};
- if(editing)await api('quote_line_items/'+editing.id,'PATCH',body);else await api('quote_line_items','POST',{...body,quote_id:quote.id,position:items.length,selected:!body.optional});notice.textContent='Line item saved.';await reload();}catch(err){notice.textContent=err.message;}finally{save.disabled=false;}};
- if(items.length){const recalc=el('button','Set quote total from line items',root);recalc.onclick=async()=>{recalc.disabled=true;try{const r=await api('workflows/quote-recalculate','POST',{id:quote.id});notice.textContent='Quote total set to '+money(r.total_cents)+'.';await render();}catch(err){notice.textContent=err.message;recalc.disabled=false;}};}
+
+/* ---------- Status vocab ---------- */
+const STATUS = {
+  requests: {new: ['New', 'blue'], reviewing: ['Assessment', 'amber'], quoted: ['Converted', 'green'], closed: ['Archived', 'gray']},
+  quotes: {draft: ['Draft', 'gray'], sent: ['Awaiting response', 'amber'], approved: ['Approved', 'green'], declined: ['Declined', 'red'], expired: ['Expired', 'gray']},
+  jobs: {unscheduled: ['Unscheduled', 'amber'], scheduled: ['Scheduled', 'blue'], in_progress: ['In progress', 'purple'], completed: ['Completed', 'green'], cancelled: ['Cancelled', 'gray']},
+  invoices: {draft: ['Draft', 'gray'], sent: ['Awaiting payment', 'amber'], partial: ['Partially paid', 'blue'], paid: ['Paid', 'green'], void: ['Void', 'gray']},
+};
+const badge = (type, s) => { const [label, color] = STATUS[type]?.[s] || [s, 'gray']; return h('span', {class: 'badge b-' + color, text: label}); };
+
+/* ---------- API ---------- */
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api/' + path, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  let data; try { data = await r.json(); } catch { data = {}; }
+  if (!r.ok) throw new Error(data.error || 'Request failed (' + r.status + ')');
+  return data;
 }
-function paymentForm(invoice,root){
- const balance=invoice.total_cents-(invoice.paid_cents||0);const f=el('form',null,root);el('p','Balance due: '+money(balance),f);
- const amount=el('input',null,el('label','Amount ($)',f));Object.assign(amount,{type:'number',min:'0.01',step:'0.01',max:String(balance/100),required:true,value:String(balance/100)});
- const provider=el('select',null,el('label','Method',f));for(const m of ['cash','check','other'])el('option',m,provider).value=m;
- const reference=el('input',null,el('label','Reference (check #, optional)',f));reference.maxLength=200;
- const key=crypto.randomUUID();const save=el('button','Record payment',f);save.type='submit';
- f.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{const r=await api('workflows/record-payment','POST',{id:invoice.id,amount_cents:Math.round(Number(amount.value)*100),provider:provider.value,reference:reference.value.trim()||null,key});notice.textContent=r.duplicate?'Payment was already recorded.':'Payment recorded.';await render();}catch(err){notice.textContent=err.message;save.disabled=false;}};
+const qs = o => Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
+const enc = encodeURIComponent;
+
+/* ---------- Toasts ---------- */
+function toast(msg, error) {
+  const t = h('div', {class: 'toast' + (error ? ' error' : ''), role: error ? 'alert' : 'status'}, error ? null : icon('check'), h('span', {text: msg}));
+  $('#toasts').append(t); setTimeout(() => t.remove(), error ? 6000 : 3200);
 }
-const pages=['dashboard','customers','properties','requests','quotes','jobs','schedule','invoices','payments','expenses','estimator','integrations'];
-for(const p of pages){const b=el('button',title(p),$('#nav'));b.dataset.page=p;b.onclick=()=>{current=p;page=0;notice.textContent='';render();};}
-async function render(){const token=++version;$('#heading').textContent=title(current);for(const b of $('#nav').children)b.classList.toggle('active',b.dataset.page===current);const root=el('div');view.replaceChildren(root);try{if(current==='dashboard')await dashboard(root);else if(current==='estimator')estimator(root);else if(current==='schedule')await schedule(root);else if(current==='integrations'){for(const t of ['Stripe — not connected','QuickBooks — not connected','Grasshopper — phone links only; no automated sync']){const p=el('div',t,root);p.className='panel';}}else await records(current,root);}catch(e){if(token===version)notice.textContent=e.message;}}
-render();
+
+/* ---------- Drawer forms ---------- */
+const FIELDS = {
+  customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {k: 'email', label: 'Email', type: 'email'}, {k: 'phone', label: 'Phone', type: 'tel'}],
+  properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'textarea', req: true, ph: '123 Main St, City, ST 00000'}],
+  requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'title', label: 'Job title', req: true, ph: 'e.g. Garage cleanout — full truck'}, {row: [{k: 'scheduled_start', label: 'Start', type: 'datetime'}, {k: 'scheduled_end', label: 'End', type: 'datetime'}]}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
+};
+const NOUN = {customers: 'client', properties: 'property', requests: 'request', quotes: 'quote', jobs: 'job', invoices: 'invoice', expenses: 'expense'};
+const EDITABLE_STATUS = {requests: ['new', 'reviewing', 'quoted', 'closed'], quotes: ['draft', 'sent', 'approved', 'declined', 'expired'], jobs: ['unscheduled', 'scheduled', 'in_progress', 'completed', 'cancelled'], invoices: ['draft', 'sent', 'void']};
+const LINKED = ['customer_id', 'property_id', 'job_id', 'quote_id'];
+
+function openDrawer(title, build, submitLabel = 'Save') {
+  closeDrawer();
+  const root = $('#drawer-root'), prev = document.activeElement;
+  const scrim = h('div', {class: 'drawer-scrim', onclick: () => closeDrawer()});
+  const err = h('div', {class: 'form-error', hidden: true});
+  const body = h('div', {class: 'drawer-body'}, err);
+  const submit = h('button', {class: 'btn primary', type: 'submit', text: submitLabel});
+  const form = h('form', {novalidate: false}, body, h('div', {class: 'drawer-foot'}, h('button', {class: 'btn', type: 'button', text: 'Cancel', onclick: () => closeDrawer()}), submit));
+  const panel = h('div', {class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': title},
+    h('div', {class: 'drawer-head'}, h('h2', {text: title}), h('button', {class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => closeDrawer()}, icon('x'))), form);
+  root.replaceChildren(scrim, panel);
+  closeDrawer.restore = prev;
+  const onKey = e => { if (e.key === 'Escape') closeDrawer(); };
+  document.addEventListener('keydown', onKey); closeDrawer.off = () => document.removeEventListener('keydown', onKey);
+  Promise.resolve(build(body)).then(onSubmit => {
+    form.addEventListener('submit', async e => {
+      e.preventDefault(); err.hidden = true; submit.disabled = true;
+      try { await onSubmit(); closeDrawer(); } catch (x) { err.textContent = x.message; err.hidden = false; } finally { submit.disabled = false; }
+    });
+    body.querySelector('input:not([disabled]),select:not([disabled]),textarea')?.focus();
+  }).catch(x => { err.textContent = x.message; err.hidden = false; });
+}
+function closeDrawer() { $('#drawer-root').replaceChildren(); closeDrawer.off?.(); closeDrawer.off = null; closeDrawer.restore?.focus?.(); closeDrawer.restore = null; }
+
+let fieldSeq = 0;
+function field(label, control, hint) {
+  const id = 'f' + (++fieldSeq); control.id = id;
+  const wrap = h('div', {class: 'field'}, h('label', {for: id, text: label}), control.closest?.('.money-input') ? control.parentNode : control);
+  if (hint) wrap.append(h('div', {class: 'hint', text: hint}));
+  return wrap;
+}
+async function options(path, labelFn) { const rows = await api(path); return rows.map(r => [r.id, labelFn(r)]); }
+function select(opts, value, placeholder = 'Select…') {
+  const s = h('select', null, h('option', {value: '', text: placeholder}));
+  for (const [v, label] of opts) s.append(h('option', {value: v, text: label}));
+  if (value != null) s.value = value;
+  return s;
+}
+
+// Generic create/edit drawer for a table. prefill sets values on create.
+function recordForm(table, record, prefill = {}, after) {
+  const editing = !!record, noun = NOUN[table];
+  openDrawer((editing ? 'Edit ' : 'New ') + noun, async body => {
+    const controls = {}, values = {...prefill, ...(record || {})};
+    let propertySel = null;
+    const loadProperties = async customerId => {
+      if (!propertySel) return;
+      const opts = customerId ? await options('properties?' + qs({customer_id: customerId, limit: 100}), p => p.address) : [];
+      propertySel.replaceChildren(h('option', {value: '', text: customerId ? (opts.length ? 'No property' : 'No properties for this client') : 'Choose a client first'}));
+      for (const [v, l] of opts) propertySel.append(h('option', {value: v, text: l}));
+      if (values.property_id) propertySel.value = values.property_id;
+    };
+    const build = async f => {
+      if (f.editOnly && !editing) return null;
+      let c;
+      const v = values[f.k];
+      if (f.type === 'client') c = select(await options('customers?limit=100', r => r.name), v, 'Select a client');
+      else if (f.type === 'property') { c = propertySel = h('select'); }
+      else if (f.type === 'job') c = select(await options('jobs?limit=100', r => r.title + ' · ' + (r.customer_name || '')), v, 'Select a job');
+      else if (f.type === 'status') c = select(EDITABLE_STATUS[table].map(s => [s, STATUS[table][s][0]]), v, 'Select status');
+      else if (f.type === 'category') { c = h('input', {list: 'cat-list', value: v || ''}); body.append(h('datalist', {id: 'cat-list'}, ...['Labor', 'Dump / disposal fees', 'Fuel & mileage', 'Equipment rental', 'Supplies', 'Subcontractor', 'Other'].map(x => h('option', {value: x})))); }
+      else if (f.type === 'textarea') c = h('textarea', {value: v || '', placeholder: f.ph || ''});
+      else if (f.type === 'money') { c = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', value: v != null ? (v / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, c); }
+      else if (f.type === 'number') c = h('input', {type: 'number', min: '0', step: 'any', value: v ?? ''});
+      else if (f.type === 'datetime') { c = h('input', {type: 'datetime-local'}); if (v) { const d = parseDate(v); c.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); } }
+      else c = h('input', {type: f.type || 'text', value: v || '', placeholder: f.ph || '', maxLength: 4000});
+      if (f.req) c.required = true;
+      if (editing && LINKED.includes(f.k)) c.disabled = true;
+      controls[f.k] = {c, f};
+      return field(f.label + (f.req ? '' : ' (optional)'), c, f.hint);
+    };
+    for (const f of FIELDS[table]) {
+      if (f.row) { const parts = (await Promise.all(f.row.map(build))).filter(Boolean); body.append(h('div', {class: 'row2'}, parts)); }
+      else { const node = await build(f); if (node) body.append(node); }
+    }
+    if (controls.customer_id && propertySel) {
+      await loadProperties(values.customer_id);
+      controls.customer_id.c.addEventListener('change', () => { values.property_id = null; loadProperties(controls.customer_id.c.value); });
+    }
+    return async () => {
+      const out = {};
+      for (const [k, {c, f}] of Object.entries(controls)) {
+        if (c.disabled) continue;
+        const raw = c.value.trim();
+        if (!raw) { if (editing && f.type !== 'status' && f.type !== 'money' && record[k] != null) out[k] = null; continue; }
+        out[k] = f.type === 'money' ? Math.round(Number(raw) * 100) : f.type === 'number' ? Number(raw) : f.type === 'datetime' ? new Date(raw).toISOString() : raw;
+      }
+      if (table === 'jobs' && out.scheduled_start && (editing ? out.status === 'unscheduled' : !out.status)) out.status = 'scheduled';
+      const res = await api(table + (editing ? '/' + enc(record.id) : ''), editing ? 'PATCH' : 'POST', out);
+      toast((noun[0].toUpperCase() + noun.slice(1)) + (editing ? ' updated' : ' created'));
+      if (after) after(res.id || record?.id); else route();
+    };
+  }, editing ? 'Save changes' : 'Create ' + noun);
+}
+
+/* ---------- Layout chrome ---------- */
+const NAV = [
+  ['', 'home', 'Home'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
+  null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
+  'Operations', ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
+];
+function buildNav() {
+  const nav = $('#nav');
+  for (const item of NAV) {
+    if (item === null) { nav.append(h('div', {class: 'nav-label', text: 'Workflow'})); continue; }
+    if (typeof item === 'string') { nav.append(h('div', {class: 'nav-label', text: item})); continue; }
+    const [path, ic, label] = item;
+    nav.append(h('a', {href: '#/' + path, 'data-path': path}, icon(ic), h('span', {text: label})));
+  }
+  $('#menu-btn').append(icon('menu'));
+  const sidebar = $('#sidebar'), scrim = $('#scrim');
+  const setOpen = open => { sidebar.classList.toggle('open', open); scrim.hidden = !open; };
+  $('#menu-btn').onclick = () => setOpen(true); scrim.onclick = () => setOpen(false);
+  nav.addEventListener('click', e => { if (e.target.closest('a')) setOpen(false); });
+
+  const btn = $('#create-btn'), menu = $('#create-menu');
+  btn.prepend(icon('plus'));
+  for (const [t, ic, label] of [['customers', 'users', 'Client'], ['requests', 'inbox', 'Request'], ['quotes', 'quote', 'Quote'], ['jobs', 'truck', 'Job'], ['invoices', 'invoice', 'Invoice'], ['expenses', 'expense', 'Expense']])
+    menu.append(h('button', {type: 'button', role: 'menuitem', onclick: () => { toggle(false); setOpen(false); recordForm(t, null, {}, id => go(detailPath(t, id))); }}, icon(ic), h('span', {text: label})));
+  const toggle = open => { menu.hidden = !open; btn.setAttribute('aria-expanded', open); if (open) menu.querySelector('button').focus(); };
+  btn.onclick = e => { e.stopPropagation(); toggle(menu.hidden); };
+  document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) toggle(false); });
+  menu.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); btn.focus(); } });
+
+  // Global client search
+  const input = $('#search-input'), results = $('#search-results');
+  let timer, seq = 0;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = input.value.trim(); if (!q) { results.hidden = true; return; }
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      try {
+        const rows = await api('customers?' + qs({q, limit: 8}));
+        if (mine !== seq) return;
+        results.replaceChildren(...(rows.length ? rows.map(r => h('a', {href: '#/clients/' + enc(r.id)}, initials(r.name), h('span', null, h('div', {class: 'cell-main', text: r.name}), h('div', {class: 'cell-sub', text: r.email || r.phone || ''})))) : [h('p', {text: 'No clients match “' + q + '”'})]));
+        results.hidden = false;
+      } catch (e) { toast(e.message, true); }
+    }, 180);
+  });
+  results.addEventListener('click', () => { results.hidden = true; input.value = ''; });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { const a = results.querySelector('a'); if (a) { location.hash = a.getAttribute('href'); results.hidden = true; input.value = ''; } } if (e.key === 'Escape') { results.hidden = true; input.blur(); } });
+  document.addEventListener('click', e => { if (!$('#search').contains(e.target)) results.hidden = true; });
+  document.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); input.focus(); } });
+}
+
+/* ---------- Router ---------- */
+const go = path => { location.hash = '#/' + path; };
+const detailPath = (t, id) => ({customers: 'clients', expenses: 'expenses'}[t] || t) + (t === 'expenses' ? '' : '/' + enc(id));
+let renderSeq = 0;
+async function route() {
+  const seq = ++renderSeq;
+  const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const [section = '', id] = path.split('/').map(decodeURIComponent);
+  const params = new URLSearchParams(query);
+  for (const a of $('#nav').querySelectorAll('a')) a.classList.toggle('active', a.dataset.path === section);
+  const root = h('div');
+  view.replaceChildren(h('div', {class: 'card card-body'}, h('div', {class: 'skeleton'}), h('div', {class: 'skeleton'}), h('div', {class: 'skeleton'})));
+  try {
+    const page = PAGES[section];
+    if (!page) throw new Error('Page not found');
+    await page(root, id, params);
+    if (seq !== renderSeq) return;
+    view.replaceChildren(root);
+    document.title = (root.querySelector('h1')?.textContent || 'Jobfather') + ' · Jobfather';
+  } catch (e) {
+    if (seq !== renderSeq) return;
+    view.replaceChildren(h('div', {class: 'card'}, h('div', {class: 'empty'}, h('strong', {text: 'Something went wrong'}), h('span', {text: e.message}), h('div', null, h('a', {class: 'btn', href: '#/', text: 'Back to home'})))));
+  }
+}
+
+/* ---------- Shared page pieces ---------- */
+function pageHead(title, sub, ...actions) {
+  return h('div', {class: 'page-head'}, h('div', null, h('h1', {text: title}), sub ? h('div', {class: 'sub', text: sub}) : null), h('div', {class: 'actions'}, ...actions));
+}
+const btn = (text, onclick, cls = '', ic) => h('button', {class: 'btn ' + cls, type: 'button', onclick}, ic ? icon(ic) : null, h('span', {text}));
+function emptyState(title, text, action) { return h('div', {class: 'empty'}, h('strong', {text: title}), h('span', {text}), action ? h('div', null, action) : null); }
+function crumb(href, label) { return h('a', {class: 'crumb', href}, icon('back'), h('span', {text: label})); }
+
+// List page with status tabs, optional search and paging.
+async function listPage(root, params, cfg) {
+  const status = params.get('status') || '', page = Math.max(0, Number(params.get('page')) || 0), q = params.get('q') || '';
+  const size = 25;
+  const [rows, dash] = await Promise.all([
+    api(cfg.table + '?' + qs({limit: size + 1, offset: page * size, status: status || null, q: q || null})),
+    cfg.tabs ? api('dashboard') : null,
+  ]);
+  const more = rows.length > size; rows.length = Math.min(rows.length, size);
+  root.append(pageHead(cfg.title, cfg.sub, cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
+  const card = h('div', {class: 'card'});
+  const link = o => '#/' + cfg.path + (qs(o) ? '?' + qs(o) : '');
+  if (cfg.tabs) {
+    const counts = dash.status[cfg.table] || {}, total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const tabs = h('div', {class: 'tabs', role: 'tablist'});
+    for (const [s, label] of [['', 'All'], ...cfg.tabs.map(s => [s, STATUS[cfg.table][s][0]])])
+      tabs.append(h('a', {href: link({status: s}), class: s === status ? 'active' : '', role: 'tab', 'aria-selected': s === status}, h('span', {text: label}), h('span', {class: 'count', text: s ? counts[s] || 0 : total})));
+    card.append(tabs);
+  }
+  if (cfg.search) {
+    const input = h('input', {type: 'search', placeholder: 'Search by name', value: q, 'aria-label': 'Search ' + cfg.title.toLowerCase()});
+    let t; input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { location.hash = link({q: input.value.trim()}); }, 300); });
+    card.append(h('div', {class: 'toolbar'}, input));
+    setTimeout(() => { if (q) { input.focus(); input.setSelectionRange(q.length, q.length); } });
+  }
+  if (!rows.length) {
+    card.append(emptyState(status || q ? 'Nothing here' : cfg.emptyTitle, status || q ? 'No ' + cfg.title.toLowerCase() + ' match this view.' : cfg.emptyText, !status && !q && cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
+  } else {
+    const head = h('tr'); for (const c of cfg.cols) head.append(h('th', {class: (c.num ? 'num ' : '') + (c.hideSm ? 'hide-sm' : ''), text: c.label}));
+    const tbody = h('tbody');
+    for (const r of rows) {
+      const tr = h('tr', {class: cfg.href ? 'link' : ''});
+      if (cfg.href) { tr.tabIndex = 0; const go2 = () => { location.hash = cfg.href(r); }; tr.onclick = go2; tr.onkeydown = e => { if (e.key === 'Enter') go2(); }; }
+      for (const c of cfg.cols) { const v = c.render(r); tr.append(h('td', {class: (c.num ? 'num ' : '') + (c.hideSm ? 'hide-sm' : '')}, v instanceof Node ? v : h('span', {text: v ?? '—'}))); }
+      tbody.append(tr);
+    }
+    card.append(h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, head), tbody)));
+    if (page > 0 || more) card.append(h('div', {class: 'pager'}, h('span', {text: 'Showing ' + (page * size + 1) + '–' + (page * size + rows.length)}),
+      h('div', {class: 'actions'}, h('a', {class: 'btn sm', href: link({status, q, page: page - 1}), hidden: page === 0, text: 'Previous'}), h('a', {class: 'btn sm', href: link({status, q, page: page + 1}), hidden: !more, text: 'Next'}))));
+  }
+  root.append(card);
+}
+const two = (main, sub) => h('div', null, h('div', {class: 'cell-main', text: main}), sub ? h('div', {class: 'cell-sub', text: sub}) : null);
+const props = items => h('dl', {class: 'props'}, ...items.filter(Boolean).map(([k, v]) => h('div', null, h('dt', {text: k}), h('dd', null, v instanceof Node ? v : h('span', {text: v ?? '—'})))));
+const card = (title, body, ...actions) => h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: title}), actions.length ? h('div', {class: 'actions'}, ...actions) : null), body);
+const clientLink = (id, name) => id ? h('a', {href: '#/clients/' + enc(id), text: name || 'View client'}) : '—';
+async function patch(table, id, body, msg) { await api(table + '/' + enc(id), 'PATCH', body); toast(msg); route(); }
+async function act(fn) { try { await fn(); } catch (e) { toast(e.message, true); } }
+
+/* ---------- Pages ---------- */
+const PAGES = {};
+
+PAGES[''] = async root => {
+  const now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate()), end = new Date(start.getTime() + 86400000);
+  const [d, today, recent] = await Promise.all([
+    api('dashboard'),
+    api('jobs?' + qs({scheduled_start_from: start.toISOString(), scheduled_start_to: end.toISOString(), limit: 50})),
+    api('requests?limit=5'),
+  ]);
+  const hr = now.getHours(), greet = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+  root.append(pageHead(greet, now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}), h('a', {class: 'btn', href: '#/schedule'}, icon('calendar'), h('span', {text: 'View schedule'}))));
+  const kpi = (label, value, sub, href) => h('a', {class: 'card kpi', href, style: null}, h('span', {text: label}), h('strong', {class: 'mono', text: value}), h('small', {text: sub}));
+  const kpis = h('div', {class: 'grid kpis'},
+    kpi('Collected · 30 days', moneyShort(d.collected30dCents), 'Recorded payments', '#/payments'),
+    kpi('Receivables', moneyShort(d.outstandingInvoiceCents), 'Outstanding invoice balance', '#/invoices?status=sent'),
+    kpi('Approved quotes', moneyShort(d.approvedQuoteCents), (d.status.quotes.approved || 0) + ' ready to schedule', '#/quotes?status=approved'),
+    kpi('Active jobs', String(d.activeJobs), 'Scheduled or in progress', '#/jobs?status=scheduled'));
+  for (const a of kpis.children) a.style.textDecoration = 'none';
+  root.append(kpis);
+
+  const s = d.status;
+  const col = (title, color, big, bigLabel, href, rows) => h('div', {class: 'wf-col'},
+    h('h3', null, h('span', {class: 'dot b-' + color}), h('span', {text: title})),
+    h('a', {class: 'wf-big mono', href}, String(big), h('small', {text: bigLabel})),
+    ...rows.map(([label, n, link]) => h('a', {class: 'wf-row', href: link}, h('span', {text: label}), h('b', {class: 'mono', text: n || 0}))));
+  const wf = h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Workflow'})), h('div', {class: 'workflow'},
+    col('Requests', 'blue', s.requests.new || 0, 'new', '#/requests?status=new', [['Assessment', s.requests.reviewing, '#/requests?status=reviewing'], ['Converted', s.requests.quoted, '#/requests?status=quoted']]),
+    col('Quotes', 'purple', s.quotes.approved || 0, 'approved', '#/quotes?status=approved', [['Draft', s.quotes.draft, '#/quotes?status=draft'], ['Awaiting response', s.quotes.sent, '#/quotes?status=sent'], ['Declined', s.quotes.declined, '#/quotes?status=declined']]),
+    col('Jobs', 'green', (s.jobs.scheduled || 0) + (s.jobs.in_progress || 0), 'active', '#/jobs?status=scheduled', [['Unscheduled', s.jobs.unscheduled, '#/jobs?status=unscheduled'], ['In progress', s.jobs.in_progress, '#/jobs?status=in_progress'], ['Completed', s.jobs.completed, '#/jobs?status=completed']]),
+    col('Invoices', 'amber', (s.invoices.sent || 0) + (s.invoices.partial || 0), 'awaiting payment', '#/invoices?status=sent', [['Draft', s.invoices.draft, '#/invoices?status=draft'], ['Partially paid', s.invoices.partial, '#/invoices?status=partial'], ['Paid', s.invoices.paid, '#/invoices?status=paid']])));
+  wf.style.marginTop = '18px'; root.append(wf);
+
+  const todayList = today.length ? h('div', null, ...today.map(j => h('a', {class: 'visit', href: '#/jobs/' + enc(j.id)}, h('time', null, fmtTime(j.scheduled_start), j.scheduled_end ? h('small', {text: fmtTime(j.scheduled_end)}) : null), h('span', {class: 'bar'}), h('div', {style: null}, h('div', {class: 'cell-main', text: j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.property_address].filter(Boolean).join(' · ')})), h('div', {class: 'actions'}, badge('jobs', j.status)))))
+    : emptyState('No visits today', 'Scheduled jobs for today will appear here.', btn('Schedule a job', () => recordForm('jobs', null, {}, id => go('jobs/' + enc(id))), '', 'plus'));
+  const reqList = recent.length ? h('ul', {class: 'list-plain'}, ...recent.map(r => h('li', null, h('a', {href: '#/requests/' + enc(r.id)}, two(r.customer_name || 'Client', r.description.slice(0, 70))), badge('requests', r.status))))
+    : emptyState('No requests yet', 'New work requests from clients land here.');
+  const grid = h('div', {class: 'grid two'}, card("Today's visits", todayList), card('Latest requests', reqList, h('a', {class: 'btn sm ghost', href: '#/requests', text: 'View all'})));
+  grid.style.marginTop = '18px';
+  root.append(grid);
+};
+
+PAGES.clients = async (root, id, params) => {
+  if (id) return clientDetail(root, id);
+  await listPage(root, params, {table: 'customers', path: 'clients', title: 'Clients', newLabel: 'New client', search: true,
+    emptyTitle: 'Add your first client', emptyText: 'Clients hold properties, requests, quotes, jobs and invoices.',
+    href: r => '#/clients/' + enc(r.id),
+    cols: [
+      {label: 'Name', render: r => h('div', {class: 'person'}, initials(r.name), two(r.name, r.email))},
+      {label: 'Phone', render: r => r.phone ? h('a', {href: 'tel:' + r.phone.replace(/[^+0-9]/g, ''), text: r.phone, onclick: e => e.stopPropagation()}) : '—'},
+      {label: 'Client since', hideSm: true, render: r => fmtDate(r.created_at)},
+    ]});
+};
+async function clientDetail(root, id) {
+  const c = await api('customers/' + enc(id));
+  const [props_, reqs, quotes, jobs, invoices] = await Promise.all(['properties', 'requests', 'quotes', 'jobs', 'invoices'].map(t => api(t + '?' + qs({customer_id: id, limit: 100}))));
+  const newMenu = dropdown('New', [['Property', () => recordForm('properties', null, {customer_id: id})], ['Request', () => recordForm('requests', null, {customer_id: id}, x => go('requests/' + enc(x)))], ['Quote', () => recordForm('quotes', null, {customer_id: id, total_cents: 0}, x => go('quotes/' + enc(x)))], ['Job', () => recordForm('jobs', null, {customer_id: id}, x => go('jobs/' + enc(x)))]]);
+  root.append(crumb('#/clients', 'Clients'));
+  root.append(h('div', {class: 'detail-head'}, h('div', {class: 'detail-title'}, initials(c.name, true), h('div', null, h('h1', {text: c.name}), h('div', {class: 'meta'}, h('span', {text: 'Client since ' + fmtDate(c.created_at)})))),
+    h('div', {class: 'actions'}, c.phone ? h('a', {class: 'btn', href: 'tel:' + c.phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call'})) : null, c.email ? h('a', {class: 'btn', href: 'mailto:' + c.email}, icon('mail'), h('span', {text: 'Email'})) : null, btn('Edit', () => recordForm('customers', c), '', 'edit'), newMenu)));
+  const owed = invoices.filter(i => ['sent', 'partial'].includes(i.status)).reduce((n, i) => n + i.total_cents - i.paid_cents, 0);
+  const rowsOf = (items, type, render) => items.length ? h('ul', {class: 'list-plain'}, ...items.map(x => h('li', null, h('a', {href: '#/' + type + '/' + enc(x.id)}, render(x)), badge(type, x.status)))) : h('div', {class: 'empty', text: 'None yet'});
+  const main = h('div', {class: 'stack'},
+    card('Properties', props_.length ? h('ul', {class: 'list-plain'}, ...props_.map(p => h('li', null, h('span', {class: 'person'}, icon('pin'), h('span', {text: p.address})), h('button', {class: 'btn sm ghost', type: 'button', text: 'Edit', onclick: () => recordForm('properties', p)})))) : h('div', {class: 'empty', text: 'No properties yet'}), btn('Add property', () => recordForm('properties', null, {customer_id: id}), 'sm', 'plus')),
+    card('Requests', rowsOf(reqs, 'requests', r => two(r.description.slice(0, 80), fmtDate(r.created_at)))),
+    card('Quotes', rowsOf(quotes, 'quotes', q => two('Quote #' + shortId(q.id) + ' · ' + money(q.total_cents), q.property_address || fmtDate(q.created_at)))),
+    card('Jobs', rowsOf(jobs, 'jobs', j => two(j.title, fmtDateTime(j.scheduled_start)))),
+    card('Invoices', rowsOf(invoices, 'invoices', i => two('Invoice #' + shortId(i.id) + ' · ' + money(i.total_cents), i.job_title))));
+  const side = h('div', {class: 'stack'},
+    card('Contact', h('div', {class: 'card-body'}, props([['Phone', c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—'], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—']]))),
+    card('Billing', h('div', {class: 'card-body'}, props([['Current balance', h('strong', {class: 'mono', text: money(owed)})], ['Lifetime invoiced', money(invoices.filter(i => i.status !== 'void').reduce((n, i) => n + i.total_cents, 0))], ['Lifetime paid', money(invoices.reduce((n, i) => n + i.paid_cents, 0))]]))));
+  root.append(h('div', {class: 'grid detail'}, main, side));
+}
+function dropdown(label, items) {
+  const menu = h('div', {class: 'menu', role: 'menu', hidden: true});
+  const b = h('button', {class: 'btn primary', type: 'button', 'aria-haspopup': 'menu'}, icon('plus'), h('span', {text: label}), icon('chevron'));
+  for (const [text, fn] of items) menu.append(h('button', {type: 'button', role: 'menuitem', text, onclick: () => { menu.hidden = true; fn(); }}));
+  b.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+  document.addEventListener('click', () => { menu.hidden = true; });
+  return h('div', {class: 'dropdown'}, b, menu);
+}
+
+PAGES.requests = async (root, id, params) => {
+  if (id) {
+    const r = await api('requests/' + enc(id));
+    root.append(crumb('#/requests', 'Requests'));
+    const actions = [btn('Edit', () => recordForm('requests', r), '', 'edit')];
+    if (['new', 'reviewing'].includes(r.status)) actions.push(btn('Convert to quote', () => act(async () => {
+      const q = await api('quotes', 'POST', {customer_id: r.customer_id, total_cents: 0});
+      await api('requests/' + enc(r.id), 'PATCH', {status: 'quoted'});
+      toast('Draft quote created'); go('quotes/' + enc(q.id));
+    }), 'primary'));
+    if (r.status === 'new') actions.unshift(btn('Mark as assessment', () => act(() => patch('requests', r.id, {status: 'reviewing'}, 'Request moved to assessment'))));
+    root.append(h('div', {class: 'detail-head'}, h('div', null, h('div', {class: 'detail-title'}, h('h1', {text: 'Request from ' + (r.customer_name || 'client')})), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('requests', r.status), h('span', {text: 'Received ' + fmtDate(r.created_at)})))), h('div', {class: 'actions'}, ...actions)));
+    root.append(h('div', {class: 'grid detail'}, card('Details', h('div', {class: 'card-body'}, h('p', {text: r.description}))), card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(r.customer_id, r.customer_name)]])))));
+    return;
+  }
+  await listPage(root, params, {table: 'requests', path: 'requests', title: 'Requests', newLabel: 'New request', tabs: ['new', 'reviewing', 'quoted', 'closed'],
+    emptyTitle: 'No requests yet', emptyText: 'Capture incoming work before it becomes a quote.', href: r => '#/requests/' + enc(r.id),
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, r.description.slice(0, 60)))}, {label: 'Received', hideSm: true, render: r => fmtDate(r.created_at)}, {label: 'Status', render: r => badge('requests', r.status)}]});
+};
+
+PAGES.quotes = async (root, id, params) => {
+  if (id) return quoteDetail(root, id);
+  await listPage(root, params, {table: 'quotes', path: 'quotes', title: 'Quotes', newLabel: 'New quote', tabs: ['draft', 'sent', 'approved', 'declined'],
+    emptyTitle: 'No quotes yet', emptyText: 'Build quotes with line items and optional add-ons.', href: r => '#/quotes/' + enc(r.id),
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, r.property_address || 'Quote #' + shortId(r.id)))}, {label: 'Created', hideSm: true, render: r => fmtDate(r.created_at)}, {label: 'Status', render: r => badge('quotes', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}]});
+};
+async function quoteDetail(root, id) {
+  const [q, items, jobs] = await Promise.all([api('quotes/' + enc(id)), api('quote_line_items?' + qs({quote_id: id, limit: 100})), api('jobs?' + qs({quote_id: id, limit: 1}))]);
+  const draft = q.status === 'draft';
+  const counted = items.filter(i => !i.optional || i.selected), lineTotal = i => Math.round(i.quantity * i.unit_price_cents);
+  const subtotal = counted.reduce((n, i) => n + lineTotal(i), 0);
+  const actions = [];
+  if (draft) actions.push(btn('Edit', () => recordForm('quotes', q), '', 'edit'), btn('Mark as sent', () => act(() => patch('quotes', q.id, {status: 'sent'}, 'Quote marked as sent')), 'primary'));
+  if (q.status === 'sent') actions.push(btn('Mark declined', () => act(() => patch('quotes', q.id, {status: 'declined'}, 'Quote declined')), 'danger'), btn('Back to draft', () => act(() => patch('quotes', q.id, {status: 'draft'}, 'Quote returned to draft'))), btn('Mark approved', () => act(() => patch('quotes', q.id, {status: 'approved'}, 'Quote approved')), 'primary', 'check'));
+  if (q.status === 'approved' && !jobs.length) actions.push(btn('Convert to job', () => convertQuote(q), 'gold', 'truck'));
+  if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
+  if (['declined', 'expired'].includes(q.status)) actions.push(btn('Reopen as draft', () => act(() => patch('quotes', q.id, {status: 'draft'}, 'Quote reopened'))));
+  root.append(crumb('#/quotes', 'Quotes'));
+  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Quote #' + shortId(q.id)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('quotes', q.status), h('span', {text: 'for '}), clientLink(q.customer_id, q.customer_name)))), h('div', {class: 'actions'}, ...actions)));
+
+  const tbody = h('tbody');
+  for (const it of items) {
+    const off = it.optional && !it.selected;
+    tbody.append(h('tr', {class: it.optional ? 'optional-row' + (off ? ' off' : '') : ''},
+      h('td', null, h('span', {class: 'cell-main', text: it.description}), it.optional ? h('span', {class: 'tag', text: 'Optional'}) : null),
+      h('td', {class: 'num', text: String(it.quantity)}), h('td', {class: 'num', text: money(it.unit_price_cents)}), h('td', {class: 'num', text: off ? '—' : money(lineTotal(it))}),
+      h('td', {class: 'num'}, draft ? h('div', {class: 'actions'}, it.optional ? btn(it.selected ? 'Remove' : 'Include', () => act(async () => { await api('quote_line_items/' + enc(it.id), 'PATCH', {selected: !it.selected}); await api('workflows/quote-recalculate', 'POST', {id: q.id}); route(); }), 'sm') : null, btn('Edit', () => lineItemForm(q, it, items.length), 'sm ghost')) : null)));
+  }
+  const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
+    : emptyState('No line items', draft ? 'Add services like truck loads, appliance haul-away or labor hours.' : 'This quote was priced as a single total.');
+  const mismatch = items.length && subtotal !== q.total_cents;
+  const totals = h('div', {class: 'totals'},
+    items.length ? h('div', null, h('span', {class: 'muted', text: 'Line item subtotal'}), h('span', {class: 'mono', text: money(subtotal)})) : null,
+    h('div', {class: 'grand'}, h('span', {text: 'Quote total'}), h('span', {class: 'mono', text: money(q.total_cents)})),
+    mismatch && draft ? btn('Update total to ' + money(subtotal), () => act(async () => { await api('workflows/quote-recalculate', 'POST', {id: q.id}); toast('Quote total updated'); route(); }), 'sm gold') : null);
+  const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus') : null), table, totals));
+  const margin = q.total_cents ? Math.round((q.total_cents - q.estimated_cost_cents) / q.total_cents * 100) : 0;
+  const side = h('div', {class: 'stack'},
+    card('Quote details', h('div', {class: 'card-body'}, props([['Client', clientLink(q.customer_id, q.customer_name)], ['Property', q.property_address || '—'], ['Created', fmtDate(q.created_at)]]))),
+    card('Profitability', h('div', {class: 'card-body'}, props([['Estimated cost', money(q.estimated_cost_cents)], ['Estimated profit', h('strong', {class: 'mono ' + (q.total_cents >= q.estimated_cost_cents ? 'profit-pos' : 'profit-neg'), text: money(q.total_cents - q.estimated_cost_cents) + (q.total_cents ? ' · ' + margin + '%' : '')})]]), h('a', {class: 'btn sm', href: '#/estimator', text: 'Open job costing calculator'}))));
+  side.lastChild.querySelector('.btn').style.marginTop = '14px';
+  root.append(h('div', {class: 'grid detail'}, main, side));
+}
+function lineItemForm(q, it, count) {
+  openDrawer(it ? 'Edit line item' : 'Add line item', body => {
+    const desc = h('textarea', {required: true, value: it?.description || '', placeholder: 'e.g. Full truck load (approx. 15 cu yd)', maxLength: 4000});
+    const qty = h('input', {type: 'number', min: '0.01', step: 'any', required: true, value: it?.quantity ?? 1});
+    const price = h('input', {type: 'number', min: '0', step: '0.01', required: true, value: it ? (it.unit_price_cents / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, price);
+    const opt = h('input', {type: 'checkbox', checked: !!it?.optional});
+    const optWrap = h('label', {class: 'field check'}, opt, h('span', {text: 'Optional add-on (client can include or remove)'}));
+    body.append(field('Description', desc), h('div', {class: 'row2'}, field('Quantity', qty), field('Unit price', price)), optWrap);
+    return async () => {
+      const data = {description: desc.value.trim(), quantity: Number(qty.value), unit_price_cents: Math.round(Number(price.value) * 100), optional: opt.checked};
+      if (it) await api('quote_line_items/' + enc(it.id), 'PATCH', data);
+      else await api('quote_line_items', 'POST', {...data, quote_id: q.id, position: count, selected: !opt.checked});
+      await api('workflows/quote-recalculate', 'POST', {id: q.id});
+      toast(it ? 'Line item updated' : 'Line item added'); route();
+    };
+  }, it ? 'Save' : 'Add item');
+}
+function convertQuote(q) {
+  openDrawer('Convert quote to job', body => {
+    const title = h('input', {required: true, maxLength: 200, value: 'Junk removal' + (q.property_address ? ' — ' + q.property_address.split(',')[0] : q.customer_name ? ' — ' + q.customer_name : '')});
+    body.append(h('p', {class: 'muted', text: 'Creates an unscheduled job linked to this approved quote. Client and property are copied automatically.'}), field('Job title', title));
+    return async () => { const r = await api('workflows/quote-to-job', 'POST', {id: q.id, title: title.value.trim()}); toast('Job created'); go('jobs/' + enc(r.id)); };
+  }, 'Create job');
+}
+
+PAGES.jobs = async (root, id, params) => {
+  if (id) return jobDetail(root, id);
+  await listPage(root, params, {table: 'jobs', path: 'jobs', title: 'Jobs', newLabel: 'New job', tabs: ['unscheduled', 'scheduled', 'in_progress', 'completed'],
+    emptyTitle: 'No jobs yet', emptyText: 'Convert an approved quote or create a job directly.', href: r => '#/jobs/' + enc(r.id),
+    cols: [{label: 'Job', render: r => two(r.title, '#' + shortId(r.id))}, {label: 'Client', render: r => two(r.customer_name, r.property_address)}, {label: 'Schedule', hideSm: true, render: r => fmtDateTime(r.scheduled_start)}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : '—'}]});
+};
+async function jobDetail(root, id) {
+  const [j, expenses, invoices] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5}))]);
+  const actions = [btn('Edit', () => recordForm('jobs', j), '', 'edit')];
+  if (j.status === 'unscheduled') actions.push(btn('Schedule', () => recordForm('jobs', j), 'primary', 'calendar'));
+  if (j.status === 'scheduled') actions.push(btn('Start job', () => act(() => patch('jobs', j.id, {status: 'in_progress'}, 'Job started')), 'primary'));
+  if (['scheduled', 'in_progress'].includes(j.status)) actions.push(btn('Mark complete', () => act(() => patch('jobs', j.id, {status: 'completed'}, 'Job completed')), j.status === 'in_progress' ? 'primary' : '', 'check'));
+  if (j.status === 'completed' && j.quote_id && !invoices.length) actions.push(btn('Create invoice', () => act(async () => { const r = await api('workflows/job-to-invoice', 'POST', {id: j.id}); toast('Draft invoice created'); go('invoices/' + enc(r.id)); }), 'gold', 'invoice'));
+  if (invoices.length) actions.push(h('a', {class: 'btn', href: '#/invoices/' + enc(invoices[0].id)}, icon('invoice'), h('span', {text: 'View invoice'})));
+  root.append(crumb('#/jobs', 'Jobs'));
+  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.title}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: 'Job #' + shortId(j.id) + ' for '}), clientLink(j.customer_id, j.customer_name)))), h('div', {class: 'actions'}, ...actions)));
+  const cost = expenses.reduce((n, e) => n + e.amount_cents, 0), revenue = j.quote_total_cents || 0, weight = expenses.reduce((n, e) => n + (e.weight_lb || 0), 0);
+  const expList = expenses.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Category'}), h('th', {class: 'num', text: 'Weight'}), h('th', {class: 'num', text: 'Amount'}), h('th', {class: 'num', text: ''}))),
+    h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, fmtDate(e.created_at))), h('td', {class: 'num', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn('Edit', () => recordForm('expenses', e), 'sm ghost')))))))
+    : emptyState('No costs recorded', 'Log dump tickets, labor and fuel to see actual profit on this job.');
+  const main = h('div', {class: 'stack'},
+    card('Visit', h('div', {class: 'card-body'}, props([['Starts', fmtDateTime(j.scheduled_start)], ['Ends', j.scheduled_end ? fmtDateTime(j.scheduled_end) : '—'], ['Property', j.property_address || '—']]))),
+    card('Job costs', expList, btn('Add cost', () => recordForm('expenses', null, {job_id: j.id}), 'sm', 'plus')));
+  const profit = revenue - cost;
+  const side = h('div', {class: 'stack'},
+    card('Profitability', h('div', {class: 'card-body'}, props([['Job value (quote)', j.quote_id ? h('a', {href: '#/quotes/' + enc(j.quote_id), text: money(revenue)}) : 'No linked quote'], ['Actual costs', money(cost)], ['Disposal weight', weight ? weight.toLocaleString() + ' lb' : '—'], ['Profit', h('strong', {class: 'mono ' + (profit >= 0 ? 'profit-pos' : 'profit-neg'), text: money(profit) + (revenue ? ' · ' + Math.round(profit / revenue * 100) + '%' : '')})]]))),
+    card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(j.customer_id, j.customer_name)]]))));
+  root.append(h('div', {class: 'grid detail'}, main, side));
+}
+
+PAGES.invoices = async (root, id, params) => {
+  if (id) return invoiceDetail(root, id);
+  await listPage(root, params, {table: 'invoices', path: 'invoices', title: 'Invoices', newLabel: 'New invoice', tabs: ['draft', 'sent', 'partial', 'paid'],
+    emptyTitle: 'No invoices yet', emptyText: 'Create invoices from completed jobs.', href: r => '#/invoices/' + enc(r.id),
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + shortId(r.id)))}, {label: 'Job', hideSm: true, render: r => r.job_title}, {label: 'Status', render: r => badge('invoices', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}, {label: 'Balance', num: true, render: r => ['void', 'draft'].includes(r.status) ? '—' : money(r.total_cents - r.paid_cents)}]});
+};
+async function invoiceDetail(root, id) {
+  const [inv, payments] = await Promise.all([api('invoices/' + enc(id)), api('payments?' + qs({invoice_id: id, limit: 100}))]);
+  const balance = inv.total_cents - inv.paid_cents, locked = ['partial', 'paid'].includes(inv.status);
+  const actions = [];
+  if (!locked && inv.status !== 'void') actions.push(btn('Edit', () => recordForm('invoices', inv), '', 'edit'));
+  if (inv.status === 'draft') actions.push(btn('Mark as sent', () => act(() => patch('invoices', inv.id, {status: 'sent'}, 'Invoice marked as sent')), 'primary'));
+  if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Collect payment', () => paymentForm(inv), 'gold', 'card'));
+  if (['draft', 'sent'].includes(inv.status)) actions.push(btn('Void', () => { if (confirm('Void this invoice? This cannot be undone from the app.')) act(() => patch('invoices', inv.id, {status: 'void'}, 'Invoice voided')); }, 'danger'));
+  root.append(crumb('#/invoices', 'Invoices'));
+  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Invoice #' + shortId(inv.id)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('invoices', inv.status), h('span', {text: 'for '}), clientLink(inv.customer_id, inv.customer_name)))), h('div', {class: 'actions'}, ...actions)));
+  const pct = inv.total_cents ? Math.min(100, Math.round(inv.paid_cents / inv.total_cents * 100)) : 0;
+  const bar = h('div', {class: 'progress'}, h('span')); bar.firstChild.style.width = pct + '%';
+  const payList = payments.length ? h('ul', {class: 'list-plain'}, ...payments.map(p => h('li', null, two(money(p.amount_cents) + ' · ' + p.provider[0].toUpperCase() + p.provider.slice(1), [fmtDate(p.created_at), p.reference ? 'Ref ' + p.reference : ''].filter(Boolean).join(' · ')), h('span', {class: 'badge b-green', text: 'Received'}))))
+    : emptyState('No payments yet', inv.status === 'draft' ? 'Mark the invoice as sent to start collecting.' : 'Record cash or check payments as they come in.');
+  const main = h('div', {class: 'stack'},
+    h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Summary'})), h('div', {class: 'card-body'}, props([['Job', h('a', {href: '#/jobs/' + enc(inv.job_id), text: inv.job_title || 'View job'})], ['Issued', fmtDate(inv.created_at)]])),
+      h('div', {class: 'totals'}, h('div', null, h('span', {class: 'muted', text: 'Total'}), h('span', {class: 'mono', text: money(inv.total_cents)})), h('div', null, h('span', {class: 'muted', text: 'Payments'}), h('span', {class: 'mono', text: '−' + money(inv.paid_cents)})), h('div', {class: 'grand'}, h('span', {text: 'Balance due'}), h('span', {class: 'mono', text: money(inv.status === 'void' ? 0 : balance)})))),
+    card('Payments', payList));
+  const side = h('div', {class: 'stack'}, card('Collection', h('div', {class: 'card-body'}, h('div', {class: 'kpi', style: null}, h('span', {text: pct + '% collected'}), h('strong', {class: 'mono', text: money(inv.paid_cents)}), h('small', {text: 'of ' + money(inv.total_cents)})), bar)),
+    card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(inv.customer_id, inv.customer_name)]]))));
+  side.querySelector('.kpi').style.padding = '0';
+  root.append(h('div', {class: 'grid detail'}, main, side));
+}
+function paymentForm(inv) {
+  const balance = inv.total_cents - inv.paid_cents, key = crypto.randomUUID();
+  openDrawer('Collect payment', body => {
+    const amount = h('input', {type: 'number', min: '0.01', step: '0.01', max: (balance / 100).toFixed(2), required: true, value: (balance / 100).toFixed(2)}); h('div', {class: 'money-input'}, amount);
+    const method = select([['cash', 'Cash'], ['check', 'Check'], ['other', 'Other']], 'check', 'Select method'); method.required = true;
+    const ref = h('input', {maxLength: 200, placeholder: 'Check number or note'});
+    body.append(h('p', {class: 'muted', text: 'Balance due: ' + money(balance) + '. Card payments will be available once Stripe is connected.'}), field('Amount', amount), field('Method', method), field('Reference (optional)', ref));
+    return async () => {
+      const r = await api('workflows/record-payment', 'POST', {id: inv.id, amount_cents: Math.round(Number(amount.value) * 100), provider: method.value, reference: ref.value.trim() || null, key});
+      toast(r.duplicate ? 'Payment was already recorded' : 'Payment recorded'); route();
+    };
+  }, 'Record payment');
+}
+
+PAGES.payments = async (root, id, params) => {
+  await listPage(root, params, {table: 'payments', path: 'payments', title: 'Payments', sub: 'Cash, check and other payments recorded against invoices.',
+    emptyTitle: 'No payments yet', emptyText: 'Payments recorded on invoices appear here.', href: r => '#/invoices/' + enc(r.invoice_id),
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + shortId(r.invoice_id)))}, {label: 'Date', render: r => fmtDate(r.created_at)}, {label: 'Method', render: r => r.provider[0].toUpperCase() + r.provider.slice(1) + (r.reference ? ' · ' + r.reference : '')}, {label: 'Amount', num: true, render: r => money(r.amount_cents)}]});
+};
+
+PAGES.expenses = async (root, id, params) => {
+  await listPage(root, params, {table: 'expenses', path: 'expenses', title: 'Expenses', newLabel: 'New expense', sub: 'Job costs — dump fees, labor, fuel and equipment.',
+    emptyTitle: 'No expenses yet', emptyText: 'Track job costs to compare actual against estimated profit.', href: r => '#/jobs/' + enc(r.job_id),
+    cols: [{label: 'Category', render: r => two(r.category, fmtDate(r.created_at))}, {label: 'Job', render: r => '#' + shortId(r.job_id)}, {label: 'Weight', num: true, hideSm: true, render: r => r.weight_lb != null ? r.weight_lb.toLocaleString() + ' lb' : '—'}, {label: 'Amount', num: true, render: r => money(r.amount_cents)}]});
+};
+
+PAGES.schedule = async (root, id, params) => {
+  const base = params.get('week') ? new Date(params.get('week') + 'T00:00:00') : new Date();
+  const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() - ((base.getDay() + 6) % 7));
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+  const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const shift = n => '#/schedule?week=' + ymd(new Date(start.getFullYear(), start.getMonth(), start.getDate() + n));
+  const [jobs, unscheduled] = await Promise.all([api('jobs?' + qs({scheduled_start_from: start.toISOString(), scheduled_start_to: end.toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 20}))]);
+  const label = start.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ' – ' + new Date(end - 86400000).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+  root.append(pageHead('Schedule', label,
+    h('a', {class: 'btn', href: '#/schedule', text: 'Today'}), h('a', {class: 'icon-btn', href: shift(-7), 'aria-label': 'Previous week'}, icon('left')), h('a', {class: 'icon-btn', href: shift(7), 'aria-label': 'Next week'}, icon('right')),
+    btn('New job', () => recordForm('jobs', null, {}, x => go('jobs/' + enc(x))), 'primary', 'plus')));
+  const week = h('div', {class: 'week'}), today = ymd(new Date());
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i), key = ymd(d);
+    const dayJobs = jobs.filter(j => ymd(parseDate(j.scheduled_start)) === key).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start));
+    week.append(h('div', {class: 'day' + (key === today ? ' today' : '') + (i > 4 ? ' weekend' : '')},
+      h('div', {class: 'day-head'}, h('span', {text: d.toLocaleDateString(undefined, {weekday: 'short'})}), h('strong', {text: String(d.getDate())})),
+      h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status, href: '#/jobs/' + enc(j.id)}, h('b', {text: fmtTime(j.scheduled_start) + ' · ' + j.title}), h('span', {text: j.customer_name || ''}))))));
+  }
+  root.append(h('div', {class: 'card'}, week));
+  if (unscheduled.length) {
+    const c = card('Unscheduled jobs', h('ul', {class: 'list-plain'}, ...unscheduled.map(j => h('li', null, h('a', {href: '#/jobs/' + enc(j.id)}, two(j.title, j.customer_name)), btn('Schedule', () => recordForm('jobs', j), 'sm', 'calendar')))));
+    c.style.marginTop = '18px'; root.append(c);
+  }
+};
+
+PAGES.estimator = async root => {
+  root.append(pageHead('Job costing', 'Price junk removal jobs from crew time, disposal weight and target margin.'));
+  const defs = [['workers', 'Crew size', 3, 'number', 1], ['hours', 'Hours per day', 8, 'number', 0.25], ['days', 'Days', 1, 'number', 0.5], ['wageCents', 'Hourly wage', 2000, 'money'], ['weightLb', 'Estimated weight (lb)', 1000, 'number', 1], ['disposalCentsPerLb', 'Disposal cost per lb (¢)', 5.2, 'number', 0.1], ['mileageCents', 'Travel & fuel', 0, 'money'], ['overheadCents', 'Other costs', 0, 'money'], ['marginBps', 'Target margin (%)', 4500, 'pct']];
+  const inputs = {}, body = h('div', {class: 'card-body'});
+  const grid = h('div', {class: 'row2'});
+  for (const [k, label, v, type, step] of defs) {
+    const c = h('input', {type: 'number', min: '0', step: type === 'money' ? '0.01' : type === 'pct' ? '0.5' : String(step), required: true, value: type === 'money' ? (v / 100).toFixed(2) : type === 'pct' ? v / 100 : v});
+    if (type === 'money') h('div', {class: 'money-input'}, c);
+    if (type === 'pct') c.max = '99';
+    inputs[k] = {c, type}; grid.append(field(label, c));
+  }
+  const result = h('div', {class: 'card-body est-result'}, h('p', {class: 'muted', text: 'Enter job details and calculate.'}));
+  const form = h('form', null, body, h('div', {class: 'drawer-foot'}, h('button', {class: 'btn primary', type: 'submit', text: 'Calculate price'})));
+  body.append(grid);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const input = Object.fromEntries(Object.entries(inputs).map(([k, {c, type}]) => [k, type === 'money' ? Math.round(Number(c.value) * 100) : type === 'pct' ? Math.round(Number(c.value) * 100) : Number(c.value)]));
+    await act(async () => {
+      const d = await api('estimate', 'POST', input);
+      result.replaceChildren(h('span', {class: 'muted', text: 'Recommended price'}), h('div', {class: 'hero mono', text: money(d.quoteCents)}),
+        ...[['Labor', d.laborCents], ['Disposal', d.disposalCents], ['Total cost', d.costCents], ['Profit', d.profitCents]].map(([l, v]) => h('div', null, h('span', {class: 'muted', text: l}), h('span', {class: 'mono' + (l === 'Profit' ? ' profit-pos' : ''), text: money(v)}))));
+    });
+  };
+  root.append(h('div', {class: 'grid detail'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Job inputs'})), form), h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Estimate'})), result)));
+};
+
+PAGES.settings = async root => {
+  root.append(pageHead('Apps & settings', 'Connected services and account configuration.'));
+  const row = (abbr, color, name, desc, state) => { const logo = h('div', {class: 'logo-box', text: abbr}); logo.style.background = color; return h('div', {class: 'integration'}, logo, h('div', null, h('div', {class: 'cell-main', text: name}), h('div', {class: 'cell-sub', text: desc})), h('div', {class: 'actions'}, h('span', {class: 'badge b-gray', text: state}))); };
+  root.append(card('Integrations', h('div', null,
+    row('S', '#635bff', 'Stripe', 'Card payments and online checkout for invoices.', 'Not connected'),
+    row('QB', '#2ca01c', 'QuickBooks Online', 'Sync clients, invoices and payments to accounting.', 'Not connected'),
+    row('G', '#f47b20', 'Grasshopper', 'Click-to-call from client records. Automated sync not supported.', 'Phone links only'))));
+  const c = card('Workspace', h('div', {class: 'card-body'}, props([['Company', 'Garbage Gladiators'], ['Service', 'Junk removal'], ['Environment', 'Development preview — test data only'], ['Signed in as', 'owner']])));
+  c.style.marginTop = '18px'; root.append(c);
+};
+
+buildNav();
+addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0, 0); });
+route();

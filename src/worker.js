@@ -12,8 +12,20 @@ const specs={
 };
 // Read-only through the generic API; payments are written only by the record-payment workflow.
 const readOnly={payments:{filters:['invoice_id'],order:'created_at,id'}};
-specs.properties.filters=['customer_id'];specs.requests.filters=['customer_id'];specs.quotes.filters=['customer_id'];specs.jobs.filters=['customer_id','quote_id'];specs.invoices.filters=['job_id'];
-const selects={invoices:'SELECT invoices.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=invoices.id) paid_cents FROM invoices'};
+specs.customers.search='name';specs.customers.order='name COLLATE NOCASE,id';
+specs.properties.filters=['customer_id'];specs.requests.filters=['customer_id','status'];specs.quotes.filters=['customer_id','status'];specs.jobs.filters=['customer_id','quote_id','status'];specs.invoices.filters=['job_id','customer_id','status'];
+for(const t of ['requests','quotes','jobs','invoices'])specs[t].order='created_at DESC,id';
+specs.jobs.order='coalesce(scheduled_start,\'9999\') ,id';specs.jobs.ranges=['scheduled_start'];
+// Read views add display names; wrapped as a subquery so generic WHERE/ORDER clauses still apply.
+const named=(t,extra='')=>'SELECT * FROM (SELECT t.*,c.name customer_name'+extra+' FROM '+t+' t LEFT JOIN customers c ON c.id=t.customer_id)';
+const selects={
+ properties:named('properties'),requests:named('requests'),
+ quotes:named('quotes',',(SELECT address FROM properties p WHERE p.id=t.property_id) property_address'),
+ jobs:named('jobs',',(SELECT address FROM properties p WHERE p.id=t.property_id) property_address,(SELECT total_cents FROM quotes q WHERE q.id=t.quote_id) quote_total_cents'),
+ invoices:'SELECT * FROM (SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.customer_id,j.title job_title,c.name customer_name FROM invoices i LEFT JOIN jobs j ON j.id=i.job_id LEFT JOIN customers c ON c.id=j.customer_id)',
+ payments:'SELECT * FROM (SELECT p.*,c.name customer_name FROM payments p LEFT JOIN invoices i ON i.id=p.invoice_id LEFT JOIN jobs j ON j.id=i.job_id LEFT JOIN customers c ON c.id=j.customer_id)'
+};
+readOnly.payments.order='created_at DESC,id';
 // Re-checked inside the UPDATE so a concurrent payment or quote status change cannot slip through.
 const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND q.status='draft')"};
 const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position'].includes(k);
@@ -62,18 +74,24 @@ export default {async fetch(request,env){
  if(request.method!=='GET'&&(request.headers.get('Origin')!==url.origin||!request.headers.get('Content-Type')?.startsWith('application/json')))return json({error:'Invalid request origin or content type'},403);
  if(!env.DB)return json({error:'Development database not configured'},503);
  try{
- const parts=url.pathname.split('/').filter(Boolean);const table=parts[1],id=parts[2];if(parts.length>3)return json({error:'Not found'},404);
+ const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);const table=parts[1],id=parts[2];if(parts.length>3)return json({error:'Not found'},404);
  if(table==='workflows'&&id&&request.method==='POST'){const result=await workflow(env.DB,id,await request.json());return json(result.body,result.status);}
  if(table==='estimate'&&request.method==='POST')return json(estimate(await request.json()));
  if(table==='dashboard'&&request.method==='GET'){
- const result=await env.DB.batch([env.DB.prepare('SELECT count(*) n FROM customers'),env.DB.prepare("SELECT count(*) n FROM jobs WHERE status IN ('scheduled','in_progress')"),env.DB.prepare("SELECT coalesce(sum(total_cents),0) n FROM quotes WHERE status='approved'"),env.DB.prepare("SELECT coalesce(sum(i.total_cents-(SELECT coalesce(sum(p.amount_cents),0) FROM payments p WHERE p.invoice_id=i.id)),0) n FROM invoices i WHERE i.status IN ('sent','partial')")]);return json({customers:result[0].results[0].n,activeJobs:result[1].results[0].n,approvedQuoteCents:result[2].results[0].n,outstandingInvoiceCents:result[3].results[0].n});}
+ const counts=t=>env.DB.prepare('SELECT status,count(*) n FROM '+t+' GROUP BY status');
+ const r=await env.DB.batch([env.DB.prepare('SELECT count(*) n FROM customers'),env.DB.prepare("SELECT count(*) n FROM jobs WHERE status IN ('scheduled','in_progress')"),env.DB.prepare("SELECT coalesce(sum(total_cents),0) n FROM quotes WHERE status='approved'"),env.DB.prepare("SELECT coalesce(sum(i.total_cents-(SELECT coalesce(sum(p.amount_cents),0) FROM payments p WHERE p.invoice_id=i.id)),0) n FROM invoices i WHERE i.status IN ('sent','partial')"),counts('requests'),counts('quotes'),counts('jobs'),counts('invoices'),env.DB.prepare("SELECT coalesce(sum(amount_cents),0) n FROM payments WHERE created_at>=datetime('now','-30 days')")]);
+ const byStatus=x=>Object.fromEntries(x.results.map(o=>[o.status,o.n]));
+ return json({customers:r[0].results[0].n,activeJobs:r[1].results[0].n,approvedQuoteCents:r[2].results[0].n,outstandingInvoiceCents:r[3].results[0].n,status:{requests:byStatus(r[4]),quotes:byStatus(r[5]),jobs:byStatus(r[6]),invoices:byStatus(r[7])},collected30dCents:r[8].results[0].n});}
  const spec=Object.hasOwn(specs,table)?specs[table]:Object.hasOwn(readOnly,table)?readOnly[table]:null;
  if(!spec)return json({error:'Not found'},404);
  if(request.method!=='GET'&&!Object.hasOwn(specs,table))return json({error:'Method not allowed'},405);
  const base=selects[table]||'SELECT * FROM '+table;
  if(request.method==='GET'&&!id){
  const limit=Math.min(100,Math.max(1,Number(url.searchParams.get('limit'))||50));const offset=Math.max(0,Math.trunc(Number(url.searchParams.get('offset'))||0));
- const where=[],args=[];for(const [k,v] of url.searchParams){if(k==='limit'||k==='offset')continue;if(!(spec.filters||[]).includes(k)||where.some(w=>w.startsWith(k+'=')))return json({error:'Unsupported filter'},400);where.push(k+'=?');args.push(v);}
+ const where=[],args=[],seen=new Set();for(const [k,v] of url.searchParams){if(k==='limit'||k==='offset')continue;if(seen.has(k))return json({error:'Unsupported filter'},400);seen.add(k);
+ if(k==='q'&&spec.search){where.push(spec.search+" LIKE ? ESCAPE '\\'");args.push('%'+v.slice(0,100).replace(/[\\%_]/g,c=>'\\'+c)+'%');continue;}
+ const range=/^(.+)_(from|to)$/.exec(k);if(range&&(spec.ranges||[]).includes(range[1])){if(!Number.isFinite(Date.parse(v))||!v.endsWith('Z'))return json({error:'Use UTC ISO date'},400);where.push(range[1]+(range[2]==='from'?'>=?':'<?'));args.push(v);continue;}
+ if(!(spec.filters||[]).includes(k))return json({error:'Unsupported filter'},400);where.push(k+'=?');args.push(v);}
  const rows=await env.DB.prepare(base+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY '+(spec.order||'id')+' LIMIT ? OFFSET ?').bind(...args,Math.trunc(limit),offset).all();return json(rows.results);}
  if(request.method==='GET'&&id){const row=await env.DB.prepare(base+' WHERE id=?').bind(id).first();return row?json(row):json({error:'Not found'},404);}
  if(request.method==='POST'&&!id){const body=validate(table,await request.json());await checkLinks(env.DB,table,body);const keys=Object.keys(body),newId=crypto.randomUUID();await env.DB.prepare('INSERT INTO '+table+' (id,'+keys.join(',')+') VALUES (?,'+keys.map(()=>'?').join(',')+')').bind(newId,...Object.values(body)).run();return json({id:newId},201);}

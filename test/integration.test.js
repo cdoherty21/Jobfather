@@ -117,3 +117,28 @@ test('existing workflows run against real schema',async()=>{
  assert.equal((await call('workflows/quote-to-job','POST',{id:quote,title:'X'})).status,201);
  assert.equal((await call('workflows/quote-to-job','POST',{id:quote,title:'X'})).status,409,'no double conversion');
 });
+
+test('list views include names, search, status and date range filters',async()=>{
+ const {call}=client();const {customer,quote,invoice,job}=await sentInvoice(call);
+ await call('customers','POST',{name:'Zed 100%_Co'});
+ assert.equal((await call('customers?q=acme')).body.length,1);
+ assert.equal((await call('customers?q=100%25_')).body[0].name,'Zed 100%_Co');
+ assert.equal((await call('customers?q=%25')).body.length,1,'wildcards escaped');
+ assert.equal((await call('quotes/'+quote)).body.customer_name,'Acme Storage');
+ assert.equal((await call('quotes?status=approved')).body.length,1);
+ assert.equal((await call('quotes?status=draft')).body.length,0);
+ const inv=await call('invoices?customer_id='+customer);
+ assert.equal(inv.body[0].id,invoice);assert.equal(inv.body[0].job_title,'Garage cleanout');
+ await call('jobs/'+job,'PATCH',{scheduled_start:'2026-12-01T15:00:00.000Z',scheduled_end:'2026-12-01T17:00:00.000Z'});
+ assert.equal((await call('jobs?scheduled_start_from=2026-11-30T00:00:00Z&scheduled_start_to=2026-12-07T00:00:00Z')).body.length,1);
+ assert.equal((await call('jobs?scheduled_start_from=2026-12-02T00:00:00Z')).body.length,0);
+ assert.equal((await call('jobs?scheduled_start_from=tomorrow')).status,400);
+ const d=(await call('dashboard')).body;
+ assert.equal(d.status.invoices.sent,1);assert.equal(d.status.quotes.approved,1);
+});
+
+test('encoded ids with colons resolve',async()=>{
+ const {call}=client();const {job,invoice}=await sentInvoice(call);
+ assert.equal((await call('jobs/'+encodeURIComponent(job))).body.id,job);
+ assert.equal((await call('invoices/'+encodeURIComponent(invoice))).status,200);
+});

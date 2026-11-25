@@ -1,1 +1,45 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jobfather | Garbage Gladiators</title><link rel="stylesheet" href="/style.css"></head><body><aside><div class="brand">JOBFATHER</div><small>GARBAGE GLADIATORS</small><nav id="nav"></nav></aside><main><header><div><small>OPERATIONS / DEVELOPMENT PREVIEW</small><h1 id="heading">Overview</h1></div><span class="pill">Test data only</span></header><p id="notice" role="status"></p><section id="view"></section></main><script type="module" src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101418">
+<title>Jobfather · Garbage Gladiators</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="#/">
+      <span class="brand-mark">J</span>
+      <span class="brand-text"><strong>Jobfather</strong><small>Garbage Gladiators</small></span>
+    </a>
+    <div class="create-wrap">
+      <button class="btn-create" id="create-btn" type="button" aria-haspopup="menu" aria-expanded="false">Create</button>
+      <div class="menu" id="create-menu" role="menu" hidden></div>
+    </div>
+    <nav id="nav" aria-label="Main"></nav>
+    <div class="sidebar-foot">
+      <span class="env-dot"></span><span>Development preview · test data only</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="menu-btn" type="button" aria-label="Open menu"></button>
+      <div class="search" id="search">
+        <input id="search-input" type="search" placeholder="Search clients" autocomplete="off" aria-label="Search clients">
+        <div class="search-results" id="search-results" hidden></div>
+      </div>
+      <div class="topbar-right">
+        <a class="avatar" href="#/settings" title="Owner">GG</a>
+      </div>
+    </header>
+    <main id="view" tabindex="-1"></main>
+  </div>
+</div>
+<div id="drawer-root"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
