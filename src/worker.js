@@ -1,0 +1,1 @@
+export default { async fetch(request) { const url = new URL(request.url); if (request.method === 'GET' && url.pathname === '/health') return Response.json({service:'Jobfather',status:'ok',mode:'development'}); return new Response('Not found',{status:404}); } };
