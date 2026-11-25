@@ -1,4 +1,5 @@
 import {estimate} from './costing.js';
+import {workflow} from './workflows.js';
 const specs={
  customers:{fields:['name','email','phone'],required:['name']},
  properties:{fields:['customer_id','address'],required:['customer_id','address']},
@@ -50,6 +51,7 @@ export default {async fetch(request,env){
  if(!env.DB)return json({error:'Development database not configured'},503);
  try{
  const parts=url.pathname.split('/').filter(Boolean);const table=parts[1],id=parts[2];if(parts.length>3)return json({error:'Not found'},404);
+ if(table==='workflows'&&id&&request.method==='POST'){const result=await workflow(env.DB,id,await request.json());return json(result.body,result.status);}
  if(table==='estimate'&&request.method==='POST')return json(estimate(await request.json()));
  if(table==='dashboard'&&request.method==='GET'){
  const result=await env.DB.batch([env.DB.prepare('SELECT count(*) n FROM customers'),env.DB.prepare("SELECT count(*) n FROM jobs WHERE status IN ('scheduled','in_progress')"),env.DB.prepare("SELECT coalesce(sum(total_cents),0) n FROM quotes WHERE status='approved'"),env.DB.prepare("SELECT coalesce(sum(total_cents),0) n FROM invoices WHERE status='sent'")]);return json({customers:result[0].results[0].n,activeJobs:result[1].results[0].n,approvedQuoteCents:result[2].results[0].n,sentInvoiceCents:result[3].results[0].n});}
