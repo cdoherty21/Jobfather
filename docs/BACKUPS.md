@@ -3,7 +3,7 @@
 Jobfather keeps its data in a Cloudflare D1 database. There are two layers of protection.
 
 ## 1. Automatic restore points (Cloudflare D1 Time Travel)
-- Included free. D1 keeps every change for the last **30 days** (7 days on the free plan; check the current limit in the Cloudflare docs) and can restore the database to any minute in that window.
+- Included free. On the Workers Free plan D1 keeps every change for the last **7 days** (30 days on Workers Paid) and can restore the database to any minute in that window. Because the window is short, the monthly backup file below matters.
 - Use it only for real emergencies, such as mass accidental deletion. A restore rewinds **everything** to that moment, including payments and messages recorded since.
 - To restore, use the Cloudflare dashboard → Workers & Pages → D1 → `jobfather` → Time Travel, or run the command line:
   ```

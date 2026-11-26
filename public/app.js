@@ -1048,7 +1048,7 @@ function tempPassword() { const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUV
 SETTINGS.activity = async root => {
   const rows = await api('audit');
   const backup = card('Backup', h('div', {class: 'card-body'},
-    h('p', {class: 'muted', text: 'Download a copy of all clients, requests, quotes, jobs, invoices, payments, expenses and messages as one file. Passwords and connection keys are never included. Cloudflare also keeps 30 days of automatic restore points for the database.'}),
+    h('p', {class: 'muted', text: 'Download a copy of all clients, requests, quotes, jobs, invoices, payments, expenses and messages as one file. Passwords and connection keys are never included. Cloudflare also keeps 7 days of automatic restore points for the database. Download one monthly and keep it with your business records.'}),
     h('a', {class: 'btn', href: '/api/admin/export', download: '', text: 'Download backup'})));
   backup.style.marginBottom = '18px'; root.append(backup);
   root.append(card('Recent activity', rows.length ? h('ul', {class: 'list-plain'}, ...rows.map(r => h('li', null, two(r.action.replace(/\./g, ' › '), [r.username ? '@' + r.username : 'system', r.detail].filter(Boolean).join(' · ')), h('span', {class: 'cell-sub', text: fmtDateTime(r.created_at)})))) : emptyState('No activity yet', 'Sign-ins, account changes and integration changes appear here.')));

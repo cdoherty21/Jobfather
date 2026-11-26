@@ -1,6 +1,6 @@
 // Owner-only data export: every business table as one JSON file the owner can keep offline.
 // Passwords, sessions, two-step secrets, encrypted integration keys and media tokens are never included.
-// For point-in-time restores, Cloudflare D1 Time Travel keeps 30 days of history (see docs/BACKUPS.md).
+// For point-in-time restores, Cloudflare D1 Time Travel keeps 7 days of history on the free plan (see docs/BACKUPS.md).
 import {audit} from './auth.js';
 
 const SKIP=new Set(['sessions','login_attempts','login_challenges','settings','comm_media','d1_migrations','_cf_KV','sqlite_sequence']);
