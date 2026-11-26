@@ -35,3 +35,22 @@ Customers only ever see Garbage Gladiators branding: the payment page (/pay/...)
 
 ## Installable app (PWA)
 `public/manifest.webmanifest`, iOS meta tags in `index.html`/`login.html`, safe-area CSS, and `public/sw.js`, a service worker. The service worker caches only the app shell (HTML/CSS/JS/icons, network-first with a 3 s fallback). `/api` and other dynamic routes are never cached. Every deploy reaches installed apps automatically: app files are fetched network-first, and when the app returns to the foreground it asks the service worker to compare the live `/`, `/app.js` and `/style.css` with its saved copies. If they differ it reloads, or offers a Reload button when a form is open. If you change `SHELL` or the logic in `sw.js`, bump its `VERSION`. Changes to the app icon or name require deleting and re-adding the Home Screen icon (an iOS limitation). Icons: `python3 scripts/make-icons.py` regenerates them from `design/jobfather-logo.webp`.
+
+## Business phone & texting (Twilio)
+Calls, texts/MMS, voicemail, automations and usage tracking built in; replaces Grasshopper. Setup: `docs/PHONE-SETUP.md`. Number transfer checklist: `docs/PHONE-MIGRATION.md`.
+
+### Code layout (`src/comms/`)
+- `twilio.js` is the only Twilio-specific module: REST over fetch, webhook signatures, access tokens, TwiML. To add another provider (e.g. Telnyx), implement the same functions.
+- `core.js`: settings, E.164 normalization, caller identification, permissions, counters, business and quiet hours.
+- `setup.js`: connect/test/disconnect, number selection with automatic webhook configuration, registration status, settings validation.
+- `voice.js`: inbound routing, voicemail, recording, missed calls, outbound browser calls, call-my-cell-first, access tokens.
+- `messaging.js`: the outbox. Every outgoing text passes registration, consent, opt-out, quiet hours, caps and dedupe here. Also inbound texts and STOP/START handling.
+- `automations.js`: 15 automations driven by DB-trigger events (`comm_events`) and time-based scans.
+- `usage.js`, `maintenance.js`, `ai-receptionist.js` (off; no paid AI), `routes.js`.
+
+### Operations
+- Migration `0008_communications.sql` must be applied before deploying this code.
+- The cron trigger (every 10 minutes) runs failed-webhook recovery, automations, the outbox and daily retention.
+- Credentials are stored encrypted (APP_ENCRYPTION_KEY). Webhooks are verified with the Twilio Auth Token. Media is streamed through authenticated endpoints.
+- Browser calling uses the Twilio Voice JS SDK 2.19.0 (`public/twilio-voice.min.js`, Apache-2.0, see `third_party/`). The CSP allows `*.twilio.com` for its websocket and audio.
+- Tests use an in-memory fake of the Twilio API (`test/comms-helpers.js`); no real Twilio calls are made.

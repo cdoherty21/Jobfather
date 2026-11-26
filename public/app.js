@@ -414,7 +414,7 @@ function clientPicker({allowNew = true} = {}) {
 
 /* ---------- Layout chrome ---------- */
 const NAV = [
-  ['', 'home', 'Home'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
+  ['', 'home', 'Home'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
   null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
   'Operations', ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
 ];
@@ -607,7 +607,7 @@ async function clientDetail(root, id) {
   const newMenu = dropdown('New', [['Property', () => recordForm('properties', null, {customer_id: id})], ['Request', () => recordForm('requests', null, {customer_id: id}, x => go('requests/' + enc(x)))], ['Quote', () => recordForm('quotes', null, {customer_id: id, total_cents: 0}, x => go('quotes/' + enc(x)))], ['Job', () => recordForm('jobs', null, {customer_id: id}, x => go('jobs/' + enc(x)))]]);
   root.append(crumb('#/clients', 'Clients'));
   root.append(h('div', {class: 'detail-head'}, h('div', {class: 'detail-title'}, initials(c.name, true), h('div', null, h('h1', {text: c.name}), h('div', {class: 'meta'}, h('span', {text: 'Client since ' + fmtDate(c.created_at)})))),
-    h('div', {class: 'actions'}, c.phone ? h('a', {class: 'btn', href: 'tel:' + c.phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call'})) : null, c.email ? h('a', {class: 'btn', href: 'mailto:' + c.email}, icon('mail'), h('span', {text: 'Email'})) : null, btn('Edit', () => recordForm('customers', c), '', 'edit'), newMenu)));
+    h('div', {class: 'actions'}, (window.JFComms && window.JFComms.contactButtons(c)) || (c.phone ? h('a', {class: 'btn', href: 'tel:' + c.phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call'})) : null), c.email ? h('a', {class: 'btn', href: 'mailto:' + c.email}, icon('mail'), h('span', {text: 'Email'})) : null, btn('Edit', () => recordForm('customers', c), '', 'edit'), newMenu)));
   const owed = invoices.filter(i => ['sent', 'partial'].includes(i.status)).reduce((n, i) => n + i.total_cents - i.paid_cents, 0);
   const rowsOf = (items, type, render) => items.length ? h('ul', {class: 'list-plain'}, ...items.map(x => h('li', null, h('a', {href: '#/' + type + '/' + enc(x.id)}, render(x)), badge(type, x.status)))) : h('div', {class: 'empty', text: 'None yet'});
   const main = h('div', {class: 'stack'},
@@ -620,6 +620,7 @@ async function clientDetail(root, id) {
     card('Contact', h('div', {class: 'card-body'}, props([['Phone', c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—'], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—']]))),
     card('Billing', h('div', {class: 'card-body'}, props([['Current balance', h('strong', {class: 'mono', text: money(owed)})], ['Lifetime invoiced', money(invoices.filter(i => i.status !== 'void').reduce((n, i) => n + i.total_cents, 0))], ['Lifetime paid', money(invoices.reduce((n, i) => n + i.paid_cents, 0))]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
+  if (window.JFComms) await window.JFComms.clientTimeline(main, c);
 }
 function dropdown(label, items) {
   const menu = h('div', {class: 'menu', role: 'menu', hidden: true});
@@ -748,6 +749,7 @@ async function jobDetail(root, id) {
   if (['scheduled', 'in_progress'].includes(j.status)) actions.push(btn('Mark complete', () => act(() => patch('jobs', j.id, {status: 'completed'}, 'Job completed')), j.status === 'in_progress' ? 'primary' : '', 'check'));
   if (j.status === 'completed' && j.quote_id && !invoices.length) actions.push(btn('Create invoice', () => act(async () => { const r = await api('workflows/job-to-invoice', 'POST', {id: j.id}); toast('Draft invoice created'); go('invoices/' + enc(r.id)); }), 'gold', 'invoice'));
   if (invoices.length) actions.push(h('a', {class: 'btn', href: '#/invoices/' + enc(invoices[0].id)}, icon('invoice'), h('span', {text: 'View invoice'})));
+  if (window.JFComms) { const omw = window.JFComms.onMyWayButton(j); if (omw) actions.push(omw); }
   root.append(crumb('#/jobs', 'Jobs'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.title}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: 'Job #' + shortId(j.id) + ' for '}), clientLink(j.customer_id, j.customer_name)))), h('div', {class: 'actions'}, ...actions)));
   const cost = expenses.reduce((n, e) => n + e.amount_cents, 0), revenue = j.quote_total_cents || 0, weight = expenses.reduce((n, e) => n + (e.weight_lb || 0), 0);
@@ -1144,15 +1146,17 @@ SETTINGS.integrations = async (root, params) => {
     h('div', null, btn('Create a new link (stops the old one)', () => { if (confirm('Create a new calendar link? Anyone using the old link will stop seeing jobs.')) act(async () => { await api('integrations/calendar/rotate', 'POST', {}); toast('New calendar link created'); route(); }); }, 'sm'))));
   stack.append(intCard('31', '#1a73e8', 'Google Calendar', 'Scheduled jobs are added to your Google Calendar automatically.', statusBadge(g.connected, 'Connected', g.configured ? 'Keys saved · not connected' : 'Not connected'), ...gBody));
 
-  // Grasshopper
-  stack.append(intCard('G', '#f47b20', 'Grasshopper', 'Business phone.', statusBadge(true, 'Click-to-call', ''),
-    h('div', {class: 'note', text: 'Grasshopper does not offer a public API, so calls and texts can’t sync into Jobfather automatically. Every phone number in the app is tappable: on a phone with the Grasshopper app installed, choose Grasshopper when asked which app to call with, and the call goes out from your business number.'})));
+  // Business phone (replaces Grasshopper)
+  if (window.JFComms) stack.append(await window.JFComms.integrationCard());
 
   // Thumbtack
   stack.append(intCard('T', '#009fd9', 'Thumbtack', 'Lead marketplace.', statusBadge(false, '', 'Not available yet'),
     h('div', {class: 'note', text: 'Thumbtack only offers its lead API to approved software partners, so a direct connection isn’t possible yet. For now, when a Thumbtack lead comes in, add it with Create → Request (takes about 20 seconds). If Thumbtack approves a partner application later, leads can flow in automatically.'})));
   root.append(stack);
 };
+// Shared helpers for feature modules loaded below (communications).
+window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, me: () => ME, loadMe: () => loadMe()};
+await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 buildNav();
 loadMe();
 addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0, 0); });

@@ -51,7 +51,9 @@ export async function usageReport(env){
  }
  for(const m of months){
   const u=m===months[0]?current:await monthUsage(env,m);
-  const e=estimate(u,cfg.prices);
+  // Monthly fees only count for months with activity (or this month), so months before setup show $0.
+  const active=m===months[0]||Object.entries(u).some(([k,v])=>k!=='month'&&v>0);
+  const e=estimate(u,cfg.prices,{includeFixed:active});
   await env.DB.prepare("INSERT INTO comm_usage_monthly(month,estimate_cents,detail,updated_at) VALUES (?,?,?,datetime('now')) ON CONFLICT(month) DO UPDATE SET estimate_cents=excluded.estimate_cents,detail=excluded.detail,updated_at=excluded.updated_at").bind(m,Math.round(e.totalDollars*100),JSON.stringify(u)).run();
  }
  history=(await env.DB.prepare('SELECT month,estimate_cents,actual_cents,detail FROM comm_usage_monthly ORDER BY month DESC LIMIT 12').all()).results.map(r=>({month:r.month,estimateDollars:r.estimate_cents==null?null:r.estimate_cents/100,actualDollars:r.actual_cents==null?null:r.actual_cents/100,usage:r.detail?JSON.parse(r.detail):null}));
