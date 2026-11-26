@@ -18,8 +18,13 @@ Every card shows step-by-step instructions on screen.
 | **Grasshopper** | Tap any phone number to call | Nothing. Grasshopper has no public API, so calls are not logged automatically |
 | **Thumbtack** | Not available | Thumbtack only gives API access to approved partners. Enter Thumbtack leads with **Create → Request** |
 
-## 3. Everyday flow
-**Request → Quote** (add line items) **→ Mark sent → Mark approved → Convert to job → Schedule → Start → Complete → Create invoice → Mark sent → Copy payment link** (send it to the client) or **Record payment** (cash/check).
+## 3. Sending quotes and invoices to customers
+On any quote or invoice, click **Print / PDF**, then choose **Save as PDF** and attach the file to your email or text. These documents carry only the Garbage Gladiators logo and the details from **Settings → Company** (phone, email, website, terms). Customers never see Jobfather.
+
+**Quick quote:** in **Job costing**, enter crew, hours and weight, click **Calculate price**, then **Create quote from this price**. Pick or type the client and the quote is ready to print.
+
+## 4. Everyday flow
+New client (type the address and pick it from the list; job notes become a request) → **Request → Quote** (add line items) **→ Mark sent → Mark approved → Convert to job → Schedule → Start → Complete → Create invoice → Mark sent → Copy payment link** (send it to the client) or **Record payment** (cash/check).
 
 ## Good to know
 - **Card payments:** recorded automatically. Refunds are done in Stripe and are not yet reflected here.

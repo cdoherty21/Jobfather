@@ -4,6 +4,7 @@ import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUs
 import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
 import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,qbAccounts,saveQbOptions,qbSync,qbRetry,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
+import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from './documents.js';
 
 const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
@@ -64,6 +65,8 @@ async function route(request,env){
   try{await qbCallback(env,origin,url,user);return redirect('/#/settings/integrations?qb=connected');}
   catch(e){return redirect('/#/settings/integrations?qb_error='+encodeURIComponent(e.message));}
  }
+ m=/^\/print\/(quote|invoice)\/([^/]+)$/.exec(path);
+ if(m&&method==='GET'){const id=decodeURIComponent(m[2]);return m[1]==='quote'?quoteDocument(env,id):invoiceDocument(env,id);}
  if(!path.startsWith('/api/')){if(!['GET','HEAD'].includes(method))return json({error:'Method not allowed'},405);return asset(request,env);}
 
  if(path==='/api/auth/logout'&&method==='POST')return json({ok:true},200,{'Set-Cookie':await logout(request,env)});
@@ -76,6 +79,9 @@ async function route(request,env){
  if(m&&method==='PATCH'){await updateUser(request,env,user,m[1]);return json({ok:true});}
  if(path==='/api/audit'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json((await env.DB.prepare('SELECT a.action,a.detail,a.created_at,u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100').all()).results);}
 
+ if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});
+ if(path==='/api/company'&&method==='GET')return json(await getCompany(env));
+ if(path==='/api/company'&&method==='POST')return json(await saveCompany(env,user,await request.json()));
  if(path==='/api/integrations'&&method==='GET')return json(await integrations(env,origin));
  if(path==='/api/integrations/stripe'&&method==='POST'){const b=await request.json();return json(await connectStripe(env,origin,user,b.secretKey));}
  if(path==='/api/integrations/stripe/disconnect'&&method==='POST'){await disconnectStripe(env,user);return json({ok:true});}

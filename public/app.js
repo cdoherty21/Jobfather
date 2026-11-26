@@ -92,8 +92,8 @@ function toast(msg, error) {
 
 /* ---------- Drawer forms ---------- */
 const FIELDS = {
-  customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {k: 'email', label: 'Email', type: 'email'}, {k: 'phone', label: 'Phone', type: 'tel'}],
-  properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'textarea', req: true, ph: '123 Main St, City, ST 00000'}],
+  customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {row: [{k: 'phone', label: 'Phone', type: 'tel'}, {k: 'email', label: 'Email', type: 'email'}]}, {k: 'address', label: 'Address', type: 'address', createOnly: true, hint: 'Start typing and pick the matching address. Saved as the client’s property.'}, {k: 'job_notes', label: 'Job notes', type: 'textarea', createOnly: true, ph: 'What needs to go? Items, volume, stairs/access, preferred dates…', hint: 'Saved as a new request for this client so it’s ready to quote.'}],
+  properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'address', req: true}],
   requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'title', label: 'Job title', req: true, ph: 'e.g. Garage cleanout — full truck'}, {row: [{k: 'scheduled_start', label: 'Start', type: 'datetime'}, {k: 'scheduled_end', label: 'End', type: 'datetime'}]}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
@@ -131,7 +131,7 @@ function closeDrawer() { $('#drawer-root').replaceChildren(); closeDrawer.off?.(
 let fieldSeq = 0;
 function field(label, control, hint) {
   const id = 'f' + (++fieldSeq); control.id = id;
-  const wrap = h('div', {class: 'field'}, h('label', {for: id, text: label}), control.closest?.('.money-input') ? control.parentNode : control);
+  const wrap = h('div', {class: 'field'}, h('label', {for: id, text: label}), control.closest?.('.money-input, .ac') ? control.parentNode : control);
   if (hint) wrap.append(h('div', {class: 'hint', text: hint}));
   return wrap;
 }
@@ -158,6 +158,7 @@ function recordForm(table, record, prefill = {}, after) {
     };
     const build = async f => {
       if (f.editOnly && !editing) return null;
+      if (f.createOnly && editing) return null;
       let c;
       const v = values[f.k];
       if (f.type === 'client') c = select(await options('customers?limit=100', r => r.name), v, 'Select a client');
@@ -165,6 +166,7 @@ function recordForm(table, record, prefill = {}, after) {
       else if (f.type === 'job') c = select(await options('jobs?limit=100', r => r.title + ' · ' + (r.customer_name || '')), v, 'Select a job');
       else if (f.type === 'status') c = select(EDITABLE_STATUS[table].map(s => [s, STATUS[table][s][0]]), v, 'Select status');
       else if (f.type === 'category') { c = h('input', {list: 'cat-list', value: v || ''}); body.append(h('datalist', {id: 'cat-list'}, ...['Labor', 'Dump / disposal fees', 'Fuel & mileage', 'Equipment rental', 'Supplies', 'Subcontractor', 'Other'].map(x => h('option', {value: x})))); }
+      else if (f.type === 'address') c = addressInput(v || '');
       else if (f.type === 'textarea') c = h('textarea', {value: v || '', placeholder: f.ph || ''});
       else if (f.type === 'money') { c = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', value: v != null ? (v / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, c); }
       else if (f.type === 'number') c = h('input', {type: 'number', min: '0', step: 'any', value: v ?? ''});
@@ -192,11 +194,46 @@ function recordForm(table, record, prefill = {}, after) {
         out[k] = f.type === 'money' ? Math.round(Number(raw) * 100) : f.type === 'number' ? Number(raw) : f.type === 'datetime' ? new Date(raw).toISOString() : raw;
       }
       if (table === 'jobs' && out.scheduled_start && (editing ? out.status === 'unscheduled' : !out.status)) out.status = 'scheduled';
+      const extra = {}; if (table === 'customers') for (const k of ['address', 'job_notes']) { if (k in out) { extra[k] = out[k]; delete out[k]; } }
       const res = await api(table + (editing ? '/' + enc(record.id) : ''), editing ? 'PATCH' : 'POST', out);
-      toast((noun[0].toUpperCase() + noun.slice(1)) + (editing ? ' updated' : ' created'));
+      if (extra.address) await api('properties', 'POST', {customer_id: res.id, address: extra.address});
+      if (extra.job_notes) await api('requests', 'POST', {customer_id: res.id, description: extra.job_notes});
+      toast((noun[0].toUpperCase() + noun.slice(1)) + (editing ? ' updated' : ' created') + (extra.job_notes ? ' with a new request' : ''));
       if (after) after(res.id || record?.id); else route();
     };
   }, editing ? 'Save changes' : 'Create ' + noun);
+}
+
+/* ---------- Address autofill ---------- */
+// Text input with a suggestion dropdown (ARIA combobox). Typing freely is always allowed.
+let acSeq = 0;
+function addressInput(value) {
+  const listId = 'ac' + (++acSeq);
+  const input = h('input', {value, autocomplete: 'off', spellcheck: false, placeholder: 'Start typing an address…', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId, maxLength: 300});
+  const list = h('div', {class: 'ac-list', id: listId, role: 'listbox', hidden: true});
+  h('div', {class: 'ac'}, input, list);
+  let timer, seq = 0, items = [], active = -1;
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; };
+  const choose = i => { input.value = items[i].label; close(); input.dispatchEvent(new Event('change')); };
+  const paint = () => {
+    list.replaceChildren(...(items.length ? items.map((it, i) => h('div', {role: 'option', id: listId + '-' + i, 'aria-selected': String(i === active), onmousedown: e => { e.preventDefault(); choose(i); }}, icon('pin'), h('span', {text: it.label}))) : [h('div', {class: 'ac-empty', text: 'No matches — keep typing, or just enter the address as is.'})]));
+    list.hidden = false; input.setAttribute('aria-expanded', 'true');
+    if (active >= 0) input.setAttribute('aria-activedescendant', listId + '-' + active); else input.removeAttribute('aria-activedescendant');
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer); const q = input.value.trim();
+    if (q.length < 4) { close(); return; }
+    timer = setTimeout(async () => { const mine = ++seq; try { const r = await api('address-search?' + qs({q})); if (mine !== seq) return; items = r; active = -1; paint(); } catch { close(); } }, 250);
+  });
+  input.addEventListener('keydown', e => {
+    if (list.hidden || !items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; paint(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; paint(); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(active); }
+    else if (e.key === 'Escape') { e.stopPropagation(); close(); }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 100));
+  return input;
 }
 
 /* ---------- Layout chrome ---------- */
@@ -446,6 +483,7 @@ async function quoteDetail(root, id) {
   const counted = items.filter(i => !i.optional || i.selected), lineTotal = i => Math.round(i.quantity * i.unit_price_cents);
   const subtotal = counted.reduce((n, i) => n + lineTotal(i), 0);
   const actions = [];
+  actions.push(h('a', {class: 'btn', href: '/print/quote/' + enc(q.id), target: '_blank', rel: 'noopener'}, icon('quote'), h('span', {text: 'Print / PDF'})));
   if (draft) actions.push(btn('Edit', () => recordForm('quotes', q), '', 'edit'), btn('Mark as sent', () => act(() => patch('quotes', q.id, {status: 'sent'}, 'Quote marked as sent')), 'primary'));
   if (q.status === 'sent') actions.push(btn('Mark declined', () => act(() => patch('quotes', q.id, {status: 'declined'}, 'Quote declined')), 'danger'), btn('Back to draft', () => act(() => patch('quotes', q.id, {status: 'draft'}, 'Quote returned to draft'))), btn('Mark approved', () => act(() => patch('quotes', q.id, {status: 'approved'}, 'Quote approved')), 'primary', 'check'));
   if (q.status === 'approved' && !jobs.length) actions.push(btn('Convert to job', () => convertQuote(q), 'gold', 'truck'));
@@ -546,6 +584,7 @@ async function invoiceDetail(root, id) {
   if (!locked && inv.status !== 'void') actions.push(btn('Edit', () => recordForm('invoices', inv), '', 'edit'));
   if (inv.status === 'draft') actions.push(btn('Mark as sent', () => act(() => patch('invoices', inv.id, {status: 'sent'}, 'Invoice marked as sent')), 'primary'));
   if (['sent', 'partial'].includes(inv.status) && stripeOn) actions.push(btn('Copy payment link', () => act(async () => { const r = await api('invoices/' + enc(inv.id) + '/pay-link', 'POST', {}); try { await navigator.clipboard.writeText(r.url); toast('Stripe payment link copied (' + money(r.amount) + ') — text or email it to the client'); } catch { prompt('Copy this payment link:', r.url); } }), '', 'card'));
+  actions.push(h('a', {class: 'btn', href: '/print/invoice/' + enc(inv.id), target: '_blank', rel: 'noopener'}, icon('invoice'), h('span', {text: 'Print / PDF'})));
   if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Record payment', () => paymentForm(inv), 'gold', 'card'));
   if (['draft', 'sent'].includes(inv.status)) actions.push(btn('Void', () => { if (confirm('Void this invoice? This cannot be undone from the app.')) act(() => patch('invoices', inv.id, {status: 'void'}, 'Invoice voided')); }, 'danger'));
   root.append(crumb('#/invoices', 'Invoices'));
@@ -616,6 +655,40 @@ PAGES.schedule = async (root, id, params) => {
   }
 };
 
+function quoteFromEstimate(input, d) {
+  const hours = input.hours * input.days;
+  const summary = 'Junk removal — ' + input.workers + '-person crew, about ' + (Math.round(hours * 10) / 10) + ' hour' + (hours === 1 ? '' : 's') + (input.weightLb ? ', est. ' + Number(input.weightLb).toLocaleString() + ' lb hauled and disposed' : '');
+  openDrawer('Create quote', async body => {
+    const clientSel = select(await options('customers?limit=100', r => r.name), '', 'Select an existing client');
+    const newName = h('input', {maxLength: 200, placeholder: 'Or type a new client’s name'});
+    const addr = addressInput('');
+    const propSel = h('select', null, h('option', {value: '', text: 'Choose a client first'}));
+    const desc = h('textarea', {value: summary, maxLength: 4000, required: true});
+    const price = h('input', {type: 'number', min: '0', step: '0.01', required: true, value: (d.quoteCents / 100).toFixed(2)}); h('div', {class: 'money-input'}, price);
+    const propField = field('Property', propSel), addrField = field('Address (optional)', addr, 'For a new client.');
+    addrField.hidden = true;
+    clientSel.onchange = async () => {
+      newName.value = ''; addrField.hidden = true; propField.hidden = false;
+      const opts = clientSel.value ? await options('properties?' + qs({customer_id: clientSel.value, limit: 100}), p => p.address) : [];
+      propSel.replaceChildren(h('option', {value: '', text: clientSel.value ? (opts.length ? 'No property' : 'No properties on file') : 'Choose a client first'}), ...opts.map(([v, l]) => h('option', {value: v, text: l})));
+      if (opts.length === 1) propSel.value = opts[0][0];
+    };
+    newName.oninput = () => { if (newName.value.trim()) { clientSel.value = ''; propField.hidden = true; addrField.hidden = false; } };
+    body.append(field('Client', clientSel), newName, propField, addrField, field('Line item description', desc, 'This is what the customer sees on the quote.'), field('Quote price', price, 'Estimated cost ' + money(d.costCents) + ' is saved for profit tracking.'));
+    return async () => {
+      let customer = clientSel.value, property = propSel.value || null;
+      if (!customer) {
+        if (!newName.value.trim()) throw new Error('Choose a client or type a new client’s name');
+        customer = (await api('customers', 'POST', {name: newName.value.trim()})).id;
+        const a = addr.value.trim(); property = a ? (await api('properties', 'POST', {customer_id: customer, address: a})).id : null;
+      }
+      const q = await api('quotes', 'POST', {customer_id: customer, property_id: property, total_cents: 0, estimated_cost_cents: d.costCents});
+      await api('quote_line_items', 'POST', {quote_id: q.id, description: desc.value.trim(), quantity: 1, unit_price_cents: Math.round(Number(price.value) * 100), position: 0});
+      await api('workflows/quote-recalculate', 'POST', {id: q.id});
+      toast('Quote created — use Print / PDF to send it'); go('quotes/' + enc(q.id));
+    };
+  }, 'Create quote');
+}
 PAGES.estimator = async root => {
   root.append(pageHead('Job costing', 'Price junk removal jobs from crew time, disposal weight and target margin.'));
   const defs = [['workers', 'Crew size', 3, 'number', 1], ['hours', 'Hours per day', 8, 'number', 0.25], ['days', 'Days', 1, 'number', 0.5], ['wageCents', 'Hourly wage', 2000, 'money'], ['weightLb', 'Estimated weight (lb)', 1000, 'number', 1], ['disposalCentsPerLb', 'Disposal cost per lb (¢)', 5.2, 'number', 0.1], ['mileageCents', 'Travel & fuel', 0, 'money'], ['overheadCents', 'Other costs', 0, 'money'], ['marginBps', 'Target margin (%)', 4500, 'pct']];
@@ -636,7 +709,8 @@ PAGES.estimator = async root => {
     await act(async () => {
       const d = await api('estimate', 'POST', input);
       result.replaceChildren(h('span', {class: 'muted', text: 'Recommended price'}), h('div', {class: 'hero mono', text: money(d.quoteCents)}),
-        ...[['Labor', d.laborCents], ['Disposal', d.disposalCents], ['Total cost', d.costCents], ['Profit', d.profitCents]].map(([l, v]) => h('div', null, h('span', {class: 'muted', text: l}), h('span', {class: 'mono' + (l === 'Profit' ? ' profit-pos' : ''), text: money(v)}))));
+        ...[['Labor', d.laborCents], ['Disposal', d.disposalCents], ['Total cost', d.costCents], ['Profit', d.profitCents]].map(([l, v]) => h('div', null, h('span', {class: 'muted', text: l}), h('span', {class: 'mono' + (l === 'Profit' ? ' profit-pos' : ''), text: money(v)}))),
+        btn('Create quote from this price', () => quoteFromEstimate(input, d), 'gold', 'quote'));
     });
   };
   root.append(h('div', {class: 'grid detail'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Job inputs'})), form), h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Estimate'})), result)));
@@ -673,7 +747,7 @@ function simpleForm(fields, submitLabel, onSubmit, cls = 'primary') {
 
 PAGES.settings = async (root, tab = 'account', params) => {
   if (!ME) await loadMe();
-  const tabs = [['account', 'Account'], ['integrations', 'Integrations'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  const tabs = [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
   if (!tabs.some(([t]) => t === tab)) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
@@ -683,6 +757,19 @@ PAGES.settings = async (root, tab = 'account', params) => {
 };
 const SETTINGS = {};
 
+SETTINGS.company = async root => {
+  const co = await api('company');
+  const f = {}; const inp = (k, opts = {}) => (f[k] = h(opts.area ? 'textarea' : 'input', {value: co[k] || '', maxLength: opts.max || 200, ...(opts.type ? {type: opts.type} : {})}));
+  const form = simpleForm([
+    h('div', {class: 'row2'}, field('Company name', inp('name', {max: 100})), field('Tagline', inp('tagline', {max: 100}))),
+    h('div', {class: 'row2'}, field('Phone', inp('phone', {max: 40, type: 'tel'})), field('Email', inp('email', {type: 'email'}))),
+    h('div', {class: 'row2'}, field('Website', inp('website')), field('Business address', inp('address', {max: 300}))),
+    field('Quote terms', inp('quoteTerms', {area: true, max: 1500}), 'Printed at the bottom of every quote.'),
+    field('Invoice terms', inp('invoiceTerms', {area: true, max: 1500}), 'Printed at the bottom of every invoice.'),
+  ], 'Save company details', async () => { await api('company', 'POST', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); toast('Company details saved'); route(); });
+  root.append(card('Company details on quotes & invoices', h('div', {class: 'card-body'}, h('div', {class: 'note', text: 'Customers see these details and the Garbage Gladiators logo on printed quotes and invoices — never the Jobfather name.'}), form)));
+  root.lastChild.querySelector('.note').style.marginBottom = '16px';
+};
 SETTINGS.account = async root => {
   const username = h('input', {value: ME.username, required: true, autocomplete: 'username', maxLength: 64});
   const name = h('input', {value: ME.name || '', maxLength: 100, autocomplete: 'name'});
