@@ -1,0 +1,63 @@
+// Outgoing email for customer documents. Provider: the connected Google account (Gmail API, send-only scope),
+// so messages come from the business's own address and appear in its Sent folder. No extra service or cost.
+import {getSecret} from './settings.js';
+import {accessToken,GMAIL_SCOPE} from './google.js';
+import {escapeHtml as e} from './security.js';
+
+const httpError=(status,message)=>Object.assign(new Error(message),{status});
+export const validEmail=s=>typeof s==='string'&&s.length<=200&&/^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(s.trim());
+
+export async function emailStatus(env){
+ const g=await getSecret(env,'google_calendar').catch(()=>null);
+ if(!g?.tokens)return {ready:false,provider:'gmail',reason:'Connect Google in Settings → Integrations to email quotes and invoices'};
+ if(!String(g.scope||'').includes(GMAIL_SCOPE))return {ready:false,provider:'gmail',from:g.email,reason:'Reconnect Google in Settings → Integrations and allow “Send email on your behalf”'};
+ return {ready:true,provider:'gmail',from:g.email};
+}
+
+const b64url=bytes=>{let s='';for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');};
+const b64=str=>{const bytes=new TextEncoder().encode(str);let s='';for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/.{76}/g,'$&\r\n');};
+// RFC 2047 encoding for non-ASCII header text (names, subjects).
+const hdr=s=>/^[\x20-\x7e]*$/.test(s)?s:'=?UTF-8?B?'+b64(s).replace(/\r\n/g,'')+'?=';
+const clean=s=>String(s||'').replace(/[\r\n]+/g,' ').trim();
+
+export function buildMime({from,fromName,to,subject,text,html,replyTo}){
+ const boundary='jf'+crypto.randomUUID().replace(/-/g,'');
+ const lines=[
+  'From: '+(fromName?'"'+hdr(clean(fromName).replace(/"/g,''))+'" ':'')+'<'+clean(from)+'>',
+  'To: <'+clean(to)+'>',
+  ...(replyTo?['Reply-To: <'+clean(replyTo)+'>']:[]),
+  'Subject: '+hdr(clean(subject)),
+  'MIME-Version: 1.0',
+  'Content-Type: multipart/alternative; boundary="'+boundary+'"',
+  '',
+  '--'+boundary,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',b64(text),
+  '--'+boundary,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',b64(html),
+  '--'+boundary+'--',''];
+ return lines.join('\r\n');
+}
+
+export async function sendEmail(env,{to,subject,text,html,fromName,replyTo}){
+ if(!validEmail(to))throw httpError(400,'The client has no valid email address');
+ const st=await emailStatus(env);
+ if(!st.ready)throw httpError(400,st.reason);
+ const s=await accessToken(env);
+ const raw=b64url(new TextEncoder().encode(buildMime({from:st.from,fromName,to:to.trim(),subject,text,html,replyTo})));
+ const res=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',headers:{Authorization:'Bearer '+s.tokens.accessToken,'Content-Type':'application/json'},body:JSON.stringify({raw})});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok)throw httpError(res.status===403?400:502,'Gmail: '+(data.error?.message||'send failed ('+res.status+')'));
+ return {id:data.id,from:st.from};
+}
+
+// Simple branded email with one button. Customers only see the business's name and logo.
+export function documentEmail({company,logoUrl,heading,intro,buttonLabel,url,footer}){
+ const text=[heading,'',intro,'',buttonLabel+': '+url,'',footer].filter(x=>x!=null).join('\n');
+ const html=`<!doctype html><html><body style="margin:0;background:#f4f4f2;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d2433">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:12px;padding:28px">
+<tr><td align="center" style="padding-bottom:16px">${logoUrl?`<img src="${e(logoUrl)}" width="80" height="80" alt="${e(company)}" style="border-radius:50%">`:''}<div style="font-weight:700;font-size:17px;margin-top:8px">${e(company)}</div></td></tr>
+<tr><td><h1 style="font-size:20px;margin:8px 0 12px">${e(heading)}</h1><p style="font-size:15px;line-height:1.55;margin:0 0 22px;white-space:pre-line">${e(intro)}</p>
+<p style="margin:0 0 22px"><a href="${e(url)}" style="display:inline-block;background:#1f2329;color:#fff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">${e(buttonLabel)}</a></p>
+<p style="font-size:12.5px;color:#667085;margin:0">If the button doesn’t work, copy this link into your browser:<br><a href="${e(url)}" style="color:#667085;word-break:break-all">${e(url)}</a></p>
+${footer?`<p style="font-size:12.5px;color:#667085;margin:18px 0 0;white-space:pre-line">${e(footer)}</p>`:''}</td></tr></table></td></tr></table></body></html>`;
+ return {text,html};
+}

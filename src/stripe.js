@@ -2,6 +2,7 @@
 import {getSecret,setSecret,removeSetting} from './settings.js';
 import {hmacHex,safeEqual,randomToken,escapeHtml} from './security.js';
 import {audit} from './auth.js';
+import {notify} from './notify.js';
 
 const API='https://api.stripe.com/v1/';
 // Customer-facing base URL (e.g. https://pay.garbagegladiators.com). Falls back to the app's own address.
@@ -93,7 +94,7 @@ async function invoiceByToken(env,token){
 const money=c=>'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const shortId=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
 function page(title,body,status=200){
- return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="apple-touch-icon" href="/gg-touch-icon.png"><link rel="stylesheet" href="/style.css"></head><body class="auth-body pay-body"><main class="auth-card pay-card"><div class="pay-brand"><img src="/gg-logo.png" alt="Garbage Gladiators" width="96" height="96"><div><strong>Garbage Gladiators</strong><small>Junk removal</small></div></div>${body}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="apple-touch-icon" href="/gg-touch-icon.png"><link rel="stylesheet" href="/style.css"></head><body class="auth-body pay-body"><main class="auth-card pay-card"><div class="pay-brand"><img src="/gg-logo.png" alt="Garbage Gladiators" width="96" height="96"><div><strong>Garbage Gladiators</strong><small>Junk removal</small></div></div>${body}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"}});
 }
 
 export async function payPage(env,token,url){
@@ -123,6 +124,38 @@ export async function payCheckout(env,token,origin){
  return Response.redirect(session.url,303);
 }
 
+export async function stripeConnected(env){return !!(await getSecret(env,KEY).catch(()=>null));}
+// Hosted Checkout for a one-off amount (used for quote deposits). Confirmed only by the signed webhook.
+export async function createCheckout(env,{amount,name,metadata,successUrl,cancelUrl,email}){
+ const s=await getSecret(env,KEY);
+ if(!s)throw httpError(400,'Online payment isn’t available yet');
+ const meta={...metadata,app:'gg-billing'};
+ const session=await stripe(s.secretKey,'POST','checkout/sessions',{
+  mode:'payment',success_url:successUrl,cancel_url:cancelUrl,customer_email:email&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)?email:null,
+  line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:amount,product_data:{name:String(name).slice(0,250)}}}],
+  metadata:meta,payment_intent_data:{metadata:meta}});
+ return session.url;
+}
+// Records an online deposit exactly once. If the job is already invoiced, it's applied to that invoice now;
+// otherwise the database applies it automatically when the invoice is created.
+export async function recordDeposit(env,quoteId,amount,externalId){
+ const db=env.DB;
+ const ins=await db.prepare("INSERT OR IGNORE INTO quote_deposits(id,quote_id,amount_cents,provider,external_id) SELECT ?,q.id,?,'stripe',? FROM quotes q WHERE q.id=?").bind('dep:'+externalId,amount,externalId,quoteId).run();
+ if(!ins.meta.changes)return false;
+ const inv=await db.prepare('SELECT i.id,i.status FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE j.quote_id=? ORDER BY i.created_at LIMIT 1').bind(quoteId).first();
+ if(inv){
+  await db.batch([
+   db.prepare("INSERT OR IGNORE INTO payments(id,invoice_id,amount_cents,provider,external_id,reference) VALUES (?,?,?,'stripe',?,'Deposit')").bind('deposit:dep:'+externalId,inv.id,amount,externalId),
+   db.prepare('UPDATE quote_deposits SET applied_invoice_id=? WHERE id=?').bind(inv.id,'dep:'+externalId),
+   db.prepare("UPDATE invoices SET status=CASE WHEN (SELECT sum(p.amount_cents) FROM payments p WHERE p.invoice_id=invoices.id)>=total_cents THEN 'paid' ELSE 'partial' END WHERE id=? AND status IN ('sent','partial','paid')").bind(inv.id),
+  ]);
+ }
+ await db.prepare("INSERT INTO quote_events(quote_id,kind,detail,actor) VALUES (?,'deposit_paid',?,'customer')").bind(quoteId,money(amount)).run();
+ const q=await db.prepare('SELECT c.name FROM quotes q JOIN customers c ON c.id=q.customer_id WHERE q.id=?').bind(quoteId).first();
+ await notify(env,{kind:'deposit',title:(q?.name||'A client')+' paid a '+money(amount)+' deposit',link:'#/quotes/'+encodeURIComponent(quoteId),dedupeKey:'deposit:'+externalId});
+ return true;
+}
+
 // Records a card payment exactly once (payment intent id is unique) and updates invoice status from the ledger.
 export async function recordStripePayment(db,invoiceId,amount,externalId){
  const [ins]=await db.batch([
@@ -143,7 +176,12 @@ export async function stripeWebhook(request,env){
  if(!sigs.some(v=>safeEqual(v,expected)))return new Response('Bad signature',{status:400});
  const event=JSON.parse(payload),obj=event.data?.object||{};
  if((event.type==='checkout.session.completed'&&obj.payment_status==='paid')||event.type==='checkout.session.async_payment_succeeded'){
-  let invoiceId=obj.metadata?.invoice_id;const ref=obj.payment_intent||obj.id;
+  const ref=obj.payment_intent||obj.id;
+  if(obj.metadata?.kind==='deposit'&&obj.metadata?.quote_id){
+   if(Number.isSafeInteger(obj.amount_total)&&obj.amount_total>0&&await recordDeposit(env,obj.metadata.quote_id,obj.amount_total,ref))await audit(env.DB,null,'payment.deposit',obj.metadata.quote_id+' '+obj.amount_total);
+   return new Response(JSON.stringify({received:true}),{headers:{'Content-Type':'application/json'}});
+  }
+  let invoiceId=obj.metadata?.invoice_id;
   if(!invoiceId&&obj.payment_link)invoiceId=(await env.DB.prepare('SELECT id FROM invoices WHERE stripe_link_id=?').bind(obj.payment_link).first())?.id;
   if(invoiceId&&Number.isSafeInteger(obj.amount_total)&&obj.amount_total>0){
    if(await recordStripePayment(env.DB,invoiceId,obj.amount_total,ref))await audit(env.DB,null,'payment.stripe',invoiceId+' '+obj.amount_total);

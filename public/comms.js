@@ -534,7 +534,7 @@ PHONE.team = async (body, st) => {
 };
 PHONE.automations = async (body) => {
   const list = await api('comms/automations');
-  const vars = 'Fields: {{first_name}} {{customer_name}} {{company}} {{company_phone}} {{date}} {{time}} {{address}} {{job_title}} {{eta}} {{quote_number}} {{quote_total}} {{invoice_number}} {{invoice_balance}} {{pay_link}} {{pay_link_sentence}} {{payment_amount}} {{review_link}}';
+  const vars = 'Fields: {{first_name}} {{customer_name}} {{company}} {{company_phone}} {{date}} {{time}} {{address}} {{job_title}} {{eta}} {{quote_number}} {{quote_total}} {{quote_link}} {{invoice_number}} {{invoice_balance}} {{pay_link}} {{pay_link_sentence}} {{payment_amount}} {{review_link}}';
   body.append(h('div', {class: 'note', text: 'Automations send texts from the business number when things happen in Jobfather. Each one respects consent, STOP, quiet hours, daily limits and per-client exclusions, and never sends the same message twice. Nothing sends until texting registration is approved. ' + vars}));
   for (const a of list) {
     const on = h('input', {type: 'checkbox', checked: a.enabled});

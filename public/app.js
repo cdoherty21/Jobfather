@@ -38,6 +38,9 @@ const ICONS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   check: 'M5 12l5 5L20 7',
   chevron: 'M6 9l6 6 6-6',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
+  link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -113,7 +116,7 @@ const FIELDS = {
   customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {row: [{k: 'phone', label: 'Phone', type: 'tel'}, {k: 'email', label: 'Email', type: 'email'}]}, {k: 'address', label: 'Address', type: 'address', createOnly: true, hint: 'Start typing and pick the matching address. Saved as the client’s property.'}, {k: 'job_notes', label: 'Job notes', type: 'textarea', createOnly: true, ph: 'What needs to go? Items, volume, stairs/access, preferred dates…', hint: 'Saved as a new request for this client so it’s ready to quote.'}],
   properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'address', req: true}],
   requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
-  quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'title', label: 'Job title', req: true, ph: 'e.g. Garage cleanout — full truck'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
@@ -618,9 +621,21 @@ async function clientDetail(root, id) {
     card('Invoices', rowsOf(invoices, 'invoices', i => two('Invoice #' + shortId(i.id) + ' · ' + money(i.total_cents), i.job_title))));
   const side = h('div', {class: 'stack'},
     card('Contact', h('div', {class: 'card-body'}, props([['Phone', c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—'], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—']]))),
+    hubCard(c),
     card('Billing', h('div', {class: 'card-body'}, props([['Current balance', h('strong', {class: 'mono', text: money(owed)})], ['Lifetime invoiced', money(invoices.filter(i => i.status !== 'void').reduce((n, i) => n + i.total_cents, 0))], ['Lifetime paid', money(invoices.reduce((n, i) => n + i.paid_cents, 0))]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFComms) await window.JFComms.clientTimeline(main, c);
+}
+function hubCard(c) {
+  const body = h('div', {class: 'card-body'}, h('p', {class: 'cell-sub', text: 'Loading…'}));
+  api('customers/' + enc(c.id) + '/hub').then(s => {
+    body.replaceChildren(h('p', {class: 'cell-sub', text: 'A private page where ' + c.name.split(' ')[0] + ' can approve quotes, pay invoices, see appointments and request work.'}),
+      props([['Active links', String(s.activeLinks)], ['Last opened', s.lastOpened ? fmtDateTime(s.lastOpened) : 'Never']]),
+      h('div', {class: 'actions'}, btn('Get link', () => act(async () => { const r = await api('customers/' + enc(c.id) + '/hub-link', 'POST', {}); showLinkDrawer('Client hub link', r.url, 'Send this link to ' + c.name + '.'); }), 'sm', 'link'),
+        s.activeLinks ? btn('Cancel all links', () => act(async () => { if (!confirm('Cancel every client hub link sent to ' + c.name + '? Old links stop working immediately.')) return; await api('customers/' + enc(c.id) + '/hub-revoke', 'POST', {}); toast('Links cancelled'); route(); }), 'sm ghost') : null));
+    body.querySelector('.actions').style.marginTop = '12px';
+  }).catch(() => body.replaceChildren(h('p', {class: 'cell-sub', text: 'Client hub unavailable'})));
+  return card('Client hub', body);
 }
 function dropdown(label, items) {
   const menu = h('div', {class: 'menu', role: 'menu', hidden: true});
@@ -679,11 +694,11 @@ async function quoteDetail(root, id) {
   const subtotal = counted.reduce((n, i) => n + lineTotal(i), 0);
   const actions = [];
   actions.push(h('a', {class: 'btn', href: '/print/quote/' + enc(q.id), target: '_blank', rel: 'noopener'}, icon('quote'), h('span', {text: 'Print / PDF'})));
-  if (draft) actions.push(btn('Edit', () => recordForm('quotes', q), '', 'edit'), btn('Mark as sent', () => act(() => patch('quotes', q.id, {status: 'sent'}, 'Quote marked as sent')), 'primary'));
-  if (q.status === 'sent') actions.push(btn('Mark declined', () => act(() => patch('quotes', q.id, {status: 'declined'}, 'Quote declined')), 'danger'), btn('Back to draft', () => act(() => patch('quotes', q.id, {status: 'draft'}, 'Quote returned to draft'))), btn('Mark approved', () => act(() => patch('quotes', q.id, {status: 'approved'}, 'Quote approved')), 'primary', 'check'));
+  if (draft) actions.push(btn('Edit', () => recordForm('quotes', q), '', 'edit'), btn('Send to client', () => sendQuoteDrawer(q), 'primary', 'send'));
+  if (q.status === 'sent') actions.push(btn('Revise', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote is a draft again — make changes, then send the new version'); route(); }), '', 'edit'), btn('Resend', () => sendQuoteDrawer(q), '', 'send'), dropdown('Record response', [['Client approved (in person / by phone)', () => act(() => patch('quotes', q.id, {status: 'approved'}, 'Quote approved'))], ['Client declined', () => act(() => patch('quotes', q.id, {status: 'declined'}, 'Quote declined'))]]));
   if (q.status === 'approved' && !jobs.length) actions.push(btn('Convert to job', () => convertQuote(q), 'gold', 'truck'));
   if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
-  if (['declined', 'expired'].includes(q.status)) actions.push(btn('Reopen as draft', () => act(() => patch('quotes', q.id, {status: 'draft'}, 'Quote reopened'))));
+  if (['declined', 'expired'].includes(q.status)) actions.push(btn('Revise and resend', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote reopened as a new version'); route(); })));
   root.append(crumb('#/quotes', 'Quotes'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Quote #' + shortId(q.id)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('quotes', q.status), h('span', {text: 'for '}), clientLink(q.customer_id, q.customer_name)))), h('div', {class: 'actions'}, ...actions)));
 
@@ -709,6 +724,44 @@ async function quoteDetail(root, id) {
     card('Profitability', h('div', {class: 'card-body'}, props([['Estimated cost', money(q.estimated_cost_cents)], ['Estimated profit', h('strong', {class: 'mono ' + (q.total_cents >= q.estimated_cost_cents ? 'profit-pos' : 'profit-neg'), text: money(q.total_cents - q.estimated_cost_cents) + (q.total_cents ? ' · ' + margin + '%' : '')})]]), h('a', {class: 'btn sm', href: '#/estimator', text: 'Open job costing calculator'}))));
   side.lastChild.querySelector('.btn').style.marginTop = '14px';
   root.append(h('div', {class: 'grid detail'}, main, side));
+  if (q.changes_requested && q.status === 'sent') main.prepend(h('div', {class: 'note warn', text: 'The client asked for changes: “' + (q.client_note || '') + '”. Click Revise, update the quote, then send the new version.'}));
+  else if (q.status === 'declined' && q.client_note) main.prepend(h('div', {class: 'note', text: 'Client’s reason for declining: “' + q.client_note + '”'}));
+  if (q.message) side.prepend(card('Message to client', h('div', {class: 'card-body'}, h('p', {class: 'request-text', text: q.message}))));
+  const extra = [['Version', String(q.version || 1)], q.sent_at ? ['Sent', fmtDateTime(q.sent_at)] : null, q.viewed_at ? ['First viewed', fmtDateTime(q.viewed_at)] : q.sent_at ? ['Viewed', 'Not yet'] : null, q.valid_until && q.status === 'sent' ? ['Valid until', fmtDate(q.valid_until)] : null, q.deposit_cents ? ['Deposit required', money(q.deposit_cents)] : null];
+  side.querySelector('.props')?.append(...props(extra).children);
+  const a = await api('quotes/' + enc(q.id) + '/activity');
+  if (a.depositPaidCents) side.querySelector('.props')?.append(...props([['Deposit paid', h('strong', {class: 'mono profit-pos', text: money(a.depositPaidCents)})]]).children);
+  const sig = a.signatures[0];
+  if (sig) side.append(card('Electronic signature', h('div', {class: 'card-body'}, props([['Signed by', sig.signer_name], ['When', fmtDateTime(sig.signed_at)], ['Total approved', money(sig.total_cents)], ['Version', String(sig.version)], ['IP address', sig.ip || '—'], ['Device', (sig.user_agent || '—').slice(0, 80)], ['Fingerprint', h('code', {class: 'cell-sub', text: sig.document_hash.slice(0, 16) + '…'})]]))));
+  const LABEL = {sent: 'Sent', viewed: 'Viewed by client', approved: 'Approved by client', declined: 'Declined by client', changes_requested: 'Client asked for changes', revised: 'Revised', deposit_paid: 'Deposit paid', job_created: 'Job created'};
+  if (a.events.length) side.append(card('History', h('ul', {class: 'list-plain timeline'}, ...a.events.map(e => h('li', null, two(LABEL[e.kind] || e.kind, [e.detail, e.actor === 'customer' ? 'by client' : e.user_name || e.username ? 'by ' + (e.user_name || e.username) : ''].filter(Boolean).join(' · ')), h('span', {class: 'cell-sub', text: fmtDateTime(e.created_at)}))))));
+  if (a.revisions.length) side.append(card('Earlier versions', h('ul', {class: 'list-plain'}, ...a.revisions.map(r => h('li', null, two('Version ' + r.version + ' · ' + money(r.snapshot.total_cents), r.snapshot.items.map(i => i.description).join(', ').slice(0, 120) || 'Single total'), h('span', {class: 'cell-sub', text: fmtDate(r.created_at)}))))));
+}
+function sendQuoteDrawer(q) {
+  openDrawer((q.status === 'sent' ? 'Resend' : 'Send') + ' quote #' + shortId(q.id), async body => {
+    const [opts, c] = await Promise.all([api('hub/delivery-options'), api('customers/' + enc(q.customer_id))]);
+    const sms = h('input', {type: 'checkbox', checked: opts.sms.ready && !!c.phone, disabled: !opts.sms.ready || !c.phone});
+    const mail = h('input', {type: 'checkbox', checked: opts.email.ready && !!c.email, disabled: !opts.email.ready || !c.email});
+    const msg = h('textarea', {maxLength: 1000, value: q.message || '', placeholder: 'Optional note, e.g. “Thanks for having us out today!”'});
+    const why = (ready, reason, has, what) => !has ? 'No ' + what + ' on file for this client.' : ready ? null : reason;
+    body.append(h('p', {class: 'muted', text: 'The client gets a secure link to their client hub (Garbage Gladiators branding). They can choose add-ons, sign to approve' + (q.deposit_cents ? ', pay the ' + money(q.deposit_cents) + ' deposit' : '') + ' or ask for changes. You’ll get a notification when they respond.'}),
+      h('label', {class: 'field check'}, sms, h('span', {text: 'Text it to ' + (c.phone || 'the client')})), why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number') ? h('div', {class: 'hint', text: why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number')}) : null,
+      h('label', {class: 'field check'}, mail, h('span', {text: 'Email it to ' + (c.email || 'the client') + (opts.email.from ? ' from ' + opts.email.from : '')})), why(opts.email.ready, opts.email.reason, !!c.email, 'email address') ? h('div', {class: 'hint', text: why(opts.email.ready, opts.email.reason, !!c.email, 'email address')}) : null,
+      field('Message (optional)', msg),
+      h('div', {class: 'note', text: 'Leave both boxes unticked to just get the link and send it yourself (for example from your own phone).'}));
+    return async () => {
+      const r = await api('quotes/' + enc(q.id) + '/send', 'POST', {sms: sms.checked, email: mail.checked, message: msg.value.trim() || null});
+      const failed = Object.entries(r.results).filter(([, v]) => !v.ok);
+      const okCh = Object.entries(r.results).filter(([, v]) => v.ok).map(([k]) => k === 'sms' ? 'text' : 'email');
+      setTimeout(() => showLinkDrawer('Quote link', r.url, okCh.length ? 'Sent by ' + okCh.join(' and ') + '.' : 'Quote marked as sent. Copy this link and send it to the client.', failed.map(([k, v]) => (k === 'sms' ? 'Text' : 'Email') + ' not sent: ' + v.reason)));
+    };
+  }, 'Send');
+}
+function showLinkDrawer(title, url, intro, warnings = []) {
+  openDrawer(title, body => {
+    body.append(h('p', {text: intro}), ...warnings.map(w => h('div', {class: 'note warn', text: w})), copyRow(url), h('p', {class: 'cell-sub', text: 'The link is private to this client and expires in 90 days. You can cancel all of a client’s links from their page.'}));
+    return async () => { route(); };
+  }, 'Done');
 }
 function lineItemForm(q, it, count) {
   openDrawer(it ? 'Edit line item' : 'Add line item', body => {
@@ -914,6 +967,7 @@ PAGES.estimator = async root => {
 let ME = null;
 async function loadMe() {
   try { ME = await api('auth/me'); } catch { return; }
+  setupBell();
   const label = ME.name || ME.username;
   $('#avatar-btn').textContent = label.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   $('#foot-user').textContent = 'Signed in as ' + ME.username;
@@ -925,6 +979,27 @@ async function loadMe() {
     h('button', {type: 'button', role: 'menuitem', onclick: async () => { try { await api('auth/logout', 'POST', {}); } finally { location.replace('/login'); } }}, icon('back'), h('span', {text: 'Sign out'})));
   btn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.hidden = true; });
+}
+
+/* ---------- Notifications ---------- */
+function setupBell() {
+  if ($('#bell-btn')) return;
+  const count = h('span', {class: 'bell-count', hidden: true});
+  const b = h('button', {class: 'icon-btn bell', id: 'bell-btn', type: 'button', 'aria-label': 'Notifications', 'aria-haspopup': 'menu'}, icon('bell'), count);
+  const menu = h('div', {class: 'menu bell-menu', role: 'menu', hidden: true});
+  const wrap = h('div', {class: 'user-menu'}, b, menu);
+  $('.topbar-right').prepend(wrap);
+  const refresh = async () => {
+    let n; try { n = await api('notifications'); } catch { return; }
+    count.hidden = !n.unread; count.textContent = n.unread > 9 ? '9+' : String(n.unread);
+    b.setAttribute('aria-label', n.unread ? n.unread + ' new notifications' : 'Notifications');
+    menu.replaceChildren(h('div', {class: 'who'}, h('div', {class: 'cell-main', text: 'Notifications'})),
+      ...(n.items.length ? n.items.map(x => h('button', {type: 'button', role: 'menuitem', class: x.unread ? 'unread' : '', onclick: () => { menu.hidden = true; if (x.link) location.hash = x.link; }},
+        h('span', {class: 'grow'}, h('span', {class: 'cell-main', text: x.title}), x.body ? h('span', {class: 'cell-sub', text: x.body}) : null, h('span', {class: 'cell-sub', text: fmtDateTime(x.created_at)})))) : [h('div', {class: 'empty', text: 'Client approvals, deposits and requests show up here.'})]));
+  };
+  b.onclick = async e => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) { await refresh(); if (!count.hidden) { await api('notifications/read', 'POST', {}).catch(() => {}); count.hidden = true; } } };
+  document.addEventListener('click', e => { if (!wrap.contains(e.target)) menu.hidden = true; });
+  refresh(); setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
 }
 
 /* ---------- Settings ---------- */
@@ -963,6 +1038,13 @@ SETTINGS.company = async root => {
   ], 'Save company details', async () => { await api('company', 'POST', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); toast('Company details saved'); route(); });
   root.append(card('Company details on quotes & invoices', h('div', {class: 'card-body'}, h('div', {class: 'note', text: 'Customers see these details and the Garbage Gladiators logo on printed quotes and invoices — never the Jobfather name.'}), form)));
   root.lastChild.querySelector('.note').style.marginBottom = '16px';
+  const hs = await api('hub/settings');
+  const toggle = (k, label, hint) => { const i = h('input', {type: 'checkbox', checked: !!hs[k], onchange: () => act(async () => { await api('hub/settings', 'POST', {[k]: i.checked}); toast('Saved'); })}); return h('div', null, h('label', {class: 'field check'}, i, h('span', {text: label})), hint ? h('div', {class: 'hint', text: hint}) : null); };
+  const hub = card('Client hub', h('div', {class: 'card-body stack'},
+    h('p', {class: 'muted', text: 'Each client gets a private Garbage Gladiators page (sent with quotes, or from their client page) to approve and sign quotes, pay deposits and invoices, see upcoming appointments and request new work.'}),
+    toggle('autoCreateJob', 'Create a job automatically when a client approves a quote', 'The job is created unscheduled, ready for you to book.'),
+    toggle('allowRequests', 'Let clients request new work from their hub')));
+  hub.style.marginTop = '18px'; root.append(hub);
 };
 SETTINGS.account = async root => {
   const username = h('input', {value: ME.username, required: true, autocomplete: 'username', maxLength: 64});
@@ -1162,7 +1244,7 @@ SETTINGS.integrations = async (root, params) => {
     gBody.push(
       steps([
         ['Go to ', ext('https://console.cloud.google.com/projectcreate', 'Google Cloud → New project'), ', name it “Jobfather” and click Create. Use the Google account whose calendar should show the jobs.'],
-        ['Open ', ext('https://console.cloud.google.com/apis/library/calendar-json.googleapis.com', 'Google Calendar API'), ' and click Enable.'],
+        ['Open ', ext('https://console.cloud.google.com/apis/library/calendar-json.googleapis.com', 'Google Calendar API'), ' and click Enable. Then open ', ext('https://console.cloud.google.com/apis/library/gmail.googleapis.com', 'Gmail API'), ' and click Enable too (so quotes and invoices can be emailed from this account).'],
         ['Open ', ext('https://console.cloud.google.com/auth/overview', 'Google Auth Platform'), ' → Get started. App name “Jobfather”, your email for support and contact. Audience: Internal if you have Google Workspace, otherwise External.'],
         'If you chose External: on Audience, click Publish app → Confirm. (Left in “Testing”, Google disconnects it every 7 days.) Google will show an “unverified app” screen when you connect — click Advanced → Go to Jobfather. That is expected for a private app.',
         ['Go to Clients → Create client → Web application. Under Authorized redirect URIs add exactly this address, then click Create:', copyRow(g.redirectUri)],
@@ -1172,6 +1254,8 @@ SETTINGS.integrations = async (root, params) => {
     if (g.configured) gBody.push(h('div', null, h('a', {class: 'btn gold', href: '/oauth/google/start'}, h('span', {text: 'Connect Google Calendar'}))));
   } else {
     gBody.push(h('div', {class: 'note', text: 'Connected' + (g.email ? ' as ' + g.email : '') + '. Every job with a date is added to ' + (g.calendarId === 'primary' ? 'your main Google calendar' : 'the calendar ' + g.calendarId) + ' as soon as it’s saved, and moved, renamed or removed when it changes here. Unscheduling or cancelling a job takes it off the calendar. Make changes in Jobfather — edits made in Google are overwritten next time the job changes.'}));
+    gBody.push(g.canEmail ? h('div', {class: 'note', text: 'Email sending is on: quotes and invoices you email go out from ' + (g.email || 'this account') + ' and appear in its Sent folder. Jobfather can only send — it can’t read your mail.'})
+      : h('div', {class: 'note warn'}, h('strong', {text: 'Turn on email sending. '}), h('span', {text: 'To email quotes and invoices from ' + (g.email || 'this Google account') + ': in Google Cloud enable the '}), ext('https://console.cloud.google.com/apis/library/gmail.googleapis.com', 'Gmail API'), h('span', {text: ', then click Reconnect and tick “Send email on your behalf”.'}), h('div', null, h('a', {class: 'btn sm gold', href: '/oauth/google/start', text: 'Reconnect Google'}))));
     const cal = h('input', {value: g.calendarId === 'primary' ? '' : g.calendarId, placeholder: 'Main calendar', autocomplete: 'off', spellcheck: false});
     gBody.push(h('details', null, h('summary', {text: 'Use a different Google calendar (optional)'}),
       simpleForm([field('Calendar ID', cal, 'Leave empty for your main calendar. For a separate “Jobs” calendar: in Google Calendar open its Settings → Integrate calendar → copy the Calendar ID.')], 'Save calendar', async () => { await api('integrations/google/options', 'POST', {calendarId: cal.value}); toast('Calendar saved — jobs are being added there'); route(); }, '')));
@@ -1186,7 +1270,7 @@ SETTINGS.integrations = async (root, params) => {
   gBody.push(h('details', null, h('summary', {text: 'Apple Calendar, Outlook or view-only sharing (subscribe link)'}),
     steps([['Copy this private calendar link:', copyRow(s.calendar.url)], 'In Apple Calendar: File → New Calendar Subscription. In Outlook: Add calendar → Subscribe from web. In Google: Other calendars → + → From URL.', 'These apps refresh a subscribed calendar on their own schedule (often every few hours), so changes can take a while to show. Read-only.']),
     h('div', null, btn('Create a new link (stops the old one)', () => { if (confirm('Create a new calendar link? Anyone using the old link will stop seeing jobs.')) act(async () => { await api('integrations/calendar/rotate', 'POST', {}); toast('New calendar link created'); route(); }); }, 'sm'))));
-  stack.append(intCard('31', '#1a73e8', 'Google Calendar', 'Scheduled jobs are added to your Google Calendar automatically.', statusBadge(g.connected, 'Connected', g.configured ? 'Keys saved · not connected' : 'Not connected'), ...gBody));
+  stack.append(intCard('31', '#1a73e8', 'Google Calendar & Gmail', 'Scheduled jobs go on your Google Calendar; quotes and invoices can be emailed from your Gmail.', statusBadge(g.connected, 'Connected', g.configured ? 'Keys saved · not connected' : 'Not connected'), ...gBody));
 
   // Business phone (replaces Grasshopper)
   if (window.JFComms) stack.append(await window.JFComms.integrationCard());

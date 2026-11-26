@@ -4,7 +4,7 @@ const specs={
  customers:{fields:['name','email','phone'],required:['name']},
  properties:{fields:['customer_id','address'],required:['customer_id','address']},
  requests:{fields:['customer_id','description','status'],required:['customer_id','description'],status:['new','reviewing','quoted','closed']},
- quotes:{fields:['customer_id','property_id','status','total_cents','estimated_cost_cents'],required:['customer_id','total_cents'],status:['draft','sent','approved','declined','expired']},
+ quotes:{fields:['customer_id','property_id','status','total_cents','estimated_cost_cents','deposit_cents','message'],required:['customer_id','total_cents'],status:['draft','sent','approved','declined','expired']},
  jobs:{fields:['customer_id','quote_id','property_id','title','scheduled_start','scheduled_end','all_day','status'],required:['customer_id','title'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
  invoices:{fields:['job_id','total_cents','status'],required:['job_id','total_cents'],status:['draft','sent','void']},
  expenses:{fields:['job_id','category','amount_cents','weight_lb'],required:['job_id','category','amount_cents'],filters:['job_id']},

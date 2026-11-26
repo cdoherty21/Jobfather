@@ -34,7 +34,7 @@ test('manifest, service worker and icons load without signing in; app data does 
 test('service worker never caches data or dynamic routes',()=>{
  const sw=html('sw.js');
  const NEVER=new RegExp(/const NEVER = (\/.+\/);/.exec(sw)[1].slice(1,-1));
- for(const p of ['/api/customers','/api/auth/me','/intake/website','/webhooks/stripe','/pay/abc','/print/quote/1','/oauth/google/callback','/calendar/x.ics'])assert.ok(NEVER.test(p),p);
+ for(const p of ['/api/customers','/api/auth/me','/intake/website','/webhooks/stripe','/pay/abc','/print/quote/1','/oauth/google/callback','/calendar/x.ics','/hub/abc/quotes/1','/twilio/sms/incoming'])assert.ok(NEVER.test(p),p);
  for(const p of ['/','/app.js','/style.css','/icon-192.png'])assert.ok(!NEVER.test(p),p);
  assert.match(sw,/!res\.redirected/,'redirects (e.g. to login) are never cached');
 });

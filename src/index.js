@@ -1,8 +1,10 @@
 // Entry point: public routes, session auth, then the signed-in app and API.
 import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.js';
 import {exportData} from './backup.js';
+import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
+import {listNotifications,markNotificationsRead} from './notify.js';
 import {dataApi,headers} from './worker.js';
-import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
+import {audit,currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
 import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
 import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,qbAccounts,saveQbOptions,qbSync,qbRetry,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
@@ -14,8 +16,8 @@ import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from
 // Twilio's browser calling SDK (served from /vendor) talks to Twilio over secure websockets and plays ringtones.
 const CSP="default-src 'self'; connect-src 'self' https://*.twilio.com wss://*.twilio.com; media-src 'self' blob: https://sdk.twilio.com https://media.twiliocdn.com; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
-const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico','/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/icon-maskable-512.png']);
-const CUSTOMER_ASSETS=new Set(['/style.css','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
+const PUBLIC_ASSETS=new Set(['/hub.js','/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico','/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/icon-maskable-512.png']);
+const CUSTOMER_ASSETS=new Set(['/hub.js','/style.css','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
 
 async function asset(request,env,path){
  const url=new URL(request.url);if(path)url.pathname=path;
@@ -39,13 +41,15 @@ async function route(request,env,ctx){
 
  // On the customer-facing domain only payment pages exist; nothing reveals the internal app.
  const cust=customerOrigin(env);
- if(cust&&origin===cust&&!/^\/pay\/[A-Za-z0-9_-]+(\/checkout)?$/.test(path)){
+ if(cust&&origin===cust&&!/^\/pay\/[A-Za-z0-9_-]+(\/checkout)?$/.test(path)&&!path.startsWith('/hub/')){
   if(CUSTOMER_ASSETS.has(path)&&['GET','HEAD'].includes(method))return asset(request,env);
   return new Response('Not found',{status:404,headers:{'Content-Type':'text/plain; charset=utf-8','X-Robots-Tag':'noindex'}});
  }
  // Public, unauthenticated routes.
  if(path==='/webhooks/stripe'&&method==='POST')return stripeWebhook(request,env);
  if(path==='/intake/website'&&method==='POST')return websiteIntake(request,env);
+ // Customer Hub: secured by the unguessable, expiring link token (and same-origin checks on form posts).
+ if(path.startsWith('/hub/')&&['GET','POST'].includes(method))return hubRequest(request,env,url);
  // Phone provider webhooks and media: verified by signature (or unguessable token), not by session.
  if(path.startsWith('/twilio/'))return handleWebhook(request,env,ctx);
  let m=/^\/calendar\/([A-Za-z0-9_-]+)\.ics$/.exec(path);
@@ -107,6 +111,28 @@ async function route(request,env,ctx){
  if(m&&method==='PATCH'){await updateUser(request,env,user,m[1]);return json({ok:true});}
  if(path==='/api/audit'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json((await env.DB.prepare('SELECT a.action,a.detail,a.created_at,u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100').all()).results);}
 
+ if(path==='/api/notifications'&&method==='GET')return json(await listNotifications(env,user));
+ if(path==='/api/notifications/read'&&method==='POST'){await markNotificationsRead(env,user);return json({ok:true});}
+ if(path==='/api/hub/settings'&&method==='GET')return json(await getHubSettings(env));
+ if(path==='/api/hub/settings'&&method==='POST')return json(await saveHubSettings(env,user,await request.json()));
+ if(path==='/api/hub/delivery-options'&&method==='GET')return json(await deliveryOptions(env));
+ m=/^\/api\/customers\/([^/]+)\/hub(-link|-revoke)?$/.exec(path);
+ if(m){const cid=decodeURIComponent(m[1]);
+  if(!m[2]&&method==='GET')return json(await hubLinkStatus(env,cid));
+  if(m[2]==='-link'&&method==='POST'){const r=await createHubLink(env,user,cid,origin);await audit(env.DB,user.id,'hub.link_created',cid);return json(r,201);}
+  if(m[2]==='-revoke'&&method==='POST')return json(await revokeHubLinks(env,user,cid));
+ }
+ m=/^\/api\/quotes\/([^/]+)\/(send|revise|activity)$/.exec(path);
+ if(m){const qid=decodeURIComponent(m[1]);
+  if(m[2]==='activity'&&method==='GET')return json(await quoteActivity(env,qid));
+  if(m[2]==='revise'&&method==='POST')return json(await reviseQuote(env,user,qid));
+  if(m[2]==='send'&&method==='POST'){
+   const b=await request.json().catch(()=>({}));
+   const r=await sendQuote(env,user,origin,qid,{sms:b.sms===true,email:b.email===true,message:b.message});
+   const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;
+   return json(r);
+  }
+ }
  if(path.startsWith('/api/comms/'))return commsApi(request,env,ctx,user,url,origin);
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});
  if(path==='/api/integrations/website'&&method==='GET')return json(await intakeStatus(env,origin));

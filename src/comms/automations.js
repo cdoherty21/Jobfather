@@ -21,7 +21,7 @@ export const AUTOMATIONS=[
  {key:'appointment_rescheduled',label:'Rescheduled appointment',category:'transactional',trigger:'Scheduled job moved',timing:{delayMinutes:0},
   template:'Hi {{first_name}}, your {{company}} appointment has been moved to {{date}} at {{time}}. Reply if that does not work for you.'},
  {key:'quote_delivery',label:'Quote delivery',category:'transactional',trigger:'Quote marked as sent',timing:{delayMinutes:0},
-  template:'Hi {{first_name}}, your {{company}} quote #{{quote_number}} is {{quote_total}}. Reply YES to approve or reply with any questions.'},
+  template:'Hi {{first_name}}, your {{company}} quote #{{quote_number}} is {{quote_total}}. Review and approve it here: {{quote_link}}'},
  {key:'quote_followup',label:'Quote follow-up',category:'transactional',trigger:'Quote still awaiting response',timing:{afterDays:3,repeatDays:4,maxRepeats:2},
   template:'Hi {{first_name}}, just checking in on your {{company}} quote for {{quote_total}}. Want to get on the schedule? Reply here.'},
  {key:'quote_approved',label:'Quote approval confirmation',category:'transactional',trigger:'Quote approved',timing:{delayMinutes:0},
@@ -143,7 +143,12 @@ async function handle(env,cfg,key,ev){
  }
  if(key==='quote_delivery'||key==='quote_approved'){
   const x=await quoteCtx(env,ev.entity_id);if(!x)return;
-  return queue(env,key,{customer:x.customer,ctx:x.ctx,dedupeKey:key+':'+x.quote.id,at});
+  // {{quote_link}} creates a secure Customer Hub link only when the template uses it.
+  if(key==='quote_delivery'&&/\{\{\s*quote_link\s*\}\}/.test(a.template)&&x.customer){
+   const {createHubLink}=await import('../hub.js');
+   x.ctx.quote_link=(await createHubLink(env,null,x.customer.id,cfg.origin||'')).url+'/quotes/'+encodeURIComponent(x.quote.id);
+  }
+  return queue(env,key,{customer:x.customer,ctx:x.ctx,dedupeKey:key+':'+x.quote.id+(key==='quote_delivery'?':v'+(x.quote.version||1):''),at});
  }
  if(key==='invoice_delivery'){
   const x=await invoiceCtx(env,ev.entity_id,{withLink:true});if(!x||x.balance<=0)return;

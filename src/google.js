@@ -7,7 +7,9 @@ const AUTH_URL='https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL='https://oauth2.googleapis.com/token';
 const REVOKE_URL='https://oauth2.googleapis.com/revoke';
 const API='https://www.googleapis.com/calendar/v3';
-const SCOPE='https://www.googleapis.com/auth/calendar.events openid email';
+// gmail.send lets Jobfather email quotes and invoices from the connected Google account (send only; it can't read mail).
+const SCOPE='https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.send openid email';
+export const GMAIL_SCOPE='https://www.googleapis.com/auth/gmail.send';
 const KEY='google_calendar',STATE='google_oauth_state',LAST='google_calendar_last_sync';
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 export const googleRedirectUri=origin=>origin+'/oauth/google/callback';
@@ -22,7 +24,7 @@ export async function googleStatus(env,origin){
   errors=(await env.DB.prepare('SELECT id,title,gcal_error error FROM jobs WHERE gcal_error IS NOT NULL LIMIT 10').all()).results;
   pending=(await env.DB.prepare('SELECT count(*) n FROM jobs WHERE gcal_sync_needed=1').first()).n;
  }
- return {configured:!!s?.clientId,connected:!!s?.tokens,email:s?.email||null,calendarId:s?.calendarId||'primary',
+ return {configured:!!s?.clientId,connected:!!s?.tokens,email:s?.email||null,canEmail:!!s?.tokens&&String(s.scope||'').includes(GMAIL_SCOPE),calendarId:s?.calendarId||'primary',
   clientIdHint:s?.clientId?s.clientId.slice(0,8)+'…':null,redirectUri:googleRedirectUri(origin),lastSync:await getPlain(env,LAST),errors,pending};
 }
 export async function saveGoogleConfig(env,user,body){
@@ -71,7 +73,7 @@ export async function googleCallback(env,origin,url,user){
  const t=await tokenRequest(s,{grant_type:'authorization_code',code,redirect_uri:googleRedirectUri(origin)});
  if(!t.refresh_token)throw httpError(400,'Google did not grant offline access — remove Jobfather under your Google Account → Security → Third-party access, then connect again');
  if(!String(t.scope||'').includes('calendar.events'))throw httpError(400,'Calendar access was not granted — tick the calendar box on Google’s consent screen');
- await setSecret(env,KEY,{...s,email:emailFrom(t.id_token||''),calendarId:s.calendarId||'primary',origin,tokens:{accessToken:t.access_token,refreshToken:t.refresh_token,expiresAt:Date.now()+(t.expires_in-120)*1000}});
+ await setSecret(env,KEY,{...s,email:emailFrom(t.id_token||''),calendarId:s.calendarId||'primary',origin,scope:String(t.scope||''),tokens:{accessToken:t.access_token,refreshToken:t.refresh_token,expiresAt:Date.now()+(t.expires_in-120)*1000}});
  // Catch up: every upcoming or recent scheduled job is pushed on the next sync.
  await env.DB.prepare("UPDATE jobs SET gcal_sync_needed=1,gcal_error=NULL WHERE scheduled_start IS NOT NULL AND status<>'cancelled' AND coalesce(scheduled_end,scheduled_start)>=?").bind(new Date(Date.now()-30*86400000).toISOString()).run();
  await audit(env.DB,user.id,'integration.google.connected',emailFrom(t.id_token||'')||'');
@@ -84,7 +86,7 @@ export async function googleDisconnect(env,user){
  await audit(env.DB,user.id,'integration.google.disconnected','');
 }
 
-async function accessToken(env){
+export async function accessToken(env){
  const s=await getSecret(env,KEY);
  if(!s?.tokens)throw httpError(400,'Google Calendar is not connected');
  if(Date.now()<s.tokens.expiresAt)return s;
