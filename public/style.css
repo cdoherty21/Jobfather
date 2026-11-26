@@ -311,3 +311,13 @@ button.avatar{border:0;cursor:pointer}
 .auth-logo{display:block;width:200px;height:200px;margin:-8px auto 0;border-radius:12px}
 .auth-card h1{text-align:center}
 .auth-card > .muted{text-align:center}
+.pay-body{background:#eef2fb}
+.pay-body .auth-card{box-shadow:0 18px 50px -20px rgba(16,40,110,.35)}
+.pay-brand{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px}
+.pay-brand img{width:96px;height:96px;border-radius:50%}
+.pay-brand div{display:flex;flex-direction:column;line-height:1.25}
+.pay-brand strong{font-size:17px}.pay-brand small{color:var(--muted);font-size:12.5px}
+.pay-card h1{text-align:center;margin-top:20px}
+.pay-card > p.muted{text-align:center}
+.pay-body .pay-btn{background:#1f3f9c;border-color:#1f3f9c}
+.pay-body .pay-btn:hover{background:#18337f}

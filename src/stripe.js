@@ -4,6 +4,8 @@ import {hmacHex,safeEqual,randomToken,escapeHtml} from './security.js';
 import {audit} from './auth.js';
 
 const API='https://api.stripe.com/v1/';
+// Customer-facing base URL (e.g. https://pay.garbagegladiators.com). Falls back to the app's own address.
+export function customerOrigin(env){try{return env.CUSTOMER_URL?new URL(env.CUSTOMER_URL).origin:null;}catch{return null;}}
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const KEY='stripe';
 
@@ -36,8 +38,8 @@ export async function connectStripe(env,origin,user,secretKey){
  const url=origin+'/webhooks/stripe';
  // Replace any webhook this app created before so there is exactly one.
  const existing=await stripe(secretKey,'GET','webhook_endpoints?limit=100');
- for(const w of existing.data||[])if(w.url===url||w.metadata?.app==='jobfather')await stripe(secretKey,'DELETE','webhook_endpoints/'+w.id).catch(()=>{});
- const hook=await stripe(secretKey,'POST','webhook_endpoints',{url,enabled_events:['checkout.session.completed','checkout.session.async_payment_succeeded'],description:'Jobfather invoice payments',metadata:{app:'jobfather'}});
+ for(const w of existing.data||[])if(w.url===url||['jobfather','gg-billing'].includes(w.metadata?.app))await stripe(secretKey,'DELETE','webhook_endpoints/'+w.id).catch(()=>{});
+ const hook=await stripe(secretKey,'POST','webhook_endpoints',{url,enabled_events:['checkout.session.completed','checkout.session.async_payment_succeeded'],description:'Invoice payments',metadata:{app:'gg-billing'}});
  const name=account.settings?.dashboard?.display_name||account.business_profile?.name||account.email||account.id;
  await setSecret(env,KEY,{secretKey,webhookSecret:hook.secret,webhookId:hook.id,mode:secretKey.includes('_live_')?'live':'test',accountName:name,connectedAt:new Date().toISOString()});
  await audit(env.DB,user.id,'integration.stripe.connected',name);
@@ -53,6 +55,7 @@ export async function disconnectStripe(env,user){
 
 // Permanent customer-facing link for an invoice. The token is random and unguessable.
 export async function payLink(env,origin,invoiceId){
+ origin=customerOrigin(env)||origin;
  const inv=await env.DB.prepare('SELECT id,status,pay_token FROM invoices WHERE id=?').bind(invoiceId).first();
  if(!inv)throw httpError(404,'Invoice not found');
  if(!['sent','partial'].includes(inv.status))throw httpError(409,'Mark the invoice as sent before sharing a payment link');
@@ -68,7 +71,7 @@ async function invoiceByToken(env,token){
 const money=c=>'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const shortId=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
 function page(title,body,status=200){
- return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/style.css"></head><body class="auth-body"><main class="auth-card pay-card"><div class="auth-brand"><span class="brand-mark">G</span><div><strong>Garbage Gladiators</strong><small>Junk removal</small></div></div>${body}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="apple-touch-icon" href="/gg-touch-icon.png"><link rel="stylesheet" href="/style.css"></head><body class="auth-body pay-body"><main class="auth-card pay-card"><div class="pay-brand"><img src="/gg-logo.png" alt="Garbage Gladiators" width="96" height="96"><div><strong>Garbage Gladiators</strong><small>Junk removal</small></div></div>${body}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"}});
 }
 
 export async function payPage(env,token,url){
@@ -93,7 +96,7 @@ export async function payCheckout(env,token,origin){
   mode:'payment',success_url:origin+'/pay/'+token+'?paid=1',cancel_url:origin+'/pay/'+token,
   customer_email:inv.customer_email&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(inv.customer_email)?inv.customer_email:null,
   line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:balance,product_data:{name:'Invoice #'+shortId(inv.id)+' — '+inv.job_title.slice(0,200)}}}],
-  metadata:{invoice_id:inv.id,app:'jobfather'},payment_intent_data:{metadata:{invoice_id:inv.id,app:'jobfather'}},
+  metadata:{invoice_id:inv.id,app:'gg-billing'},payment_intent_data:{metadata:{invoice_id:inv.id,app:'gg-billing'}},
  });
  return Response.redirect(session.url,303);
 }

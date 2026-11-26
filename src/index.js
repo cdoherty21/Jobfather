@@ -1,13 +1,14 @@
 // Entry point: public routes, session auth, then the signed-in app and API.
 import {dataApi,headers} from './worker.js';
 import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
-import {stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
+import {customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
 import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,saveQbOptions,qbSync,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
 
 const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
-const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico']);
+const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
+const CUSTOMER_ASSETS=new Set(['/style.css','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
 
 async function asset(request,env,path){
  const url=new URL(request.url);if(path)url.pathname=path;
@@ -29,6 +30,12 @@ async function route(request,env){
  if(path==='/health'&&method==='GET')return json({service:'Jobfather',status:'ok'});
  if(!env.DB)return json({error:'Database not configured'},503);
 
+ // On the customer-facing domain only payment pages exist; nothing reveals the internal app.
+ const cust=customerOrigin(env);
+ if(cust&&origin===cust&&!/^\/pay\/[A-Za-z0-9_-]+(\/checkout)?$/.test(path)){
+  if(CUSTOMER_ASSETS.has(path)&&['GET','HEAD'].includes(method))return asset(request,env);
+  return new Response('Not found',{status:404,headers:{'Content-Type':'text/plain; charset=utf-8','X-Robots-Tag':'noindex'}});
+ }
  // Public, unauthenticated routes.
  if(path==='/webhooks/stripe'&&method==='POST')return stripeWebhook(request,env);
  let m=/^\/calendar\/([A-Za-z0-9_-]+)\.ics$/.exec(path);

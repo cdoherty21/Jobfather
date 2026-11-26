@@ -211,3 +211,21 @@ test('scheduled sync is a no-op when QuickBooks is not connected',async()=>{
  await worker.scheduled({},c.env,{waitUntil:p=>{waited=p;}});
  assert.equal(await waited,null);
 });
+
+test('customer-facing pages carry only Garbage Gladiators branding',async()=>{
+ const c=await signedIn();const {inv}=await sentInvoice(c);
+ const link=(await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{})).body.url;
+ const html=await (await c.raw(new URL(link).pathname)).text();
+ assert.match(html,/gg-logo\.png/);assert.match(html,/gg-favicon\.ico/);
+ assert.doesNotMatch(html,/jobfather/i);
+});
+
+test('customer domain serves only payment pages and builds payment links',async()=>{
+ const c=makeClient({CUSTOMER_URL:'https://pay.gg.test/'});await c.signIn();const {inv}=await sentInvoice(c);
+ const link=(await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{})).body.url;
+ assert.match(link,/^https:\/\/pay\.gg\.test\/pay\//);
+ const get=p=>worker.fetch(new Request('https://pay.gg.test'+p,{redirect:'manual'}),c.env);
+ assert.equal((await get(new URL(link).pathname)).status,200);
+ assert.equal((await get('/gg-logo.png')).status,200);
+ for(const p of ['/','/login','/api/customers','/logo.webp','/app.js','/calendar/x.ics'])assert.equal((await get(p)).status,404,p);
+});

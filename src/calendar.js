@@ -17,10 +17,10 @@ export async function calendarFeed(env,origin,token){
  if(!s||!/^[A-Za-z0-9_-]{20,64}$/.test(token)||!safeEqual(token,s.token))return new Response('Not found',{status:404});
  const jobs=(await env.DB.prepare("SELECT j.*,c.name customer_name,c.phone,p.address FROM jobs j LEFT JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE j.scheduled_start IS NOT NULL AND j.status<>'cancelled' AND j.scheduled_start>=? ORDER BY j.scheduled_start LIMIT 1000").bind(new Date(Date.now()-90*86400000).toISOString()).all()).results;
  const now=stamp(Date.now());
- const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Garbage Gladiators//Jobfather//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:Garbage Gladiators jobs','REFRESH-INTERVAL;VALUE=DURATION:PT1H','X-PUBLISHED-TTL:PT1H'];
+ const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Garbage Gladiators//Schedule//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:Garbage Gladiators jobs','REFRESH-INTERVAL;VALUE=DURATION:PT1H','X-PUBLISHED-TTL:PT1H'];
  for(const j of jobs){
   const start=Date.parse(j.scheduled_start),end=j.scheduled_end?Date.parse(j.scheduled_end):start+2*3600000;
-  lines.push('BEGIN:VEVENT','UID:'+esc(j.id)+'@jobfather','DTSTAMP:'+now,'DTSTART:'+stamp(start),'DTEND:'+stamp(end),
+  lines.push('BEGIN:VEVENT','UID:'+esc(j.id)+'@garbagegladiators','DTSTAMP:'+now,'DTSTART:'+stamp(start),'DTEND:'+stamp(end),
    'SUMMARY:'+esc(j.title+(j.customer_name?' — '+j.customer_name:'')),
    ...(j.address?['LOCATION:'+esc(j.address)]:[]),
    'DESCRIPTION:'+esc(['Status: '+j.status.replace('_',' '),j.phone?'Phone: '+j.phone:'',origin+'/#/jobs/'+encodeURIComponent(j.id)].filter(Boolean).join('\n')),

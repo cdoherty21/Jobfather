@@ -29,3 +29,6 @@ See ROADMAP.md for outstanding feature parity. Do not commit secrets or enable p
 - `npm run deploy` deploys with static assets (normal).
 - `npm run deploy:bundled` bundles public/ into the Worker. Use it where asset upload is blocked, e.g. behind a proxy that injects credentials.
 - Apply new migrations to the remote D1 database before deploying code that needs them.
+
+## Customer-facing branding
+Customers only ever see Garbage Gladiators branding: the payment page (/pay/...), the Stripe Checkout product name, and anything synced to QuickBooks. To serve payment links from your own domain, add the domain to Cloudflare, attach e.g. `pay.garbagegladiators.com` to this Worker as a Custom Domain, and set the `CUSTOMER_URL` var. That host serves only payment pages; everything else returns 404.

@@ -131,7 +131,7 @@ export async function qbSync(env,limit=12){
   try{
    const had=inv.cqb;const cust=await syncCustomer(env,{id:inv.cid,name:inv.name,email:inv.email,phone:inv.phone,qb_id:inv.cqb});if(!had)result.customers++;
    const amt=dollars(inv.total_cents);
-   const body={CustomerRef:{value:cust},DocNumber:shortId(inv.id),TxnDate:day(inv.created_at),PrivateNote:'Jobfather invoice '+inv.id,
+   const body={CustomerRef:{value:cust},DocNumber:shortId(inv.id),TxnDate:day(inv.created_at),PrivateNote:'Ref '+inv.id,
     Line:[{Amount:amt,DetailType:'SalesItemLineDetail',Description:inv.job_title.slice(0,4000),SalesItemLineDetail:{ItemRef:{value:opts.itemId},Qty:1,UnitPrice:amt}}],
     ...(inv.email?{BillEmail:{Address:inv.email}}:{})};
    const id=(await qbApi(env,'POST','invoice',body)).Invoice.Id;
@@ -143,7 +143,7 @@ export async function qbSync(env,limit=12){
   try{
    const amt=dollars(p.amount_cents);
    const ref=(p.reference||(p.provider==='stripe'?'Stripe':p.provider)).slice(0,21);
-   const body={CustomerRef:{value:p.cqb},TotalAmt:amt,TxnDate:day(p.created_at),PaymentRefNum:ref,PrivateNote:'Jobfather '+p.provider+' payment '+p.id,Line:[{Amount:amt,LinkedTxn:[{TxnId:p.iqb,TxnType:'Invoice'}]}]};
+   const body={CustomerRef:{value:p.cqb},TotalAmt:amt,TxnDate:day(p.created_at),PaymentRefNum:ref,PrivateNote:p.provider+' payment ref '+p.id,Line:[{Amount:amt,LinkedTxn:[{TxnId:p.iqb,TxnType:'Invoice'}]}]};
    const id=(await qbApi(env,'POST','payment',body)).Payment.Id;
    await env.DB.prepare('UPDATE payments SET qb_id=?,qb_error=NULL WHERE id=?').bind(id,p.id).run();result.payments++;
   }catch(e){result.errors++;await env.DB.prepare('UPDATE payments SET qb_error=? WHERE id=?').bind(e.message.slice(0,300),p.id).run();}
