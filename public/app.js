@@ -584,12 +584,27 @@ PAGES.requests = async (root, id, params) => {
     }), 'primary'));
     if (r.status === 'new') actions.unshift(btn('Mark as assessment', () => act(() => patch('requests', r.id, {status: 'reviewing'}, 'Request moved to assessment'))));
     root.append(h('div', {class: 'detail-head'}, h('div', null, h('div', {class: 'detail-title'}, h('h1', {text: 'Request from ' + (r.customer_name || 'client')})), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('requests', r.status), h('span', {text: 'Received ' + fmtDate(r.created_at)})))), h('div', {class: 'actions'}, ...actions)));
-    root.append(h('div', {class: 'grid detail'}, card('Details', h('div', {class: 'card-body'}, h('p', {text: r.description}))), card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(r.customer_id, r.customer_name)]])))));
+    const c = await api('customers/' + enc(r.customer_id)).catch(() => ({}));
+    let photos = []; try { photos = JSON.parse(r.photos || '[]'); } catch {}
+    const tel = c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—';
+    const details = h('div', {class: 'card-body'}, h('p', {class: 'request-text', text: r.description}),
+      photos.length ? h('div', {class: 'photo-links'}, h('div', {class: 'cell-sub', text: photos.length + ' photo' + (photos.length > 1 ? 's' : '') + ' from the customer'}), ...photos.map((u, i) => h('a', {class: 'btn sm', href: u, target: '_blank', rel: 'noopener noreferrer'}, icon('right'), h('span', {text: 'Photo ' + (i + 1)})))) : null);
+    root.append(h('div', {class: 'grid detail'}, card('What they need', details),
+      card('Contact', h('div', {class: 'card-body'}, props([['Client', clientLink(r.customer_id, r.customer_name)], ['Phone', tel], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—'], ['Location', r.location || '—'],
+        ['Came from', r.source === 'website' ? 'Website quote form' : 'Entered in Jobfather'], r.referral ? ['How they found us', r.referral] : null,
+        r.sms_consent == null ? null : ['Text messages', r.sms_consent ? 'Agreed to receive texts' : 'Did not opt in — call or email']])))));
     return;
   }
   await listPage(root, params, {table: 'requests', path: 'requests', title: 'Requests', newLabel: 'New request', tabs: ['new', 'reviewing', 'quoted', 'closed'],
     emptyTitle: 'No requests yet', emptyText: 'Capture incoming work before it becomes a quote.', href: r => '#/requests/' + enc(r.id),
-    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, r.description.slice(0, 60)))}, {label: 'Received', hideSm: true, render: r => fmtDate(r.created_at)}, {label: 'Status', render: r => badge('requests', r.status)}]});
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, r.description.slice(0, 60)))}, {label: 'Source', hideSm: true, render: r => r.source === 'website' ? h('span', {class: 'badge b-purple', text: 'Website'}) : h('span', {class: 'cell-sub', text: 'Manual'})}, {label: 'Received', hideSm: true, render: r => fmtDate(r.created_at) + (r.location ? ' · ' + r.location : '')}, {label: 'Status', render: r => badge('requests', r.status)}]});
+  const site = await api('integrations/website').catch(() => null);
+  const live = site?.last;
+  const note = h('div', {class: 'note intake-note'}, icon('inbox'), h('div', null,
+    h('strong', {text: 'Website quote requests land here automatically.'}),
+    h('span', {text: ' When someone fills out “Get A Quote” on garbagegladiators.org, a new request appears under New with their description, town, photos and how they found you. The client is matched by email or phone, or created. The usual email notification still arrives too. Phone calls, texts and Thumbtack leads: add them with New request.'}),
+    h('div', {class: 'cell-sub'}, live ? 'Last website request: ' + fmtDateTime(live.at) + '.' : 'No website requests received yet — check Settings → Integrations → Website quote form.', ' ', h('a', {href: '#/settings/integrations', text: 'Connection settings'}))));
+  root.querySelector('.page-head').after(note);
 };
 
 PAGES.quotes = async (root, id, params) => {
@@ -1025,6 +1040,23 @@ SETTINGS.integrations = async (root, params) => {
       btn('Disconnect', () => { if (confirm('Disconnect QuickBooks? Nothing already in QuickBooks is deleted.')) act(async () => { await api('integrations/quickbooks/disconnect', 'POST', {}); toast('QuickBooks disconnected'); route(); }); }, 'danger')));
   }
   stack.append(intCard('QB', '#2ca01c', 'QuickBooks Online', 'Keeps clients, invoices, payments and job expenses in step with QuickBooks.', statusBadge(qb.connected, 'Connected', qb.configured ? 'Keys saved · not connected' : 'Not connected'), ...qbBody));
+
+  // Website quote form
+  try {
+    const w = await api('integrations/website');
+    const snippetBox = h('textarea', {readOnly: true, value: w.snippet, rows: 12, class: 'code', onfocus: e => e.target.select()});
+    stack.prepend(intCard('W', '#1f3f9c', 'Website quote form', 'garbagegladiators.org “Get A Quote” form → Requests.', statusBadge(!!w.last, 'Receiving', 'Waiting for first request'),
+      h('div', {class: 'note', text: w.last ? 'Last request received ' + fmtDateTime(w.last.at) + ' (' + w.last.name + '). New submissions appear in Requests within seconds.' : 'Not receiving yet. The website runs WordPress with Gravity Forms; whoever manages the site adds the snippet below once (about 5 minutes). Nothing about the site’s look, speed or Google ranking changes, and the email notification keeps working.'}),
+      steps([
+        'Send the snippet below to your website person (use Copy). Ask them to add it with the free “Code Snippets” plugin, set to run everywhere, and activate it.',
+        'If the quote form isn’t Gravity Forms form #1, they change the 1 in gform_after_submission_1 to the right form ID.',
+        'Submit a test on the website’s Contact Us page; it shows up in Requests (and this card turns green).',
+      ]),
+      snippetBox,
+      h('div', {class: 'actions'}, copyBtn(snippetBox),
+        btn('Send test request', () => act(async () => { await api('integrations/website/test', 'POST', {}); toast('Test request created — see Requests'); route(); }), 'sm'),
+        btn('Create a new key', () => { if (confirm('Create a new key? The snippet on the website must be updated, or website requests will stop arriving.')) act(async () => { await api('integrations/website/rotate', 'POST', {}); toast('New key created — send the updated snippet'); route(); }); }, 'sm ghost'))));
+  } catch (e) { /* card unavailable */ }
 
   // Google Calendar
   const g = s.google, gBody = [];

@@ -5,6 +5,7 @@ import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe
 import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,qbAccounts,saveQbOptions,qbSync,qbRetry,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
 import {googleStatus,saveGoogleConfig,saveGoogleOptions,googleStart,googleCallback,googleDisconnect,googleSync,googleRetry,googleScheduled,rememberOrigin} from './google.js';
+import {intakeStatus,rotateIntakeKey,websiteIntake,testIntake} from './intake.js';
 import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from './documents.js';
 
 const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -40,6 +41,7 @@ async function route(request,env,ctx){
  }
  // Public, unauthenticated routes.
  if(path==='/webhooks/stripe'&&method==='POST')return stripeWebhook(request,env);
+ if(path==='/intake/website'&&method==='POST')return websiteIntake(request,env);
  let m=/^\/calendar\/([A-Za-z0-9_-]+)\.ics$/.exec(path);
  if(m&&method==='GET')return calendarFeed(env,origin,m[1]);
  m=/^\/pay\/([A-Za-z0-9_-]+)$/.exec(path);
@@ -86,6 +88,9 @@ async function route(request,env,ctx){
  if(path==='/api/audit'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json((await env.DB.prepare('SELECT a.action,a.detail,a.created_at,u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100').all()).results);}
 
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});
+ if(path==='/api/integrations/website'&&method==='GET')return json(await intakeStatus(env,origin));
+ if(path==='/api/integrations/website/rotate'&&method==='POST')return json(await rotateIntakeKey(env,user,origin));
+ if(path==='/api/integrations/website/test'&&method==='POST')return json(await testIntake(env,user),201);
  if(path==='/api/company'&&method==='GET')return json(await getCompany(env));
  if(path==='/api/company'&&method==='POST')return json(await saveCompany(env,user,await request.json()));
  if(path==='/api/integrations'&&method==='GET')return json(await integrations(env,origin));

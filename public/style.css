@@ -385,3 +385,11 @@ details summary{cursor:pointer;font-weight:600;color:var(--text-2);font-size:13p
 .day-add svg{width:16px;height:16px}
 .event.all-day{background:var(--ink);border-left-color:var(--gold)}
 .event.all-day b,.event.all-day span{color:#fff}
+.intake-note{display:flex;gap:12px;align-items:flex-start;margin-bottom:18px;background:#f4f3ff;border-color:#d9d6fe;color:#3e1c96}
+.intake-note svg{color:#5925dc;margin-top:2px}
+.intake-note .cell-sub{margin-top:6px}
+.intake-note a{color:#5925dc;font-weight:600}
+.request-text{white-space:pre-line;margin:0 0 14px;font-size:14.5px}
+.photo-links{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.photo-links .cell-sub{width:100%}
+textarea.code{width:100%;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:10px;background:var(--surface-2);resize:vertical}
