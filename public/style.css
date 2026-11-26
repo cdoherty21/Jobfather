@@ -307,3 +307,7 @@ button.avatar{border:0;cursor:pointer}
 .copy-row input{height:36px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:0 10px;color:var(--text-2);min-width:0}
 .env-dot{background:#17b26a;box-shadow:0 0 0 3px rgba(23,178,106,.18)}
 .int-body .note ul{margin:6px 0 0;padding-left:18px}
+.brand-logo{width:40px;height:40px;border-radius:10px;background:#fbf7ee;object-fit:cover;flex:none;box-shadow:0 0 0 1px rgba(212,162,76,.45)}
+.auth-logo{display:block;width:200px;height:200px;margin:-8px auto 0;border-radius:12px}
+.auth-card h1{text-align:center}
+.auth-card > .muted{text-align:center}

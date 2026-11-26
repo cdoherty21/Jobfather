@@ -7,7 +7,7 @@ import {calendarUrl,calendarFeed} from './calendar.js';
 
 const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
-const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css']);
+const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico']);
 
 async function asset(request,env,path){
  const url=new URL(request.url);if(path)url.pathname=path;
