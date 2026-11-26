@@ -14,12 +14,16 @@ Every card shows step-by-step instructions on screen.
 |---|---|---|
 | **Stripe** | **Copy payment link** on a sent invoice creates a Stripe link (buy.stripe.com) for the balance due; when the client pays, the invoice is marked paid automatically. Upload the Garbage Gladiators logo in Stripe → Settings → Branding | Stripe login → Developers → API keys → copy the **Secret key** (sk_live_…) and paste it in |
 | **QuickBooks Online** | Two-way client sync, plus sent invoices, payments and job expenses pushed to QuickBooks every 10 minutes. On first connect, all existing records are caught up and QuickBooks clients are imported (matched by name, so no duplicates). After that, edits follow automatically and voided invoices are voided in QuickBooks too | A free Intuit developer app (about 10 minutes; steps shown on screen), then **Connect to QuickBooks**. Then choose the invoice product/service, the account expenses are paid from, and a default expense account (optionally one per category) |
-| **Google Calendar** | Scheduled jobs show in Google Calendar (view only) | Copy the private link → Google Calendar → Other calendars → + → From URL |
+| **Google Calendar** | Every job with a date is added to your Google Calendar as soon as it's saved (timed or all-day), and moved, renamed or removed when it changes in Jobfather. Make changes in Jobfather, not in Google. A read-only subscribe link for Apple Calendar or Outlook is still under the card | A free Google Cloud OAuth client (about 10 minutes; steps shown on screen), then **Connect Google Calendar**. Optionally pick a separate "Jobs" calendar by its Calendar ID |
 | **Grasshopper** | Tap any phone number to call | Nothing. Grasshopper has no public API, so calls are not logged automatically |
 | **Thumbtack** | Not available | Thumbtack only gives API access to approved partners. Enter Thumbtack leads with **Create → Request** |
 
 ## 3. Sending quotes and invoices to customers
 On any quote or invoice, click **Print / PDF**, then choose **Save as PDF** and attach the file to your email or text. These documents carry only the Garbage Gladiators logo and the details from **Settings → Company** (phone, email, website, terms). Customers never see Jobfather.
+
+**New client while creating a job, quote or request:** in the Client list choose **+ Add new client**. You get the same fields as the Clients page; the address becomes the job's property.
+
+**Scheduling:** set a start and end date with times, or tick **All day** (like Google Calendar). Moving the start moves the end with it. On the Schedule page, the **+** on each day starts a new job on that day.
 
 **Quick quote:** in **Job costing**, enter crew, hours and weight, click **Calculate price**, then **Create quote from this price**. Pick or type the client and the quote is ready to print.
 

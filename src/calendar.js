@@ -19,8 +19,9 @@ export async function calendarFeed(env,origin,token){
  const now=stamp(Date.now());
  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Garbage Gladiators//Schedule//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:Garbage Gladiators jobs','REFRESH-INTERVAL;VALUE=DURATION:PT1H','X-PUBLISHED-TTL:PT1H'];
  for(const j of jobs){
-  const start=Date.parse(j.scheduled_start),end=j.scheduled_end?Date.parse(j.scheduled_end):start+2*3600000;
-  lines.push('BEGIN:VEVENT','UID:'+esc(j.id)+'@garbagegladiators','DTSTAMP:'+now,'DTSTART:'+stamp(start),'DTEND:'+stamp(end),
+  const start=Date.parse(j.scheduled_start),end=j.scheduled_end?Date.parse(j.scheduled_end):start+(j.all_day?86400000:2*3600000);
+  const day=t=>new Date(t).toISOString().slice(0,10).replace(/-/g,'');
+  lines.push('BEGIN:VEVENT','UID:'+esc(j.id)+'@garbagegladiators','DTSTAMP:'+now,...(j.all_day?['DTSTART;VALUE=DATE:'+day(start),'DTEND;VALUE=DATE:'+day(end)]:['DTSTART:'+stamp(start),'DTEND:'+stamp(end)]),
    'SUMMARY:'+esc(j.title+(j.customer_name?' — '+j.customer_name:'')),
    ...(j.address?['LOCATION:'+esc(j.address)]:[]),
    'DESCRIPTION:'+esc(['Status: '+j.status.replace('_',' '),j.phone?'Phone: '+j.phone:'',origin+'/#/jobs/'+encodeURIComponent(j.id)].filter(Boolean).join('\n')),

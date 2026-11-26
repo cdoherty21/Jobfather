@@ -4,6 +4,7 @@ import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUs
 import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
 import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,qbAccounts,saveQbOptions,qbSync,qbRetry,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
+import {googleStatus,saveGoogleConfig,saveGoogleOptions,googleStart,googleCallback,googleDisconnect,googleSync,googleRetry,googleScheduled,rememberOrigin} from './google.js';
 import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from './documents.js';
 
 const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -22,11 +23,11 @@ const jsonBody=request=>request.headers.get('Content-Type')?.startsWith('applica
 const redirect=(location,extra={})=>new Response(null,{status:302,headers:{Location:location,'Cache-Control':'no-store',...extra}});
 
 async function integrations(env,origin){
- const [stripe,quickbooks,calendar]=await Promise.all([stripeStatus(env),qbStatus(env,origin),calendarUrl(env,origin)]);
- return {stripe,quickbooks,calendar:{url:calendar},encryption:!!env.APP_ENCRYPTION_KEY};
+ const [stripe,quickbooks,calendar,google]=await Promise.all([stripeStatus(env),qbStatus(env,origin),calendarUrl(env,origin),googleStatus(env,origin)]);
+ return {stripe,quickbooks,calendar:{url:calendar},google,encryption:!!env.APP_ENCRYPTION_KEY};
 }
 
-async function route(request,env){
+async function route(request,env,ctx){
  const url=new URL(request.url),path=url.pathname,method=request.method,origin=url.origin;
  if(path==='/health'&&method==='GET')return json({service:'Jobfather',status:'ok'});
  if(!env.DB)return json({error:'Database not configured'},503);
@@ -65,6 +66,11 @@ async function route(request,env){
   try{await qbCallback(env,origin,url,user);return redirect('/#/settings/integrations?qb=connected');}
   catch(e){return redirect('/#/settings/integrations?qb_error='+encodeURIComponent(e.message));}
  }
+ if(path==='/oauth/google/start'&&method==='GET')return redirect(await googleStart(env,origin));
+ if(path==='/oauth/google/callback'&&method==='GET'){
+  try{await googleCallback(env,origin,url,user);await googleSync(env,origin).catch(()=>{});return redirect('/#/settings/integrations?google=connected');}
+  catch(e){return redirect('/#/settings/integrations?google_error='+encodeURIComponent(e.message));}
+ }
  m=/^\/print\/(quote|invoice)\/([^/]+)$/.exec(path);
  if(m&&method==='GET'){const id=decodeURIComponent(m[2]);return m[1]==='quote'?quoteDocument(env,id):invoiceDocument(env,id);}
  if(!path.startsWith('/api/')){if(!['GET','HEAD'].includes(method))return json({error:'Method not allowed'},405);return asset(request,env);}
@@ -92,6 +98,11 @@ async function route(request,env){
  if(path==='/api/integrations/quickbooks/sync'&&method==='POST')return json(await qbSync(env));
  if(path==='/api/integrations/quickbooks/retry'&&method==='POST'){await qbRetry(env,user);return json({ok:true});}
  if(path==='/api/integrations/quickbooks/disconnect'&&method==='POST'){await qbDisconnect(env,user);return json({ok:true});}
+ if(path==='/api/integrations/google'&&method==='POST'){await saveGoogleConfig(env,user,await request.json());return json({ok:true});}
+ if(path==='/api/integrations/google/options'&&method==='POST'){await saveGoogleOptions(env,user,await request.json());await googleSync(env,origin);return json({ok:true});}
+ if(path==='/api/integrations/google/sync'&&method==='POST'){await rememberOrigin(env,origin);return json(await googleSync(env,origin,{limit:40}));}
+ if(path==='/api/integrations/google/retry'&&method==='POST'){await googleRetry(env,user);return json(await googleSync(env,origin,{limit:40}));}
+ if(path==='/api/integrations/google/disconnect'&&method==='POST'){await googleDisconnect(env,user);return json({ok:true});}
  if(path==='/api/integrations/calendar/rotate'&&method==='POST')return json({url:await calendarUrl(env,origin,true)});
  m=/^\/api\/invoices\/([^/]+)\/pay-link$/.exec(path);
  if(m&&method==='POST')return json(await payLink(env,origin,decodeURIComponent(m[1])));
@@ -103,18 +114,23 @@ async function route(request,env){
   if(path==='/api/workflows/record-payment')invoiceId=(await copy.json().catch(()=>({}))).id;
   else{const im=/^\/api\/invoices\/([^/]+)$/.exec(path);if(im&&method==='PATCH')invoiceId=decodeURIComponent(im[1]);}
   if(typeof invoiceId==='string')await retirePayLink(env,invoiceId).catch(()=>{});
+  // New or changed jobs go to Google Calendar straight away; anything missed is retried by the cron sync.
+  if(/^\/api\/(jobs|customers|properties)(\/|$)/.test(path)){
+   const push=googleSync(env,origin,{limit:10}).catch(e=>console.error('google sync',e));
+   if(ctx?.waitUntil)ctx.waitUntil(push);else await push;
+  }
  }
  return res;
 }
 
 export default {
- async fetch(request,env){
-  try{return await route(request,env);}
+ async fetch(request,env,ctx){
+  try{return await route(request,env,ctx);}
   catch(e){
    const status=e.status||500;
    if(status>=500&&!e.status)console.error(e);
    return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
   }
  },
- async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));},
+ async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));},
 };

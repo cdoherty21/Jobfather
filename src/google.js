@@ -1,0 +1,156 @@
+// Google Calendar: OAuth 2.0 connection and push of scheduled jobs as events (Jobfather is the source of truth).
+import {getSecret,setSecret,getPlain,setPlain,removeSetting} from './settings.js';
+import {randomToken,safeEqual} from './security.js';
+import {audit} from './auth.js';
+
+const AUTH_URL='https://accounts.google.com/o/oauth2/v2/auth';
+const TOKEN_URL='https://oauth2.googleapis.com/token';
+const REVOKE_URL='https://oauth2.googleapis.com/revoke';
+const API='https://www.googleapis.com/calendar/v3';
+const SCOPE='https://www.googleapis.com/auth/calendar.events openid email';
+const KEY='google_calendar',STATE='google_oauth_state',LAST='google_calendar_last_sync';
+const httpError=(status,message)=>Object.assign(new Error(message),{status});
+export const googleRedirectUri=origin=>origin+'/oauth/google/callback';
+
+// Deterministic event IDs (base32hex alphabet) make retries idempotent: one job, one event.
+export const eventId=jobId=>'jf'+[...new TextEncoder().encode(jobId)].map(b=>b.toString(16).padStart(2,'0')).join('');
+
+export async function googleStatus(env,origin){
+ const s=await getSecret(env,KEY);
+ let errors=[],pending=0;
+ if(s?.tokens){
+  errors=(await env.DB.prepare('SELECT id,title,gcal_error error FROM jobs WHERE gcal_error IS NOT NULL LIMIT 10').all()).results;
+  pending=(await env.DB.prepare('SELECT count(*) n FROM jobs WHERE gcal_sync_needed=1').first()).n;
+ }
+ return {configured:!!s?.clientId,connected:!!s?.tokens,email:s?.email||null,calendarId:s?.calendarId||'primary',
+  clientIdHint:s?.clientId?s.clientId.slice(0,8)+'…':null,redirectUri:googleRedirectUri(origin),lastSync:await getPlain(env,LAST),errors,pending};
+}
+export async function saveGoogleConfig(env,user,body){
+ const clientId=String(body?.clientId||'').trim(),clientSecret=String(body?.clientSecret||'').trim();
+ if(!/^[0-9]{5,30}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$/.test(clientId))throw httpError(400,'Client ID looks wrong — it ends in .apps.googleusercontent.com');
+ if(!/^[A-Za-z0-9_-]{20,80}$/.test(clientSecret))throw httpError(400,'Client secret looks wrong — copy it from the OAuth client in Google Cloud');
+ const old=await getSecret(env,KEY);
+ await setSecret(env,KEY,{...(old?.clientId===clientId?old:{}),clientId,clientSecret});
+ await audit(env.DB,user.id,'integration.google.configured','');
+}
+export async function saveGoogleOptions(env,user,body){
+ const s=await getSecret(env,KEY);if(!s?.tokens)throw httpError(400,'Google Calendar is not connected');
+ const calendarId=String(body?.calendarId||'').trim()||'primary';
+ if(calendarId.length>200||!/^[^\s/?#]+$/.test(calendarId))throw httpError(400,'Calendar ID looks wrong');
+ if(calendarId!==s.calendarId){
+  // Check the calendar is writable before switching; events already in the old calendar stay there.
+  await gApi(env,'GET','/calendars/'+encodeURIComponent(calendarId)+'/events?maxResults=1').catch(e=>{throw httpError(400,'Can’t open that calendar: '+e.message);});
+  await setSecret(env,KEY,{...(await getSecret(env,KEY)),calendarId});
+  await env.DB.prepare('UPDATE jobs SET gcal_event=0,gcal_error=NULL,gcal_sync_needed=CASE WHEN scheduled_start IS NOT NULL THEN 1 ELSE 0 END').run();
+  await audit(env.DB,user.id,'integration.google.calendar',calendarId);
+ }
+}
+export async function googleStart(env,origin){
+ const s=await getSecret(env,KEY);
+ if(!s?.clientId)throw httpError(400,'Save your Google Client ID and secret first');
+ const state=randomToken(24);
+ await setPlain(env,STATE,{state,expires:Date.now()+10*60*1000});
+ const q=new URLSearchParams({client_id:s.clientId,response_type:'code',scope:SCOPE,redirect_uri:googleRedirectUri(origin),state,access_type:'offline',prompt:'consent',include_granted_scopes:'true'});
+ return AUTH_URL+'?'+q;
+}
+async function tokenRequest(s,params){
+ const res=await fetch(TOKEN_URL,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:new URLSearchParams({client_id:s.clientId,client_secret:s.clientSecret,...params}).toString()});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok)throw httpError(data.error==='invalid_grant'?400:502,data.error==='invalid_grant'?'Google connection expired or was removed — reconnect in Settings':'Google sign-in failed: '+(data.error_description||data.error||res.status));
+ return data;
+}
+function emailFrom(idToken){try{return JSON.parse(atob(idToken.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).email||null;}catch{return null;}}
+
+export async function googleCallback(env,origin,url,user){
+ const saved=await getPlain(env,STATE);await removeSetting(env,STATE);
+ const state=url.searchParams.get('state')||'',code=url.searchParams.get('code');
+ if(url.searchParams.get('error'))throw httpError(400,'Google Calendar connection was cancelled');
+ if(!saved||saved.expires<Date.now()||!safeEqual(state,saved.state))throw httpError(400,'Connection link expired — click Connect Google Calendar again');
+ if(!code)throw httpError(400,'Google did not return an authorization code');
+ const s=await getSecret(env,KEY);
+ const t=await tokenRequest(s,{grant_type:'authorization_code',code,redirect_uri:googleRedirectUri(origin)});
+ if(!t.refresh_token)throw httpError(400,'Google did not grant offline access — remove Jobfather under your Google Account → Security → Third-party access, then connect again');
+ if(!String(t.scope||'').includes('calendar.events'))throw httpError(400,'Calendar access was not granted — tick the calendar box on Google’s consent screen');
+ await setSecret(env,KEY,{...s,email:emailFrom(t.id_token||''),calendarId:s.calendarId||'primary',origin,tokens:{accessToken:t.access_token,refreshToken:t.refresh_token,expiresAt:Date.now()+(t.expires_in-120)*1000}});
+ // Catch up: every upcoming or recent scheduled job is pushed on the next sync.
+ await env.DB.prepare("UPDATE jobs SET gcal_sync_needed=1,gcal_error=NULL WHERE scheduled_start IS NOT NULL AND status<>'cancelled' AND coalesce(scheduled_end,scheduled_start)>=?").bind(new Date(Date.now()-30*86400000).toISOString()).run();
+ await audit(env.DB,user.id,'integration.google.connected',emailFrom(t.id_token||'')||'');
+}
+export async function googleDisconnect(env,user){
+ const s=await getSecret(env,KEY);
+ if(s?.tokens)await fetch(REVOKE_URL+'?token='+encodeURIComponent(s.tokens.refreshToken),{method:'POST'}).catch(()=>{});
+ await removeSetting(env,KEY);
+ await env.DB.prepare('UPDATE jobs SET gcal_event=0,gcal_error=NULL').run();
+ await audit(env.DB,user.id,'integration.google.disconnected','');
+}
+
+async function accessToken(env){
+ const s=await getSecret(env,KEY);
+ if(!s?.tokens)throw httpError(400,'Google Calendar is not connected');
+ if(Date.now()<s.tokens.expiresAt)return s;
+ const t=await tokenRequest(s,{grant_type:'refresh_token',refresh_token:s.tokens.refreshToken});
+ s.tokens={...s.tokens,accessToken:t.access_token,expiresAt:Date.now()+(t.expires_in-120)*1000,...(t.refresh_token?{refreshToken:t.refresh_token}:{})};
+ await setSecret(env,KEY,s);return s;
+}
+async function gApi(env,method,path,body){
+ const s=await accessToken(env);
+ const res=await fetch(API+path,{method,headers:{Authorization:'Bearer '+s.tokens.accessToken,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+ if(res.status===204)return null;
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok)throw Object.assign(new Error(data.error?.message||'Google Calendar error '+res.status),{status:res.status,google:true});
+ return data;
+}
+
+const ymdUtc=iso=>iso.slice(0,10);
+export function eventBody(j,origin){
+ const start=j.scheduled_start,end=j.scheduled_end||(j.all_day?new Date(Date.parse(start)+86400000).toISOString():new Date(Date.parse(start)+2*3600000).toISOString());
+ const when=j.all_day?{start:{date:ymdUtc(start)},end:{date:ymdUtc(end)}}:{start:{dateTime:new Date(start).toISOString()},end:{dateTime:new Date(end).toISOString()}};
+ return {...when,status:'confirmed',
+  summary:j.title+(j.customer_name?' — '+j.customer_name:''),
+  ...(j.address?{location:j.address}:{location:''}),
+  description:['Status: '+j.status.replace('_',' '),j.phone?'Phone: '+j.phone:'',origin?origin+'/#/jobs/'+encodeURIComponent(j.id):''].filter(Boolean).join('\n'),
+  source:origin?{title:'Jobfather',url:origin+'/#/jobs/'+encodeURIComponent(j.id)}:undefined,
+  extendedProperties:{private:{jobfatherJobId:j.id}}};
+}
+
+// Pushes one job. Clears the dirty flag first so an edit made mid-sync re-flags it.
+async function pushJob(env,calendarId,origin,id){
+ await env.DB.prepare('UPDATE jobs SET gcal_sync_needed=0 WHERE id=?').bind(id).run();
+ const j=await env.DB.prepare('SELECT j.*,c.name customer_name,c.phone,p.address FROM jobs j LEFT JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE j.id=?').bind(id).first();
+ if(!j)return 'skipped';
+ const base='/calendars/'+encodeURIComponent(calendarId)+'/events',eid=eventId(j.id);
+ try{
+  if(!j.scheduled_start||j.status==='cancelled'){
+   if(!j.gcal_event)return 'skipped';
+   await gApi(env,'DELETE',base+'/'+eid).catch(e=>{if(e.status!==404&&e.status!==410)throw e;});
+   await env.DB.prepare('UPDATE jobs SET gcal_event=0,gcal_error=NULL WHERE id=?').bind(id).run();
+   return 'removed';
+  }
+  const body=eventBody(j,origin);
+  // PUT also restores an event someone deleted in Google; a 404 means it never existed, so insert it.
+  try{await gApi(env,'PUT',base+'/'+eid,body);}
+  catch(e){if(e.status!==404)throw e;await gApi(env,'POST',base,{...body,id:eid});}
+  await env.DB.prepare('UPDATE jobs SET gcal_event=1,gcal_error=NULL WHERE id=?').bind(id).run();
+  return 'synced';
+ }catch(e){
+  await env.DB.prepare('UPDATE jobs SET gcal_sync_needed=1,gcal_error=? WHERE id=?').bind(String(e.message).slice(0,300),id).run();
+  if(!e.google)throw e;
+  return 'error';
+ }
+}
+
+export async function googleSync(env,origin,{ids,limit=20}={}){
+ const s=await getSecret(env,KEY).catch(()=>null);
+ if(!s?.tokens)return {synced:0,removed:0,errors:0,skipped:true};
+ origin=origin||s.origin||'';
+ const rows=ids?ids.map(id=>({id})):(await env.DB.prepare('SELECT id FROM jobs WHERE gcal_sync_needed=1 ORDER BY gcal_error IS NOT NULL,scheduled_start LIMIT ?').bind(limit).all()).results;
+ const out={synced:0,removed:0,errors:0};
+ try{for(const r of rows){const x=await pushJob(env,s.calendarId||'primary',origin,r.id);if(x==='synced')out.synced++;else if(x==='removed')out.removed++;else if(x==='error')out.errors++;}}
+ catch(e){out.error=e.message;}
+ if(!ids){const more=(await env.DB.prepare('SELECT count(*) n FROM jobs WHERE gcal_sync_needed=1 AND gcal_error IS NULL').first()).n;out.more=more>0;await setPlain(env,LAST,{at:new Date().toISOString(),...out});}
+ return out;
+}
+// Remember the app's address so the scheduled (cron) sync can link events back to jobs.
+export async function rememberOrigin(env,origin){const s=await getSecret(env,KEY).catch(()=>null);if(s?.tokens&&s.origin!==origin)await setSecret(env,KEY,{...s,origin});}
+export async function googleRetry(env,user){await env.DB.prepare('UPDATE jobs SET gcal_error=NULL,gcal_sync_needed=1 WHERE gcal_error IS NOT NULL').run();await audit(env.DB,user.id,'integration.google.retry','');}
+export const googleScheduled=env=>googleSync(env,null,{limit:25});
