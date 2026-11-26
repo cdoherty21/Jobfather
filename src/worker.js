@@ -5,7 +5,7 @@ const specs={
  properties:{fields:['customer_id','address'],required:['customer_id','address']},
  requests:{fields:['customer_id','description','status'],required:['customer_id','description'],status:['new','reviewing','quoted','closed']},
  quotes:{fields:['customer_id','property_id','status','total_cents','estimated_cost_cents'],required:['customer_id','total_cents'],status:['draft','sent','approved','declined','expired']},
- jobs:{fields:['customer_id','quote_id','property_id','title','scheduled_start','scheduled_end','status'],required:['customer_id','title'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
+ jobs:{fields:['customer_id','quote_id','property_id','title','scheduled_start','scheduled_end','all_day','status'],required:['customer_id','title'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
  invoices:{fields:['job_id','total_cents','status'],required:['job_id','total_cents'],status:['draft','sent','void']},
  expenses:{fields:['job_id','category','amount_cents','weight_lb'],required:['job_id','category','amount_cents'],filters:['job_id']},
  quote_line_items:{fields:['quote_id','description','quantity','unit_price_cents','optional','selected','position'],required:['quote_id','description','quantity','unit_price_cents'],filters:['quote_id'],order:'quote_id,position,created_at,id'}
@@ -28,7 +28,7 @@ const selects={
 readOnly.payments.order='created_at DESC,id';
 // Re-checked inside the UPDATE so a concurrent payment or quote status change cannot slip through.
 const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND q.status='draft')"};
-const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position'].includes(k);
+const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position','all_day'].includes(k);
 export const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
 const json=(body,status=200)=>Response.json(body,{status,headers});
 export function validate(table,body,partial=false){
@@ -38,7 +38,7 @@ export function validate(table,body,partial=false){
  if(value===null||value===''){if(spec.required.includes(key)||notNull(key))throw new Error(key+' required');out[key]=null;continue;}
  if(key.endsWith('_cents')){if(!Number.isSafeInteger(value)||value<0)throw new Error('Invalid amount');}
  else if(key==='quantity'){if(!Number.isFinite(value)||value<=0||value>1000000)throw new Error('Invalid quantity');}
- else if(key==='optional'||key==='selected'){if(typeof value!=='boolean'&&value!==0&&value!==1)throw new Error('Invalid '+key);out[key]=Number(value);continue;}
+ else if(key==='optional'||key==='selected'||key==='all_day'){if(typeof value!=='boolean'&&value!==0&&value!==1)throw new Error('Invalid '+key);out[key]=Number(value);continue;}
  else if(key==='position'){if(!Number.isSafeInteger(value)||value<0)throw new Error('Invalid position');}
  else if(key==='weight_lb'){if(!Number.isFinite(value)||value<0)throw new Error('Invalid weight');}
  else if(typeof value!=='string'||value.length>4000||!value.trim())throw new Error('Invalid '+key);

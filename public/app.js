@@ -53,6 +53,22 @@ const parseDate = v => v ? new Date(/Z$|[+-]\d\d:?\d\d$/.test(v) ? v : v.replace
 const fmtDate = v => v ? parseDate(v).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'}) : '—';
 const fmtTime = v => parseDate(v).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'});
 const fmtDateTime = v => v ? parseDate(v).toLocaleString(undefined, {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'Unscheduled';
+/* Job dates. All-day jobs store UTC midnights (end exclusive, like Google Calendar), so their dates are read in UTC. */
+const pad2 = n => String(n).padStart(2, '0');
+const localYmd = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+const hm = d => pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+const utcYmd = iso => new Date(iso).toISOString().slice(0, 10);
+const fmtDay = ymd => new Date(ymd + 'T12:00:00').toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
+const jobFirstDay = j => j.all_day ? utcYmd(j.scheduled_start) : localYmd(parseDate(j.scheduled_start));
+const jobLastDay = j => j.all_day ? (j.scheduled_end ? utcYmd(Date.parse(j.scheduled_end) - 86400000) : utcYmd(j.scheduled_start)) : (j.scheduled_end ? localYmd(new Date(parseDate(j.scheduled_end) - 1)) : jobFirstDay(j));
+const jobCovers = (j, ymd) => !!j.scheduled_start && ymd >= jobFirstDay(j) && ymd <= jobLastDay(j);
+function jobWhen(j) {
+  if (!j.scheduled_start) return 'Unscheduled';
+  const a = jobFirstDay(j), b = jobLastDay(j);
+  if (j.all_day) return (a === b ? fmtDay(a) : fmtDay(a) + ' – ' + fmtDay(b)) + ' · All day';
+  if (!j.scheduled_end) return fmtDateTime(j.scheduled_start);
+  return fmtDateTime(j.scheduled_start) + ' – ' + (a === b ? fmtTime(j.scheduled_end) : fmtDateTime(j.scheduled_end));
+}
 const shortId = id => String(id).replace(/^([a-z-]+:)+/, '').slice(0, 6).toUpperCase();
 const PALETTE = ['#2e90fa', '#7a5af8', '#17b26a', '#f79009', '#ee46bc', '#15b79e', '#b9862f', '#6172f3'];
 function initials(name, large) {
@@ -96,7 +112,7 @@ const FIELDS = {
   properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'address', req: true}],
   requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
-  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'title', label: 'Job title', req: true, ph: 'e.g. Garage cleanout — full truck'}, {row: [{k: 'scheduled_start', label: 'Start', type: 'datetime'}, {k: 'scheduled_end', label: 'End', type: 'datetime'}]}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'title', label: 'Job title', req: true, ph: 'e.g. Garage cleanout — full truck'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
 };
@@ -148,9 +164,11 @@ function recordForm(table, record, prefill = {}, after) {
   const editing = !!record, noun = NOUN[table];
   openDrawer((editing ? 'Edit ' : 'New ') + noun, async body => {
     const controls = {}, values = {...prefill, ...(record || {})};
-    let propertySel = null;
+    let propertySel = null, schedule = null, newClient = null, created = null;
     const loadProperties = async customerId => {
       if (!propertySel) return;
+      propertySel.disabled = customerId === NEW_CLIENT;
+      if (customerId === NEW_CLIENT) { propertySel.replaceChildren(h('option', {value: '', text: 'Uses the new client’s address (if entered)'})); return; }
       const opts = customerId ? await options('properties?' + qs({customer_id: customerId, limit: 100}), p => p.address) : [];
       propertySel.replaceChildren(h('option', {value: '', text: customerId ? (opts.length ? 'No property' : 'No properties for this client') : 'Choose a client first'}));
       for (const [v, l] of opts) propertySel.append(h('option', {value: v, text: l}));
@@ -161,7 +179,20 @@ function recordForm(table, record, prefill = {}, after) {
       if (f.createOnly && editing) return null;
       let c;
       const v = values[f.k];
-      if (f.type === 'client') c = select(await options('customers?limit=100', r => r.name), v, 'Select a client');
+      if (f.type === 'client') {
+        c = select(await options('customers?limit=100', r => r.name), v, 'Select a client');
+        // Creating a record: the client can be added on the spot with the same fields as the Clients page.
+        if (!editing && table !== 'properties') {
+          c.insertBefore(h('option', {value: NEW_CLIENT, text: '+ Add new client'}), c.options[1] || null);
+          newClient = newClientFields(table !== 'requests');
+          const sel = c;
+          sel.addEventListener('change', () => newClient.show(sel.value === NEW_CLIENT));
+          if (f.req) c.required = true;
+          controls[f.k] = {c, f};
+          return h('div', null, field(f.label, c), newClient.node);
+        }
+      }
+      else if (f.type === 'schedule') { schedule = scheduleInput(values); return h('div', {class: 'field'}, h('label', {text: f.label}), schedule.node, f.hint ? h('div', {class: 'hint', text: f.hint}) : null); }
       else if (f.type === 'property') { c = propertySel = h('select'); }
       else if (f.type === 'job') c = select(await options('jobs?limit=100', r => r.title + ' · ' + (r.customer_name || '')), v, 'Select a job');
       else if (f.type === 'status') c = select(EDITABLE_STATUS[table].map(s => [s, STATUS[table][s][0]]), v, 'Select status');
@@ -187,21 +218,109 @@ function recordForm(table, record, prefill = {}, after) {
     }
     return async () => {
       const out = {};
+      const sched = schedule ? schedule.collect() : null;
       for (const [k, {c, f}] of Object.entries(controls)) {
         if (c.disabled) continue;
         const raw = c.value.trim();
         if (!raw) { if (editing && f.type !== 'status' && f.type !== 'money' && record[k] != null) out[k] = null; continue; }
         out[k] = f.type === 'money' ? Math.round(Number(raw) * 100) : f.type === 'number' ? Number(raw) : f.type === 'datetime' ? new Date(raw).toISOString() : raw;
       }
-      if (table === 'jobs' && out.scheduled_start && (editing ? out.status === 'unscheduled' : !out.status)) out.status = 'scheduled';
-      const extra = {}; if (table === 'customers') for (const k of ['address', 'job_notes']) { if (k in out) { extra[k] = out[k]; delete out[k]; } }
-      const res = await api(table + (editing ? '/' + enc(record.id) : ''), editing ? 'PATCH' : 'POST', out);
-      if (extra.address) await api('properties', 'POST', {customer_id: res.id, address: extra.address});
-      if (extra.job_notes) await api('requests', 'POST', {customer_id: res.id, description: extra.job_notes});
-      toast((noun[0].toUpperCase() + noun.slice(1)) + (editing ? ' updated' : ' created') + (extra.job_notes ? ' with a new request' : ''));
+      if (sched) {
+        if (sched.scheduled_start) Object.assign(out, sched);
+        else if (editing && record.scheduled_start) { Object.assign(out, {scheduled_start: null, scheduled_end: null}); if ((out.status || record.status) === 'scheduled') out.status = 'unscheduled'; }
+      }
+      if (table === 'jobs' && out.scheduled_start && (editing ? (out.status || record.status) === 'unscheduled' : !out.status)) out.status = 'scheduled';
+      if (out.customer_id === NEW_CLIENT) {
+        // Reuse the client if an earlier attempt created it but the record itself failed.
+        if (!created) created = await createClient(newClient.collect());
+        out.customer_id = created.id;
+        if (propertySel && created.propertyId) out.property_id = created.propertyId;
+      }
+      let res, notes = false;
+      if (table === 'customers' && !editing) { const r = await createClient(out); res = {id: r.id}; notes = r.notes; }
+      else res = await api(table + (editing ? '/' + enc(record.id) : ''), editing ? 'PATCH' : 'POST', out);
+      toast((noun[0].toUpperCase() + noun.slice(1)) + (editing ? ' updated' : ' created') + (created ? ' for new client ' + created.name : '') + (notes ? ' with a new request' : ''));
       if (after) after(res.id || record?.id); else route();
     };
   }, editing ? 'Save changes' : 'Create ' + noun);
+}
+
+const NEW_CLIENT = '__new_client';
+// Creates a client the same way as the Clients page: the address becomes a property, job notes become a request.
+async function createClient(d) {
+  const {address, job_notes, ...core} = d;
+  const res = await api('customers', 'POST', core);
+  const propertyId = address ? (await api('properties', 'POST', {customer_id: res.id, address})).id : null;
+  if (job_notes) await api('requests', 'POST', {customer_id: res.id, description: job_notes});
+  return {id: res.id, name: core.name, propertyId, notes: !!job_notes};
+}
+// Inline "new client" section for pickers, built from the same fields as the client form.
+function newClientFields(withNotes) {
+  const inputs = {};
+  const make = f => {
+    const c = f.type === 'address' ? addressInput('') : f.type === 'textarea' ? h('textarea', {placeholder: f.ph || ''}) : h('input', {type: f.type || 'text', placeholder: f.ph || '', maxLength: 4000});
+    inputs[f.k] = c;
+    return field(f.label + (f.req ? '' : ' (optional)'), c, f.hint);
+  };
+  const node = h('div', {class: 'subform', hidden: true}, h('div', {class: 'subform-title', text: 'New client'}));
+  for (const f of FIELDS.customers) {
+    if (f.k === 'job_notes' && !withNotes) continue;
+    node.append(f.row ? h('div', {class: 'row2'}, ...f.row.map(make)) : make(f));
+  }
+  return {
+    node,
+    show(on) { node.hidden = !on; inputs.name.required = on; if (on) inputs.name.focus(); },
+    collect() { const out = {}; for (const [k, c] of Object.entries(inputs)) { const v = c.value.trim(); if (v) out[k] = v; } if (!out.name) throw new Error('Enter the new client’s name'); return out; },
+  };
+}
+
+// Google Calendar–style picker: start/end date and time, or all day. Returns {node, collect}.
+function scheduleInput(v) {
+  const allDay = h('input', {type: 'checkbox'});
+  const sd = h('input', {type: 'date', 'aria-label': 'Start date'}), st = h('input', {type: 'time', step: 900, 'aria-label': 'Start time'});
+  const ed = h('input', {type: 'date', 'aria-label': 'End date'}), et = h('input', {type: 'time', step: 900, 'aria-label': 'End time'});
+  if (v.scheduled_start) {
+    allDay.checked = !!v.all_day;
+    if (v.all_day) { sd.value = utcYmd(v.scheduled_start); ed.value = jobLastDay(v); }
+    else { const s = parseDate(v.scheduled_start), e = v.scheduled_end ? parseDate(v.scheduled_end) : new Date(s.getTime() + 7200000); sd.value = localYmd(s); st.value = hm(s); ed.value = localYmd(e); et.value = hm(e); }
+  }
+  const at = (d, t) => d ? new Date(d + 'T' + (allDay.checked ? '00:00' : (t || '09:00'))).getTime() : null;
+  const setEnd = ms => { const d = new Date(ms); ed.value = localYmd(d); if (!allDay.checked) et.value = hm(d); };
+  let prev = at(sd.value, st.value);
+  // Like Google Calendar: moving the start moves the end by the same amount.
+  const onStart = () => {
+    if (!sd.value) { prev = null; return; }
+    if (!st.value) st.value = '09:00';
+    const s = at(sd.value, st.value), e = at(ed.value, et.value);
+    setEnd(prev == null || e == null ? s + (allDay.checked ? 0 : 7200000) : e + (s - prev));
+    prev = s;
+  };
+  const paint = () => { for (const t of [st, et]) t.hidden = allDay.checked; };
+  sd.addEventListener('change', onStart); st.addEventListener('change', onStart);
+  allDay.addEventListener('change', () => {
+    if (!allDay.checked && sd.value) { if (!st.value) st.value = '09:00'; if (!et.value || (ed.value === sd.value && et.value <= st.value)) { ed.value = ed.value || sd.value; et.value = hm(new Date(at(sd.value, st.value) + 7200000)); } }
+    prev = at(sd.value, st.value); paint();
+  });
+  paint();
+  const clear = h('button', {class: 'btn sm ghost', type: 'button', text: 'Clear', onclick: () => { for (const x of [sd, st, ed, et]) x.value = ''; prev = null; }});
+  const node = h('div', {class: 'schedule-input'},
+    h('div', {class: 'sched-row'}, h('span', {class: 'sched-label', text: 'Starts'}), sd, st),
+    h('div', {class: 'sched-row'}, h('span', {class: 'sched-label', text: 'Ends'}), ed, et),
+    h('div', {class: 'sched-row'}, h('label', {class: 'check-inline'}, allDay, h('span', {text: 'All day'})), clear));
+  return {
+    node,
+    collect() {
+      if (!sd.value) { if (ed.value || st.value) throw new Error('Choose a start date, or clear the schedule'); return {}; }
+      if (allDay.checked) {
+        const last = ed.value || sd.value;
+        if (last < sd.value) throw new Error('The end date is before the start date');
+        return {all_day: true, scheduled_start: sd.value + 'T00:00:00.000Z', scheduled_end: new Date(Date.parse(last + 'T00:00:00Z') + 86400000).toISOString()};
+      }
+      const s = at(sd.value, st.value), e = ed.value || et.value ? at(ed.value || sd.value, et.value || st.value) : s + 7200000;
+      if (e <= s) throw new Error('The end time must be after the start time');
+      return {all_day: false, scheduled_start: new Date(s).toISOString(), scheduled_end: new Date(e).toISOString()};
+    },
+  };
 }
 
 /* ---------- Address autofill ---------- */
@@ -374,11 +493,13 @@ const PAGES = {};
 
 PAGES[''] = async root => {
   const now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate()), end = new Date(start.getTime() + 86400000);
-  const [d, today, recent] = await Promise.all([
+  // Look back a week so multi-day jobs that started earlier still show today.
+  const [d, around, recent] = await Promise.all([
     api('dashboard'),
-    api('jobs?' + qs({scheduled_start_from: start.toISOString(), scheduled_start_to: end.toISOString(), limit: 50})),
+    api('jobs?' + qs({scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})),
     api('requests?limit=5'),
   ]);
+  const todayKey = localYmd(now), today = around.filter(j => j.status !== 'cancelled' && jobCovers(j, todayKey)).sort((a, b) => (b.all_day || 0) - (a.all_day || 0) || a.scheduled_start.localeCompare(b.scheduled_start));
   const hr = now.getHours(), greet = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
   root.append(pageHead(greet, now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}), h('a', {class: 'btn', href: '#/schedule'}, icon('calendar'), h('span', {text: 'View schedule'}))));
   const kpi = (label, value, sub, href) => h('a', {class: 'card kpi', href, style: null}, h('span', {text: label}), h('strong', {class: 'mono', text: value}), h('small', {text: sub}));
@@ -402,7 +523,7 @@ PAGES[''] = async root => {
     col('Invoices', 'amber', (s.invoices.sent || 0) + (s.invoices.partial || 0), 'awaiting payment', '#/invoices?status=sent', [['Draft', s.invoices.draft, '#/invoices?status=draft'], ['Partially paid', s.invoices.partial, '#/invoices?status=partial'], ['Paid', s.invoices.paid, '#/invoices?status=paid']])));
   wf.style.marginTop = '18px'; root.append(wf);
 
-  const todayList = today.length ? h('div', null, ...today.map(j => h('a', {class: 'visit', href: '#/jobs/' + enc(j.id)}, h('time', null, fmtTime(j.scheduled_start), j.scheduled_end ? h('small', {text: fmtTime(j.scheduled_end)}) : null), h('span', {class: 'bar'}), h('div', {style: null}, h('div', {class: 'cell-main', text: j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.property_address].filter(Boolean).join(' · ')})), h('div', {class: 'actions'}, badge('jobs', j.status)))))
+  const todayList = today.length ? h('div', null, ...today.map(j => h('a', {class: 'visit', href: '#/jobs/' + enc(j.id)}, (j.all_day ? h('time', null, 'All day') : h('time', null, fmtTime(j.scheduled_start), j.scheduled_end ? h('small', {text: fmtTime(j.scheduled_end)}) : null)), h('span', {class: 'bar'}), h('div', {style: null}, h('div', {class: 'cell-main', text: j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.property_address].filter(Boolean).join(' · ')})), h('div', {class: 'actions'}, badge('jobs', j.status)))))
     : emptyState('No visits today', 'Scheduled jobs for today will appear here.', btn('Schedule a job', () => recordForm('jobs', null, {}, id => go('jobs/' + enc(id))), '', 'plus'));
   const reqList = recent.length ? h('ul', {class: 'list-plain'}, ...recent.map(r => h('li', null, h('a', {href: '#/requests/' + enc(r.id)}, two(r.customer_name || 'Client', r.description.slice(0, 70))), badge('requests', r.status))))
     : emptyState('No requests yet', 'New work requests from clients land here.');
@@ -435,7 +556,7 @@ async function clientDetail(root, id) {
     card('Properties', props_.length ? h('ul', {class: 'list-plain'}, ...props_.map(p => h('li', null, h('span', {class: 'person'}, icon('pin'), h('span', {text: p.address})), h('button', {class: 'btn sm ghost', type: 'button', text: 'Edit', onclick: () => recordForm('properties', p)})))) : h('div', {class: 'empty', text: 'No properties yet'}), btn('Add property', () => recordForm('properties', null, {customer_id: id}), 'sm', 'plus')),
     card('Requests', rowsOf(reqs, 'requests', r => two(r.description.slice(0, 80), fmtDate(r.created_at)))),
     card('Quotes', rowsOf(quotes, 'quotes', q => two('Quote #' + shortId(q.id) + ' · ' + money(q.total_cents), q.property_address || fmtDate(q.created_at)))),
-    card('Jobs', rowsOf(jobs, 'jobs', j => two(j.title, fmtDateTime(j.scheduled_start)))),
+    card('Jobs', rowsOf(jobs, 'jobs', j => two(j.title, jobWhen(j)))),
     card('Invoices', rowsOf(invoices, 'invoices', i => two('Invoice #' + shortId(i.id) + ' · ' + money(i.total_cents), i.job_title))));
   const side = h('div', {class: 'stack'},
     card('Contact', h('div', {class: 'card-body'}, props([['Phone', c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—'], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—']]))),
@@ -544,7 +665,7 @@ PAGES.jobs = async (root, id, params) => {
   if (id) return jobDetail(root, id);
   await listPage(root, params, {table: 'jobs', path: 'jobs', title: 'Jobs', newLabel: 'New job', tabs: ['unscheduled', 'scheduled', 'in_progress', 'completed'],
     emptyTitle: 'No jobs yet', emptyText: 'Convert an approved quote or create a job directly.', href: r => '#/jobs/' + enc(r.id),
-    cols: [{label: 'Job', render: r => two(r.title, '#' + shortId(r.id))}, {label: 'Client', render: r => two(r.customer_name, r.property_address)}, {label: 'Schedule', hideSm: true, render: r => fmtDateTime(r.scheduled_start)}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : '—'}]});
+    cols: [{label: 'Job', render: r => two(r.title, '#' + shortId(r.id))}, {label: 'Client', render: r => two(r.customer_name, r.property_address)}, {label: 'Schedule', hideSm: true, render: r => jobWhen(r)}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : '—'}]});
 };
 async function jobDetail(root, id) {
   const [j, expenses, invoices] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5}))]);
@@ -561,7 +682,7 @@ async function jobDetail(root, id) {
     h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, fmtDate(e.created_at))), h('td', {class: 'num', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn('Edit', () => recordForm('expenses', e), 'sm ghost')))))))
     : emptyState('No costs recorded', 'Log dump tickets, labor and fuel to see actual profit on this job.');
   const main = h('div', {class: 'stack'},
-    card('Visit', h('div', {class: 'card-body'}, props([['Starts', fmtDateTime(j.scheduled_start)], ['Ends', j.scheduled_end ? fmtDateTime(j.scheduled_end) : '—'], ['Property', j.property_address || '—']]))),
+    card('Visit', h('div', {class: 'card-body'}, props([['When', jobWhen(j)], ['Property', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
     card('Job costs', expList, btn('Add cost', () => recordForm('expenses', null, {job_id: j.id}), 'sm', 'plus')));
   const profit = revenue - cost;
   const side = h('div', {class: 'stack'},
@@ -635,7 +756,8 @@ PAGES.schedule = async (root, id, params) => {
   const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
   const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const shift = n => '#/schedule?week=' + ymd(new Date(start.getFullYear(), start.getMonth(), start.getDate() + n));
-  const [jobs, unscheduled] = await Promise.all([api('jobs?' + qs({scheduled_start_from: start.toISOString(), scheduled_start_to: end.toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 20}))]);
+  // Start a week early so multi-day jobs that began last week still show; a day late for all-day dates stored in UTC.
+  const [jobs, unscheduled] = await Promise.all([api('jobs?' + qs({scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 20}))]);
   const label = start.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ' – ' + new Date(end - 86400000).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
   root.append(pageHead('Schedule', label,
     h('a', {class: 'btn', href: '#/schedule', text: 'Today'}), h('a', {class: 'icon-btn', href: shift(-7), 'aria-label': 'Previous week'}, icon('left')), h('a', {class: 'icon-btn', href: shift(7), 'aria-label': 'Next week'}, icon('right')),
@@ -643,10 +765,12 @@ PAGES.schedule = async (root, id, params) => {
   const week = h('div', {class: 'week'}), today = ymd(new Date());
   for (let i = 0; i < 7; i++) {
     const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i), key = ymd(d);
-    const dayJobs = jobs.filter(j => ymd(parseDate(j.scheduled_start)) === key).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start));
+    const dayJobs = jobs.filter(j => j.status !== 'cancelled' && jobCovers(j, key)).sort((a, b) => (b.all_day || 0) - (a.all_day || 0) || a.scheduled_start.localeCompare(b.scheduled_start));
+    const label = j => j.all_day ? 'All day' : jobFirstDay(j) === key ? fmtTime(j.scheduled_start) : 'Cont.';
+    const at9 = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9).toISOString();
     week.append(h('div', {class: 'day' + (key === today ? ' today' : '') + (i > 4 ? ' weekend' : '')},
-      h('div', {class: 'day-head'}, h('span', {text: d.toLocaleDateString(undefined, {weekday: 'short'})}), h('strong', {text: String(d.getDate())})),
-      h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status, href: '#/jobs/' + enc(j.id)}, h('b', {text: fmtTime(j.scheduled_start) + ' · ' + j.title}), h('span', {text: j.customer_name || ''}))))));
+      h('div', {class: 'day-head'}, h('span', {text: d.toLocaleDateString(undefined, {weekday: 'short'})}), h('strong', {text: String(d.getDate())}), h('button', {class: 'day-add', type: 'button', 'aria-label': 'New job on ' + d.toLocaleDateString(), title: 'New job on this day', onclick: () => recordForm('jobs', null, {scheduled_start: at9}, x => go('jobs/' + enc(x)))}, icon('plus'))),
+      h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status + (j.all_day ? ' all-day' : ''), href: '#/jobs/' + enc(j.id)}, h('b', {text: label(j) + ' · ' + j.title}), h('span', {text: j.customer_name || ''}))))));
   }
   root.append(h('div', {class: 'card'}, week));
   if (unscheduled.length) {
@@ -827,6 +951,8 @@ const ext = (href, text) => h('a', {href, text, target: '_blank', rel: 'noopener
 SETTINGS.integrations = async (root, params) => {
   if (params.get('qb') === 'connected') toast('QuickBooks connected');
   if (params.get('qb_error')) toast(params.get('qb_error'), true);
+  if (params.get('google') === 'connected') toast('Google Calendar connected');
+  if (params.get('google_error')) toast(params.get('google_error'), true);
   const s = await api('integrations');
   if (!s.encryption) root.append(h('div', {class: 'note warn', text: 'Integrations are locked: the server encryption key (APP_ENCRYPTION_KEY) is not set. Ask whoever deployed the app to set it.'}));
   const stack = h('div', {class: 'stack'});
@@ -901,10 +1027,37 @@ SETTINGS.integrations = async (root, params) => {
   stack.append(intCard('QB', '#2ca01c', 'QuickBooks Online', 'Keeps clients, invoices, payments and job expenses in step with QuickBooks.', statusBadge(qb.connected, 'Connected', qb.configured ? 'Keys saved · not connected' : 'Not connected'), ...qbBody));
 
   // Google Calendar
-  stack.append(intCard('31', '#1a73e8', 'Google Calendar', 'See scheduled jobs in Google Calendar (or Apple/Outlook).', statusBadge(true, 'Ready', ''),
-    steps([['Copy this private calendar link:', copyRow(s.calendar.url)], ['In Google Calendar on a computer, next to “Other calendars” click + → ', h('strong', {text: 'From URL'}), ', paste the link, and click Add calendar.'], 'Jobs appear with time, client and address. It also shows on phones signed in to the same Google account.']),
-    h('div', {class: 'note', text: 'Google refreshes subscribed calendars on its own schedule — usually every few hours — so new or moved jobs can take a while to appear. Changes are made here in Jobfather; the Google calendar is view-only.'}),
+  const g = s.google, gBody = [];
+  if (!g.connected) {
+    const cid = h('input', {autocomplete: 'off', spellcheck: false, placeholder: g.clientIdHint || '…apps.googleusercontent.com'}), sec = h('input', {type: 'password', autocomplete: 'off', placeholder: 'GOCSPX-…'});
+    gBody.push(
+      steps([
+        ['Go to ', ext('https://console.cloud.google.com/projectcreate', 'Google Cloud → New project'), ', name it “Jobfather” and click Create. Use the Google account whose calendar should show the jobs.'],
+        ['Open ', ext('https://console.cloud.google.com/apis/library/calendar-json.googleapis.com', 'Google Calendar API'), ' and click Enable.'],
+        ['Open ', ext('https://console.cloud.google.com/auth/overview', 'Google Auth Platform'), ' → Get started. App name “Jobfather”, your email for support and contact. Audience: Internal if you have Google Workspace, otherwise External.'],
+        'If you chose External: on Audience, click Publish app → Confirm. (Left in “Testing”, Google disconnects it every 7 days.) Google will show an “unverified app” screen when you connect — click Advanced → Go to Jobfather. That is expected for a private app.',
+        ['Go to Clients → Create client → Web application. Under Authorized redirect URIs add exactly this address, then click Create:', copyRow(g.redirectUri)],
+        'Copy the Client ID and Client secret into the boxes below and click Save. Then click Connect Google Calendar.',
+      ]),
+      simpleForm([h('div', {class: 'row2'}, field('Client ID', cid), field('Client secret', sec))], g.configured ? 'Update keys' : 'Save keys', async () => { await api('integrations/google', 'POST', {clientId: cid.value, clientSecret: sec.value}); toast('Keys saved — now click Connect Google Calendar'); route(); }, g.configured ? '' : 'primary'));
+    if (g.configured) gBody.push(h('div', null, h('a', {class: 'btn gold', href: '/oauth/google/start'}, h('span', {text: 'Connect Google Calendar'}))));
+  } else {
+    gBody.push(h('div', {class: 'note', text: 'Connected' + (g.email ? ' as ' + g.email : '') + '. Every job with a date is added to ' + (g.calendarId === 'primary' ? 'your main Google calendar' : 'the calendar ' + g.calendarId) + ' as soon as it’s saved, and moved, renamed or removed when it changes here. Unscheduling or cancelling a job takes it off the calendar. Make changes in Jobfather — edits made in Google are overwritten next time the job changes.'}));
+    const cal = h('input', {value: g.calendarId === 'primary' ? '' : g.calendarId, placeholder: 'Main calendar', autocomplete: 'off', spellcheck: false});
+    gBody.push(h('details', null, h('summary', {text: 'Use a different Google calendar (optional)'}),
+      simpleForm([field('Calendar ID', cal, 'Leave empty for your main calendar. For a separate “Jobs” calendar: in Google Calendar open its Settings → Integrate calendar → copy the Calendar ID.')], 'Save calendar', async () => { await api('integrations/google/options', 'POST', {calendarId: cal.value}); toast('Calendar saved — jobs are being added there'); route(); }, '')));
+    const last = g.lastSync;
+    gBody.push(h('div', {class: 'note', text: (last ? 'Last sync ' + fmtDateTime(last.at) + (last.error ? ': ' + last.error : '') + '. ' : '') + (g.pending ? g.pending + ' job' + (g.pending === 1 ? '' : 's') + ' waiting — they go automatically within 10 minutes.' : 'Everything is up to date.')}));
+    if (g.errors.length) gBody.push(h('div', {class: 'note warn'}, h('strong', {text: 'Needs attention'}), h('ul', null, ...g.errors.map(e => h('li', null, h('a', {href: '#/jobs/' + enc(e.id), text: e.title}), h('span', {text: ': ' + e.error}))))));
+    gBody.push(h('div', {class: 'actions'},
+      btn('Sync now', () => act(async () => { const r = await api('integrations/google/sync', 'POST', {}); toast(r.error ? r.error : 'Added or updated ' + r.synced + ', removed ' + r.removed + (r.errors ? ' — ' + r.errors + ' need attention' : '')); route(); }), 'primary'),
+      g.errors.length ? btn('Retry failed jobs', () => act(async () => { const r = await api('integrations/google/retry', 'POST', {}); toast(r.errors ? r.errors + ' still need attention' : 'All synced'); route(); })) : null,
+      btn('Disconnect', () => { if (confirm('Disconnect Google Calendar? Events already in Google stay there.')) act(async () => { await api('integrations/google/disconnect', 'POST', {}); toast('Google Calendar disconnected'); route(); }); }, 'danger')));
+  }
+  gBody.push(h('details', null, h('summary', {text: 'Apple Calendar, Outlook or view-only sharing (subscribe link)'}),
+    steps([['Copy this private calendar link:', copyRow(s.calendar.url)], 'In Apple Calendar: File → New Calendar Subscription. In Outlook: Add calendar → Subscribe from web. In Google: Other calendars → + → From URL.', 'These apps refresh a subscribed calendar on their own schedule (often every few hours), so changes can take a while to show. Read-only.']),
     h('div', null, btn('Create a new link (stops the old one)', () => { if (confirm('Create a new calendar link? Anyone using the old link will stop seeing jobs.')) act(async () => { await api('integrations/calendar/rotate', 'POST', {}); toast('New calendar link created'); route(); }); }, 'sm'))));
+  stack.append(intCard('31', '#1a73e8', 'Google Calendar', 'Scheduled jobs are added to your Google Calendar automatically.', statusBadge(g.connected, 'Connected', g.configured ? 'Keys saved · not connected' : 'Not connected'), ...gBody));
 
   // Grasshopper
   stack.append(intCard('G', '#f47b20', 'Grasshopper', 'Business phone.', statusBadge(true, 'Click-to-call', ''),

@@ -133,10 +133,11 @@ test('calendar feed lists scheduled jobs and rejects wrong tokens',async()=>{
  assert.notEqual(rotated,url);assert.equal((await anon.raw(new URL(url).pathname)).status,404);
 });
 
-test('scheduled sync is a no-op when QuickBooks is not connected',async()=>{
- const c=await signedIn();let waited;
- await worker.scheduled({},c.env,{waitUntil:p=>{waited=p;}});
- assert.equal(await waited,null);
+test('scheduled sync is a no-op when QuickBooks and Google are not connected',async()=>{
+ const c=await signedIn();const waited=[];
+ await worker.scheduled({},c.env,{waitUntil:p=>{waited.push(p);}});
+ const [qb,google]=await Promise.all(waited);
+ assert.equal(qb,null);assert.equal(google.skipped,true);
 });
 
 
