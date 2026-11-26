@@ -572,3 +572,7 @@ tr.link:active td,.list-plain li:active{background:#f0f2f5}
   .team-row{grid-template-columns:1fr}
   .thread-head .actions{margin-left:0;width:100%}
 }
+
+/* Two-step sign-in */
+.qr{display:block;width:200px;height:200px;margin:8px 0 12px;image-rendering:pixelated;border:1px solid var(--border);border-radius:var(--radius-sm);background:#fff}
+.recovery-codes{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;line-height:1.8;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 16px;margin:14px 0;column-count:2;-webkit-user-select:text;user-select:text}

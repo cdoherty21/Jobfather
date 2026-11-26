@@ -1,4 +1,6 @@
 // Entry point: public routes, session auth, then the signed-in app and API.
+import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.js';
+import {exportData} from './backup.js';
 import {dataApi,headers} from './worker.js';
 import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
 import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
@@ -58,7 +60,13 @@ async function route(request,env,ctx){
  }
  if(path==='/api/auth/login'&&method==='POST'){
   if(!sameOrigin(request,url)||!jsonBody(request))return json({error:'Invalid request'},403);
-  const r=await login(request,env);return json({user:r.user},200,{'Set-Cookie':r.cookie});
+  const r=await login(request,env);
+  if(r.mfaRequired)return json({mfaRequired:true,challenge:r.challenge});
+  return json({user:r.user},200,{'Set-Cookie':r.cookie});
+ }
+ if(path==='/api/auth/mfa'&&method==='POST'){
+  if(!sameOrigin(request,url)||!jsonBody(request))return json({error:'Invalid request'},403);
+  const r=await completeChallenge(env,await request.json().catch(()=>({})));return json({user:r.user},200,{'Set-Cookie':r.cookie});
  }
 
  // Everything below requires a signed-in user.
@@ -81,7 +89,15 @@ async function route(request,env,ctx){
  if(m&&method==='GET'){const id=decodeURIComponent(m[2]);return m[1]==='quote'?quoteDocument(env,id):invoiceDocument(env,id);}
  if(!path.startsWith('/api/')){if(!['GET','HEAD'].includes(method))return json({error:'Method not allowed'},405);return asset(request,env);}
 
- if(path==='/api/auth/logout'&&method==='POST')return json({ok:true},200,{'Set-Cookie':await logout(request,env)});
+ // Sign-out also clears this browser's cached app files and storage, so a shared device keeps nothing.
+ if(path==='/api/auth/logout'&&method==='POST')return json({ok:true},200,{'Set-Cookie':await logout(request,env),'Clear-Site-Data':'"cache", "storage"'});
+ if(path==='/api/account/mfa'&&method==='GET')return json(await mfaStatus(env,user));
+ if(path==='/api/account/mfa/setup'&&method==='POST')return json(await mfaSetup(env,user));
+ if(path==='/api/account/mfa/enable'&&method==='POST')return json(await mfaEnable(env,user,await request.json()));
+ if(path==='/api/account/mfa/disable'&&method==='POST'){await mfaDisable(env,user,await request.json());return json({ok:true});}
+ m=/^\/api\/users\/([0-9a-f-]{36})\/mfa-reset$/.exec(path);
+ if(m&&method==='POST'){await mfaDisable(env,user,{targetUserId:m[1]});return json({ok:true});}
+ if(path==='/api/admin/export'&&method==='GET')return exportData(env,user);
  if(path==='/api/auth/me'&&method==='GET')return json(user);
  if(path==='/api/account'&&method==='PATCH'){await updateAccount(request,env,user);return json({ok:true});}
  if(path==='/api/account/password'&&method==='POST'){await changePassword(request,env,user);return json({ok:true});}

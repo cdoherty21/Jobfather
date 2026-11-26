@@ -1,0 +1,22 @@
+# Backups and restores
+
+Jobfather keeps its data in a Cloudflare D1 database. There are two layers of protection.
+
+## 1. Automatic restore points (Cloudflare D1 Time Travel)
+- Included free. D1 keeps every change for the last **30 days** (7 days on the free plan; check the current limit in the Cloudflare docs) and can restore the database to any minute in that window.
+- Use it only for real emergencies, such as mass accidental deletion. A restore rewinds **everything** to that moment, including payments and messages recorded since.
+- To restore, use the Cloudflare dashboard → Workers & Pages → D1 → `jobfather` → Time Travel, or run the command line:
+  ```
+  npx wrangler d1 time-travel info jobfather --timestamp "2026-11-20T15:00:00Z"
+  npx wrangler d1 time-travel restore jobfather --timestamp "2026-11-20T15:00:00Z"
+  ```
+  The `restore` command prints a bookmark that undoes the restore if you need to.
+
+## 2. Downloadable backup file (Settings → Activity → Download backup)
+- Owners only. Downloads one JSON file with every client, property, request, quote, line item, job, invoice, payment, expense, conversation, message, call log, automation setting and the activity log.
+- It **never** contains passwords, two-step secrets, sign-in sessions, integration keys (Stripe, QuickBooks, Google, Twilio) or stored media.
+- Each download is recorded in the activity log.
+- Suggested habit: download one at the start of each month and keep it with your business records. The file contains customer contact details, so store it privately.
+
+## What is not backed up here
+- Files and history held by other services stay there: Stripe payments, QuickBooks books, Google Calendar and Twilio recordings. QuickBooks remains the accounting system of record.

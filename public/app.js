@@ -977,13 +977,51 @@ SETTINGS.account = async root => {
   });
   const grid = h('div', {class: 'grid two'}, card('Profile', h('div', {class: 'card-body'}, profile)), card('Password', h('div', {class: 'card-body'}, pw)));
   root.append(grid);
+  const mfa = await api('account/mfa');
+  const mfaBody = h('div', {class: 'card-body'},
+    h('p', {class: 'muted', text: mfa.enabled
+      ? 'On since ' + fmtDate(mfa.enabledAt) + '. Signing in asks for a 6-digit code from your authenticator app. ' + mfa.recoveryCodesLeft + ' of 8 recovery codes left.'
+      : 'Adds a second step after your password: a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password, Authy…). Strongly recommended for owners.'}),
+    mfa.enabled ? btn('Turn off two-step sign-in', disableMfa, 'danger') : btn('Turn on two-step sign-in', enableMfa, 'primary'));
+  const sec = card('Two-step sign-in', mfaBody, statusBadge(mfa.enabled, 'On', 'Off'));
+  sec.style.marginTop = '18px'; root.append(sec);
 };
+function enableMfa() {
+  openDrawer('Turn on two-step sign-in', async body => {
+    const [setup, {default: qrcode}] = await Promise.all([api('account/mfa/setup', 'POST', {}), import('/qrcode.js')]);
+    const qr = qrcode(0, 'M'); qr.addData(setup.otpauth); qr.make();
+    const img = h('img', {class: 'qr', src: qr.createDataURL(5, 2), alt: 'QR code for your authenticator app', width: 200, height: 200});
+    const code = h('input', {inputmode: 'numeric', autocomplete: 'one-time-code', maxLength: 6, required: true, placeholder: '123456'});
+    body.append(
+      h('p', {text: '1. Open your authenticator app and scan this code. On this phone? Tap “Open in authenticator app” instead.'}), img,
+      h('p', null, h('a', {href: setup.otpauth, text: 'Open in authenticator app'})),
+      field('Or type this key into the app', h('input', {value: setup.secret.replace(/(.{4})/g, '$1 ').trim(), readOnly: true, onfocus: e => e.target.select()})),
+      field('2. Enter the 6-digit code it shows', code));
+    return async () => { const r = await api('account/mfa/enable', 'POST', {code: code.value.trim()}); setTimeout(() => showRecoveryCodes(r.recoveryCodes)); };
+  }, 'Turn on');
+}
+function showRecoveryCodes(codes) {
+  openDrawer('Save your recovery codes', body => {
+    body.append(h('div', {class: 'note warn', text: 'If you lose your phone, each of these codes can be used once instead of an authenticator code. Save them somewhere safe now — they won’t be shown again.'}),
+      h('pre', {class: 'recovery-codes', text: codes.join('\n')}),
+      btn('Copy codes', async () => { try { await navigator.clipboard.writeText(codes.join('\n')); toast('Copied'); } catch { toast('Select the codes and copy them', true); } }, 'sm'));
+    return async () => { route(); };
+  }, 'I saved them');
+}
+function disableMfa() {
+  openDrawer('Turn off two-step sign-in', body => {
+    const pw = h('input', {type: 'password', required: true, autocomplete: 'current-password'});
+    body.append(h('p', {class: 'muted', text: 'Your account will be protected by your password only.'}), field('Confirm your password', pw));
+    return async () => { await api('account/mfa/disable', 'POST', {password: pw.value}); toast('Two-step sign-in turned off'); route(); };
+  }, 'Turn off');
+}
 
 SETTINGS.team = async root => {
   const users = await api('users');
   const list = h('ul', {class: 'list-plain'}, ...users.map(u => h('li', null,
     h('div', {class: 'person'}, initials(u.name || u.username), two((u.name || u.username) + (u.id === ME.id ? ' (you)' : ''), '@' + u.username + ' · ' + (u.role === 'owner' ? 'Owner' : 'Team member') + ' · added ' + fmtDate(u.created_at))),
-    h('div', {class: 'actions'}, u.disabled ? h('span', {class: 'badge b-gray', text: 'Disabled'}) : null,
+    h('div', {class: 'actions'}, u.disabled ? h('span', {class: 'badge b-gray', text: 'Disabled'}) : null, u.mfa ? h('span', {class: 'badge b-green', text: '2-step on'}) : null,
+      u.id !== ME.id && u.mfa ? btn('Reset 2-step', () => act(async () => { if (!confirm('Turn off two-step sign-in for ' + u.username + '? Use this if they lost their phone. They can turn it back on afterwards.')) return; await api('users/' + u.id + '/mfa-reset', 'POST', {}); toast('Two-step sign-in reset'); route(); }), 'sm ghost') : null,
       u.id === ME.id ? null : btn('Reset password', () => resetPassword(u), 'sm'),
       u.id === ME.id ? null : btn(u.disabled ? 'Enable' : 'Disable', () => act(async () => { await api('users/' + u.id, 'PATCH', {disabled: !u.disabled}); toast(u.disabled ? 'Account enabled' : 'Account disabled'); route(); }), 'sm' + (u.disabled ? '' : ' danger')),
       u.id === ME.id ? null : btn(u.role === 'owner' ? 'Make member' : 'Make owner', () => act(async () => { await api('users/' + u.id, 'PATCH', {role: u.role === 'owner' ? 'member' : 'owner'}); toast('Role updated'); route(); }), 'sm ghost')))));
@@ -1009,6 +1047,10 @@ function tempPassword() { const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUV
 
 SETTINGS.activity = async root => {
   const rows = await api('audit');
+  const backup = card('Backup', h('div', {class: 'card-body'},
+    h('p', {class: 'muted', text: 'Download a copy of all clients, requests, quotes, jobs, invoices, payments, expenses and messages as one file. Passwords and connection keys are never included. Cloudflare also keeps 30 days of automatic restore points for the database.'}),
+    h('a', {class: 'btn', href: '/api/admin/export', download: '', text: 'Download backup'})));
+  backup.style.marginBottom = '18px'; root.append(backup);
   root.append(card('Recent activity', rows.length ? h('ul', {class: 'list-plain'}, ...rows.map(r => h('li', null, two(r.action.replace(/\./g, ' › '), [r.username ? '@' + r.username : 'system', r.detail].filter(Boolean).join(' · ')), h('span', {class: 'cell-sub', text: fmtDateTime(r.created_at)})))) : emptyState('No activity yet', 'Sign-ins, account changes and integration changes appear here.')));
 };
 

@@ -1,7 +1,7 @@
 // Jobfather service worker: keeps the app shell (HTML, CSS, JS, icons) on the device so the app opens
 // without a blank screen on a weak connection. Data is never cached: /api and every other dynamic
 // route always go straight to the network.
-const VERSION = 'jf-shell-v3';
+const VERSION = 'jf-shell-v4';
 const SHELL = ['/', '/app.js', '/comms.js', '/style.css', '/login', '/login.js', '/manifest.webmanifest', '/mark.webp', '/logo.webp', '/icon-192.png', '/apple-touch-icon.png', '/favicon.ico'];
 const NEVER = /^\/(api|intake|webhooks|pay|print|oauth|calendar|twilio)(\/|$)/;
 const NETWORK_TIMEOUT = 3000;

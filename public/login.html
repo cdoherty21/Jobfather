@@ -27,6 +27,13 @@
     <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
     <button class="btn primary auth-submit" id="login-btn" type="submit">Sign in</button>
   </form>
+  <form id="mfa-form" novalidate hidden>
+    <div class="form-error" id="mfa-error" role="alert" hidden></div>
+    <p class="muted">Open your authenticator app and enter the 6-digit code for Jobfather. Lost your phone? Enter one of your recovery codes instead.</p>
+    <div class="field"><label for="code">Code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="20" required></div>
+    <button class="btn primary auth-submit" id="mfa-btn" type="submit">Verify</button>
+    <button class="btn ghost auth-submit" id="mfa-back" type="button">Back</button>
+  </form>
   <p class="auth-foot">Forgot your password? Ask an account owner to reset it from Settings → Team.</p>
 </main>
 <script type="module" src="/login.js"></script>

@@ -1,5 +1,6 @@
 // Accounts, sessions and login rate limiting.
 import {hashPassword,verifyPassword,randomToken,sha256,safeEqual} from './security.js';
+import {createChallenge} from './mfa.js';
 
 export const COOKIE='__Host-jf_session';
 const SESSION_DAYS=30, WINDOW_MIN=15, MAX_USER_FAILS=5, MAX_IP_FAILS=25;
@@ -51,6 +52,8 @@ export async function login(request,env){
  if(!ok){await fail(db,ukey);await fail(db,ikey);await audit(db,user?.id,'login.failed',username);throw httpError(401,'Incorrect username or password');}
  await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(ukey).run();
  await db.prepare("DELETE FROM sessions WHERE expires_at<=datetime('now')").run();
+ // Two-step sign-in: the password alone doesn't create a session; the authenticator code finishes it.
+ if(user.totp_secret)return {mfaRequired:true,challenge:await createChallenge(env,user.id)};
  const token=randomToken(32);
  await db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,datetime('now',?))").bind(await sha256(token),user.id,'+'+SESSION_DAYS+' days').run();
  await audit(db,user.id,'login','');
@@ -93,7 +96,7 @@ export async function updateAccount(request,env,user){
 const requireOwner=user=>{if(user.role!=='owner')throw httpError(403,'Only an owner can manage team members');};
 export async function listUsers(env,user){
  requireOwner(user);
- return (await env.DB.prepare('SELECT id,username,name,role,disabled,created_at FROM users ORDER BY created_at').all()).results;
+ return (await env.DB.prepare('SELECT id,username,name,role,disabled,created_at,totp_enabled_at IS NOT NULL AS mfa FROM users ORDER BY created_at').all()).results;
 }
 export async function createUser(request,env,user){
  requireOwner(user);
