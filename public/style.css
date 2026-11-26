@@ -393,3 +393,56 @@ details summary{cursor:pointer;font-weight:600;color:var(--text-2);font-size:13p
 .photo-links{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .photo-links .cell-sub{width:100%}
 textarea.code{width:100%;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:10px;background:var(--surface-2);resize:vertical}
+
+/* ===== Installed app (PWA) & native iOS feel =====
+   Safe areas: env(safe-area-inset-*) is 0 on devices without a notch, so these rules are harmless elsewhere. */
+:root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;background:var(--bg)}
+/* No rubber-band bounce of the whole page; inner scroll areas stay smooth and keep their scroll to themselves. */
+html,body{overscroll-behavior-y:none}
+.table-wrap,.drawer-body,.sidebar,.search-results,.ac-list,.menu,.tabs,.week{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.app,.auth-body,.doc-body{min-height:100dvh}
+.sidebar{height:100dvh}
+
+/* Tap behavior: no grey flash, no 300ms delay, no long-press callouts on controls. */
+a,button,summary,label,select,[role=option],[role=menuitem],[role=tab],tr.link{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button,.btn,.icon-btn,.btn-create,nav a,.avatar,img{-webkit-touch-callout:none}
+img{-webkit-user-drag:none}
+
+/* UI chrome isn't selectable (feels native); real content and form fields stay selectable/copyable. */
+button,.btn,.icon-btn,.btn-create,nav,.brand,.sidebar-foot,.tabs,.toolbar,.pager,.badge,.tag,.card-head,.kpi,.wf-col,.event,.day-head,.visit time,.menu,.ac-list,.toast,th,.crumb,label,summary,.page-head .actions,.detail-head .actions{-webkit-user-select:none;user-select:none}
+input,textarea,select,[contenteditable],dd,td,p,.request-text,.cell-main,.cell-sub,.copy-row input,textarea.code{-webkit-user-select:text;user-select:text}
+
+/* Press feedback. */
+.btn,.icon-btn,.btn-create,nav a,.tabs a,.menu button,.ac-list [role=option],a.card,.visit,.event,tr.link td,.list-plain li,.avatar{transition:transform .08s ease,background-color .12s ease,filter .12s ease}
+.btn:active:not(:disabled),.icon-btn:active,.btn-create:active,.avatar:active{transform:scale(.96);filter:brightness(.94)}
+nav a:active{background:var(--side-2);transform:scale(.98)}
+.tabs a:active{color:var(--text)}
+.menu button:active,.ac-list [role=option]:active{background:#e9ecf0}
+a.card:active,.visit:active,.event:active{transform:scale(.985);filter:brightness(.97)}
+tr.link:active td,.list-plain li:active{background:#f0f2f5}
+
+/* Inputs at 16px+ on phones/tablets so iOS never zooms in when typing. */
+@media (max-width:900px),(pointer:coarse){
+  input,select,textarea,.search input,.toolbar input,.field input,.field select,.field textarea,.copy-row input{font-size:16px}
+  textarea.code{font-size:12px}
+}
+
+/* Safe areas: status bar/notch/Dynamic Island on top, home indicator at the bottom, notch on the sides in landscape. */
+.sidebar{padding-top:calc(18px + var(--sat));padding-bottom:calc(18px + var(--sab));padding-left:calc(14px + var(--sal))}
+.topbar{padding-right:calc(28px + var(--sar))}
+#view{padding-bottom:calc(64px + var(--sab));padding-right:calc(32px + var(--sar))}
+.toasts{bottom:calc(20px + var(--sab));width:max-content;max-width:calc(100vw - 32px - var(--sal) - var(--sar))}
+.drawer{padding-top:var(--sat);padding-right:var(--sar)}
+.drawer-foot{padding-bottom:calc(14px + var(--sab))}
+.auth-body{padding:calc(24px + var(--sat)) calc(24px + var(--sar)) calc(24px + var(--sab)) calc(24px + var(--sal))}
+@media (max-width:900px){
+  .topbar{height:calc(60px + var(--sat));padding:var(--sat) calc(14px + var(--sar)) 0 calc(14px + var(--sal));background:rgba(244,245,247,.94)}
+  #view{padding:20px calc(16px + var(--sar)) calc(56px + var(--sab)) calc(16px + var(--sal))}
+  .scrim{-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+}
+/* Running as an installed app: the whole UI behaves like native chrome; content stays selectable. */
+@media (display-mode:standalone){
+  body{-webkit-user-select:none;user-select:none}
+  input,textarea,select,[contenteditable],dd,td,p,.request-text,.cell-main,.cell-sub{-webkit-user-select:text;user-select:text}
+}

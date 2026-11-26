@@ -6,7 +6,7 @@ import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
 const root=resolve(new URL('..',import.meta.url).pathname);
-const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.webp':'image/webp','.png':'image/png','.ico':'image/x-icon'};
+const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.webp':'image/webp','.png':'image/png','.ico':'image/x-icon','.webmanifest':'application/manifest+json'};
 const binary=new Set(['.webp','.png','.ico']);
 const files={};
 for(const f of readdirSync(join(root,'public'))){const ext=f.slice(f.lastIndexOf('.'));files['/'+f]=binary.has(ext)?[types[ext],readFileSync(join(root,'public',f)).toString('base64'),1]:[types[ext]||'text/plain; charset=utf-8',readFileSync(join(root,'public',f),'utf8')];}

@@ -10,7 +10,7 @@ import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from
 
 const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
-const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
+const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico','/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/icon-maskable-512.png']);
 const CUSTOMER_ASSETS=new Set(['/style.css','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
 
 async function asset(request,env,path){

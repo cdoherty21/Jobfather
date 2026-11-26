@@ -7,6 +7,11 @@
 - Change your password under **Settings → Account** (avatar, top right).
 - Forgot your password? An owner can reset it under **Settings → Team**.
 
+## Put Jobfather on your phone's Home Screen
+**iPhone:** open the app link in **Safari**, sign in, tap **Share → Add to Home Screen → Add**. It then opens full-screen like a regular app, with the Jobfather icon.
+**Android:** open the link in **Chrome**, then **⋮ → Add to Home screen** (or **Install app**).
+After a big update, if the icon or name looks out of date, delete the Home Screen icon and add it again (iOS saves the icon at the moment you add it).
+
 ## 2. Connect the business apps (Settings → Integrations)
 Every card shows step-by-step instructions on screen.
 

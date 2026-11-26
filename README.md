@@ -32,3 +32,6 @@ See ROADMAP.md for outstanding feature parity. Do not commit secrets or enable p
 
 ## Customer-facing branding
 Customers only ever see Garbage Gladiators branding: the payment page (/pay/...), the Stripe Checkout product name, and anything synced to QuickBooks. To serve payment links from your own domain, add the domain to Cloudflare, attach e.g. `pay.garbagegladiators.com` to this Worker as a Custom Domain, and set the `CUSTOMER_URL` var. That host serves only payment pages; everything else returns 404.
+
+## Installable app (PWA)
+`public/manifest.webmanifest`, iOS meta tags in `index.html`/`login.html`, safe-area CSS, and `public/sw.js`, a service worker. The service worker caches only the app shell (HTML/CSS/JS/icons, network-first with a 3 s fallback). `/api` and other dynamic routes are never cached. If you change `SHELL` in `sw.js`, bump its `VERSION` so old caches are cleared. Icons: `python3 scripts/make-icons.py` regenerates them from `design/jobfather-logo.webp`.

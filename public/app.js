@@ -91,7 +91,9 @@ const badge = (type, s) => { const [label, color] = STATUS[type]?.[s] || [s, 'gr
 
 /* ---------- API ---------- */
 async function api(path, method = 'GET', body) {
-  const r = await fetch('/api/' + path, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  let r;
+  try { r = await fetch('/api/' + path, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined}); }
+  catch { throw Object.assign(new Error('No connection. Check your signal and try again.'), {offline: true}); }
   let data; try { data = await r.json(); } catch { data = {}; }
   if (r.status === 401 && data.signedOut) { location.replace('/login'); throw new Error('Signed out'); }
   if (!r.ok) throw new Error(data.error || 'Request failed (' + r.status + ')');
@@ -427,7 +429,8 @@ async function route() {
     document.title = (root.querySelector('h1')?.textContent || 'Jobfather') + ' · Jobfather';
   } catch (e) {
     if (seq !== renderSeq) return;
-    view.replaceChildren(h('div', {class: 'card'}, h('div', {class: 'empty'}, h('strong', {text: 'Something went wrong'}), h('span', {text: e.message}), h('div', null, h('a', {class: 'btn', href: '#/', text: 'Back to home'})))));
+    const off = e.offline || !navigator.onLine;
+    view.replaceChildren(h('div', {class: 'card'}, h('div', {class: 'empty'}, h('strong', {text: off ? 'No connection' : 'Something went wrong'}), h('span', {text: off ? 'You’re offline or the signal dropped. Your work is safe — this page reloads by itself when you’re back online.' : e.message}), h('div', null, off ? btn('Try again', () => route(), 'primary') : h('a', {class: 'btn', href: '#/', text: 'Back to home'})))));
   }
 }
 
@@ -1103,4 +1106,8 @@ SETTINGS.integrations = async (root, params) => {
 buildNav();
 loadMe();
 addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0, 0); });
+addEventListener('online', () => { if (view.querySelector('.empty strong')?.textContent === 'No connection') { route(); if (!ME) loadMe(); } });
 route();
+
+// Installed-app support: cache the app shell for fast, reliable launches.
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js', {updateViaCache: 'none'}).catch(() => {}));

@@ -12,3 +12,6 @@ form.addEventListener('submit',async e=>{
     location.replace('/');
   }catch(x){err.textContent=x.message;err.hidden=false;form.password.value='';form.password.focus();btn.disabled=false;btn.textContent='Sign in';}
 });
+
+// Installed-app support: cache the app shell for fast, reliable launches.
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js', {updateViaCache: 'none'}).catch(() => {}));
