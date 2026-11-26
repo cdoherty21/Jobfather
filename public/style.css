@@ -452,3 +452,7 @@ tr.link:active td,.list-plain li:active{background:#f0f2f5}
 .client-picker .ac-new{border-top:1px solid var(--border);margin-top:4px;border-radius:0 0 6px 6px}
 .client-picker .ac-new svg{color:var(--gold-2)}
 .client-picker .ac-new .cell-main{color:#7a5410}
+/* Client search list opens inside the form (pushes fields down) instead of covering them. */
+.ac.inline-list .ac-list{position:static;margin-top:6px;box-shadow:none;max-height:300px}
+.client-picker .ac-list .ac-empty + .ac-new,.client-picker .ac-list .ac-new:first-child{border-top:0;margin-top:0}
+.toast-action{margin-left:6px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:6px;padding:4px 10px;font-weight:600;cursor:pointer}

@@ -103,9 +103,9 @@ const qs = o => Object.entries(o).filter(([, v]) => v != null && v !== '').map((
 const enc = encodeURIComponent;
 
 /* ---------- Toasts ---------- */
-function toast(msg, error) {
-  const t = h('div', {class: 'toast' + (error ? ' error' : ''), role: error ? 'alert' : 'status'}, error ? null : icon('check'), h('span', {text: msg}));
-  $('#toasts').append(t); setTimeout(() => t.remove(), error ? 6000 : 3200);
+function toast(msg, error, action) {
+  const t = h('div', {class: 'toast' + (error ? ' error' : ''), role: error ? 'alert' : 'status'}, error ? null : icon('check'), h('span', {text: msg}), action ? h('button', {class: 'toast-action', type: 'button', text: action.label, onclick: () => { t.remove(); action.run(); }}) : null);
+  $('#toasts').append(t); if (!action) setTimeout(() => t.remove(), error ? 6000 : 3200);
 }
 
 /* ---------- Drawer forms ---------- */
@@ -364,7 +364,7 @@ function clientPicker({allowNew = true} = {}) {
   const hidden = h('input', {type: 'hidden', value: ''});
   const input = h('input', {type: 'text', autocomplete: 'off', spellcheck: false, autocapitalize: 'words', placeholder: 'Search clients by name, phone or email…', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId, maxLength: 200});
   const list = h('div', {class: 'ac-list', id: listId, role: 'listbox', hidden: true});
-  h('div', {class: 'ac client-picker'}, input, list, hidden);
+  h('div', {class: 'ac client-picker inline-list'}, input, list, hidden);
   let items = [], active = -1, timer, seq = 0, chosen = '';
   const fire = () => hidden.dispatchEvent(new Event('change'));
   const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); active = -1; };
@@ -377,7 +377,7 @@ function clientPicker({allowNew = true} = {}) {
   const paint = () => {
     list.replaceChildren(...items.map((it, i) => h('div', {role: 'option', id: listId + '-' + i, class: it.id === NEW_CLIENT ? 'ac-new' : '', 'aria-selected': String(i === active), onmousedown: e => { e.preventDefault(); choose(i); }},
       it.id === NEW_CLIENT ? icon('plus') : initials(it.name), h('span', null, h('div', {class: 'cell-main', text: it.label || it.name}), it.sub ? h('div', {class: 'cell-sub', text: it.sub}) : null))));
-    if (!items.length) list.append(h('div', {class: 'ac-empty', text: 'No clients yet.'}));
+    if (!items.some(it => it.id !== NEW_CLIENT)) list.prepend(h('div', {class: 'ac-empty', text: input.value.trim() ? 'No clients match.' : 'No clients on file yet.'}));
     list.hidden = false; input.setAttribute('aria-expanded', 'true');
     if (active >= 0) { input.setAttribute('aria-activedescendant', listId + '-' + active); list.children[active]?.scrollIntoView({block: 'nearest'}); }
   };
@@ -1159,5 +1159,27 @@ addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0
 addEventListener('online', () => { if (view.querySelector('.empty strong')?.textContent === 'No connection') { route(); if (!ME) loadMe(); } });
 route();
 
-// Installed-app support: cache the app shell for fast, reliable launches.
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js', {updateViaCache: 'none'}).catch(() => {}));
+// Installed-app support: cache the app shell for fast, reliable launches, and pick up new versions.
+// Phones keep Home Screen apps paused in memory, so whenever the app comes back to the foreground it asks the
+// service worker whether a newer version has been deployed. If so it reloads, unless a form is open,
+// in which case it offers a Reload button so nothing being typed is lost.
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('/sw.js', {updateViaCache: 'none'}).catch(() => {}));
+  let lastCheck = Date.now(), offered = false;
+  const checkForUpdate = async () => {
+    if (!navigator.onLine || Date.now() - lastCheck < 60000) return;
+    lastCheck = Date.now();
+    const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+    reg?.update().catch(() => {});
+    const sw = navigator.serviceWorker.controller;
+    if (!sw) return;
+    const changed = await new Promise(resolve => { const ch = new MessageChannel(); ch.port1.onmessage = e => resolve(!!e.data?.changed); sw.postMessage({type: 'check-update'}, [ch.port2]); setTimeout(() => resolve(false), 8000); });
+    if (!changed) return;
+    const busy = $('#drawer-root').childElementCount > 0 || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
+    if (!busy) location.reload();
+    else if (!offered) { offered = true; toast('A new version of Jobfather is ready.', false, {label: 'Reload', run: () => location.reload()}); }
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
+  addEventListener('focus', checkForUpdate);
+  setInterval(() => { if (document.visibilityState === 'visible') checkForUpdate(); }, 15 * 60000);
+}
