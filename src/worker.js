@@ -12,7 +12,8 @@ const specs={
 };
 // Read-only through the generic API; payments are written only by the record-payment workflow.
 const readOnly={payments:{filters:['invoice_id'],order:'created_at,id'}};
-specs.customers.search='name';specs.customers.order='name COLLATE NOCASE,id';
+// Client search matches name, email or phone (with or without punctuation).
+specs.customers.search="(name||' '||coalesce(email,'')||' '||coalesce(phone,'')||' '||replace(replace(replace(replace(replace(coalesce(phone,''),'(',''),')',''),'-',''),' ',''),'.',''))";specs.customers.order='name COLLATE NOCASE,id';
 specs.properties.filters=['customer_id'];specs.requests.filters=['customer_id','status'];specs.quotes.filters=['customer_id','status'];specs.jobs.filters=['customer_id','quote_id','status'];specs.invoices.filters=['job_id','customer_id','status'];
 for(const t of ['requests','quotes','jobs','invoices'])specs[t].order='created_at DESC,id';
 specs.jobs.order='coalesce(scheduled_start,\'9999\') ,id';specs.jobs.ranges=['scheduled_start'];

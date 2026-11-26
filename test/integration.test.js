@@ -130,3 +130,16 @@ test('encoded ids with colons resolve',async()=>{
  assert.equal((await call('jobs/'+encodeURIComponent(job))).body.id,job);
  assert.equal((await call('invoices/'+encodeURIComponent(invoice))).status,200);
 });
+
+test('client search matches name, email and phone digits',async()=>{
+ const {call}=client();
+ await call('customers','POST',{name:'Donna Milazzo',email:'donna@example.test',phone:'(585) 555-0199'});
+ await call('customers','POST',{name:'Mark Zawacki',email:'mz@example.test'});
+ const q=async s=>(await call('customers?q='+encodeURIComponent(s))).body.map(c=>c.name);
+ assert.deepEqual(await q('donna'),['Donna Milazzo']);
+ assert.deepEqual(await q('mz@'),['Mark Zawacki']);
+ assert.deepEqual(await q('5855550199'),['Donna Milazzo'],'digits without punctuation');
+ assert.deepEqual(await q('5550199'),['Donna Milazzo'],'partial digits');
+ assert.deepEqual(await q('555-0199'),['Donna Milazzo']);
+ assert.deepEqual(await q('nobody'),[]);
+});

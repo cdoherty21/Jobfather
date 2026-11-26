@@ -182,17 +182,15 @@ function recordForm(table, record, prefill = {}, after) {
       let c;
       const v = values[f.k];
       if (f.type === 'client') {
-        c = select(await options('customers?limit=100', r => r.name), v, 'Select a client');
-        // Creating a record: the client can be added on the spot with the same fields as the Clients page.
-        if (!editing && table !== 'properties') {
-          c.insertBefore(h('option', {value: NEW_CLIENT, text: '+ Add new client'}), c.options[1] || null);
-          newClient = newClientFields(table !== 'requests');
-          const sel = c;
-          sel.addEventListener('change', () => newClient.show(sel.value === NEW_CLIENT));
-          if (f.req) c.required = true;
-          controls[f.k] = {c, f};
-          return h('div', null, field(f.label, c), newClient.node);
-        }
+        // Type-to-search client box. When creating, a client that isn't on file can be added on the spot.
+        const allowNew = !editing && table !== 'properties';
+        const picker = clientPicker({allowNew});
+        if (v) await picker.setValue(v);
+        if (editing && LINKED.includes(f.k)) picker.disable();
+        c = picker.hidden;
+        if (allowNew) { newClient = newClientFields(table !== 'requests'); c.addEventListener('change', () => newClient.show(c.value === NEW_CLIENT, picker.typed())); }
+        controls[f.k] = {c, f};
+        return h('div', null, field(f.label + (f.req ? '' : ' (optional)'), picker.input, allowNew && !v ? 'Start typing a name, phone or email. Not on file yet? Choose “Add new client”.' : null), newClient ? newClient.node : null);
       }
       else if (f.type === 'schedule') { schedule = scheduleInput(values); return h('div', {class: 'field'}, h('label', {text: f.label}), schedule.node, f.hint ? h('div', {class: 'hint', text: f.hint}) : null); }
       else if (f.type === 'property') { c = propertySel = h('select'); }
@@ -224,6 +222,7 @@ function recordForm(table, record, prefill = {}, after) {
       for (const [k, {c, f}] of Object.entries(controls)) {
         if (c.disabled) continue;
         const raw = c.value.trim();
+        if (!raw && f.type === 'client' && f.req && !editing) throw new Error('Choose a client — start typing their name, or add a new client');
         if (!raw) { if (editing && f.type !== 'status' && f.type !== 'money' && record[k] != null) out[k] = null; continue; }
         out[k] = f.type === 'money' ? Math.round(Number(raw) * 100) : f.type === 'number' ? Number(raw) : f.type === 'datetime' ? new Date(raw).toISOString() : raw;
       }
@@ -271,7 +270,7 @@ function newClientFields(withNotes) {
   }
   return {
     node,
-    show(on) { node.hidden = !on; inputs.name.required = on; if (on) inputs.name.focus(); },
+    show(on, name) { node.hidden = !on; inputs.name.required = on; if (!on) return; if (name && !inputs.name.value) inputs.name.value = name; (inputs.name.value ? inputs.phone || inputs.name : inputs.name).focus(); },
     collect() { const out = {}; for (const [k, c] of Object.entries(inputs)) { const v = c.value.trim(); if (v) out[k] = v; } if (!out.name) throw new Error('Enter the new client’s name'); return out; },
   };
 }
@@ -355,6 +354,62 @@ function addressInput(value) {
   });
   input.addEventListener('blur', () => setTimeout(close, 100));
   return input;
+}
+
+/* ---------- Client search box ---------- */
+// Combobox over existing clients (name, phone or email). The selected client id lives in a hidden input so
+// forms read it like any other field; NEW_CLIENT means "add a new client" with the typed text as the name.
+function clientPicker({allowNew = true} = {}) {
+  const listId = 'cp' + (++acSeq);
+  const hidden = h('input', {type: 'hidden', value: ''});
+  const input = h('input', {type: 'text', autocomplete: 'off', spellcheck: false, autocapitalize: 'words', placeholder: 'Search clients by name, phone or email…', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId, maxLength: 200});
+  const list = h('div', {class: 'ac-list', id: listId, role: 'listbox', hidden: true});
+  h('div', {class: 'ac client-picker'}, input, list, hidden);
+  let items = [], active = -1, timer, seq = 0, chosen = '';
+  const fire = () => hidden.dispatchEvent(new Event('change'));
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); active = -1; };
+  const choose = i => {
+    const it = items[i];
+    if (it.id === NEW_CLIENT) { hidden.value = NEW_CLIENT; chosen = input.value; }
+    else { hidden.value = it.id; chosen = it.name; input.value = it.name; }
+    close(); fire();
+  };
+  const paint = () => {
+    list.replaceChildren(...items.map((it, i) => h('div', {role: 'option', id: listId + '-' + i, class: it.id === NEW_CLIENT ? 'ac-new' : '', 'aria-selected': String(i === active), onmousedown: e => { e.preventDefault(); choose(i); }},
+      it.id === NEW_CLIENT ? icon('plus') : initials(it.name), h('span', null, h('div', {class: 'cell-main', text: it.label || it.name}), it.sub ? h('div', {class: 'cell-sub', text: it.sub}) : null))));
+    if (!items.length) list.append(h('div', {class: 'ac-empty', text: 'No clients yet.'}));
+    list.hidden = false; input.setAttribute('aria-expanded', 'true');
+    if (active >= 0) { input.setAttribute('aria-activedescendant', listId + '-' + active); list.children[active]?.scrollIntoView({block: 'nearest'}); }
+  };
+  const load = async () => {
+    const q = input.value.trim(), mine = ++seq;
+    let rows = [];
+    try { rows = await api('customers?' + qs({q: q || null, limit: 8})); } catch { return; }
+    if (mine !== seq || document.activeElement !== input) return;
+    items = rows.map(r => ({id: r.id, name: r.name, sub: [r.phone, r.email].filter(Boolean).join(' · ')}));
+    if (allowNew) items.push({id: NEW_CLIENT, label: !q ? 'Add new client' : rows.length ? 'Add “' + q + '” as a new client' : 'No client named “' + q + '” — Add new client'});
+    active = q && rows.length ? 0 : q && allowNew ? items.length - 1 : -1;
+    paint();
+  };
+  input.addEventListener('input', () => {
+    if (hidden.value && input.value !== chosen) { hidden.value = ''; chosen = ''; fire(); }
+    clearTimeout(timer); timer = setTimeout(load, 180);
+  });
+  input.addEventListener('focus', () => { if (!input.disabled) load(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !list.hidden) { e.stopPropagation(); close(); return; }
+    if (list.hidden || !items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; paint(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; paint(); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(active); }
+  });
+  input.addEventListener('blur', () => setTimeout(() => { close(); if (!hidden.value && input.value.trim() && !allowNew) input.value = ''; }, 120));
+  return {
+    input, hidden,
+    typed: () => input.value.trim(),
+    async setValue(id) { try { const c = await api('customers/' + enc(id)); hidden.value = id; chosen = input.value = c.name; } catch { hidden.value = id; } },
+    disable() { input.disabled = hidden.disabled = true; },
+  };
 }
 
 /* ---------- Layout chrome ---------- */
@@ -800,34 +855,29 @@ PAGES.schedule = async (root, id, params) => {
 function quoteFromEstimate(input, d) {
   const hours = input.hours * input.days;
   const summary = 'Junk removal — ' + input.workers + '-person crew, about ' + (Math.round(hours * 10) / 10) + ' hour' + (hours === 1 ? '' : 's') + (input.weightLb ? ', est. ' + Number(input.weightLb).toLocaleString() + ' lb hauled and disposed' : '');
+  let created = null;
   openDrawer('Create quote', async body => {
-    const clientSel = select(await options('customers?limit=100', r => r.name), '', 'Select an existing client');
-    const newName = h('input', {maxLength: 200, placeholder: 'Or type a new client’s name'});
-    const addr = addressInput('');
+    const picker = clientPicker({allowNew: true}), client = picker.hidden, newClient = newClientFields(false);
     const propSel = h('select', null, h('option', {value: '', text: 'Choose a client first'}));
     const desc = h('textarea', {value: summary, maxLength: 4000, required: true});
     const price = h('input', {type: 'number', min: '0', step: '0.01', required: true, value: (d.quoteCents / 100).toFixed(2)}); h('div', {class: 'money-input'}, price);
-    const propField = field('Property', propSel), addrField = field('Address (optional)', addr, 'For a new client.');
-    addrField.hidden = true;
-    clientSel.onchange = async () => {
-      newName.value = ''; addrField.hidden = true; propField.hidden = false;
-      const opts = clientSel.value ? await options('properties?' + qs({customer_id: clientSel.value, limit: 100}), p => p.address) : [];
-      propSel.replaceChildren(h('option', {value: '', text: clientSel.value ? (opts.length ? 'No property' : 'No properties on file') : 'Choose a client first'}), ...opts.map(([v, l]) => h('option', {value: v, text: l})));
+    const propField = field('Property', propSel);
+    client.addEventListener('change', async () => {
+      const isNew = client.value === NEW_CLIENT;
+      newClient.show(isNew, picker.typed()); propField.hidden = isNew;
+      const opts = client.value && !isNew ? await options('properties?' + qs({customer_id: client.value, limit: 100}), p => p.address) : [];
+      propSel.replaceChildren(h('option', {value: '', text: client.value ? (opts.length ? 'No property' : 'No properties on file') : 'Choose a client first'}), ...opts.map(([v, l]) => h('option', {value: v, text: l})));
       if (opts.length === 1) propSel.value = opts[0][0];
-    };
-    newName.oninput = () => { if (newName.value.trim()) { clientSel.value = ''; propField.hidden = true; addrField.hidden = false; } };
-    body.append(field('Client', clientSel), newName, propField, addrField, field('Line item description', desc, 'This is what the customer sees on the quote.'), field('Quote price', price, 'Estimated cost ' + money(d.costCents) + ' is saved for profit tracking.'));
+    });
+    body.append(field('Client', picker.input, 'Start typing a name, phone or email. Not on file yet? Choose “Add new client”.'), newClient.node, propField, field('Line item description', desc, 'This is what the customer sees on the quote.'), field('Quote price', price, 'Estimated cost ' + money(d.costCents) + ' is saved for profit tracking.'));
     return async () => {
-      let customer = clientSel.value, property = propSel.value || null;
-      if (!customer) {
-        if (!newName.value.trim()) throw new Error('Choose a client or type a new client’s name');
-        customer = (await api('customers', 'POST', {name: newName.value.trim()})).id;
-        const a = addr.value.trim(); property = a ? (await api('properties', 'POST', {customer_id: customer, address: a})).id : null;
-      }
+      let customer = client.value, property = propSel.value || null;
+      if (!customer) throw new Error('Choose a client — start typing their name, or add a new client');
+      if (customer === NEW_CLIENT) { if (!created) created = await createClient(newClient.collect()); customer = created.id; property = created.propertyId; }
       const q = await api('quotes', 'POST', {customer_id: customer, property_id: property, total_cents: 0, estimated_cost_cents: d.costCents});
       await api('quote_line_items', 'POST', {quote_id: q.id, description: desc.value.trim(), quantity: 1, unit_price_cents: Math.round(Number(price.value) * 100), position: 0});
       await api('workflows/quote-recalculate', 'POST', {id: q.id});
-      toast('Quote created — use Print / PDF to send it'); go('quotes/' + enc(q.id));
+      toast('Quote created' + (created ? ' for new client ' + created.name : '') + ' — use Print / PDF to send it'); go('quotes/' + enc(q.id));
     };
   }, 'Create quote');
 }

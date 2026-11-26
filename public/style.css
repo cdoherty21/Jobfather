@@ -446,3 +446,9 @@ tr.link:active td,.list-plain li:active{background:#f0f2f5}
   body{-webkit-user-select:none;user-select:none}
   input,textarea,select,[contenteditable],dd,td,p,.request-text,.cell-main,.cell-sub{-webkit-user-select:text;user-select:text}
 }
+/* Client search box */
+.client-picker .ac-list [role=option] .initials{width:28px;height:28px;font-size:11px}
+.client-picker .ac-list [role=option] > span{display:flex;flex-direction:column;min-width:0}
+.client-picker .ac-new{border-top:1px solid var(--border);margin-top:4px;border-radius:0 0 6px 6px}
+.client-picker .ac-new svg{color:var(--gold-2)}
+.client-picker .ac-new .cell-main{color:#7a5410}
