@@ -321,3 +321,6 @@ button.avatar{border:0;cursor:pointer}
 .pay-card > p.muted{text-align:center}
 .pay-body .pay-btn{background:#1f3f9c;border-color:#1f3f9c}
 .pay-body .pay-btn:hover{background:#18337f}
+details{border:1px solid var(--border);border-radius:8px;padding:10px 14px}
+details summary{cursor:pointer;font-weight:600;color:var(--text-2);font-size:13px}
+.cat-map{margin-top:12px}

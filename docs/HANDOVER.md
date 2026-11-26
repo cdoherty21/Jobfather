@@ -13,7 +13,7 @@ Every card shows step-by-step instructions on screen.
 | App | What it does | What you need |
 |---|---|---|
 | **Stripe** | **Copy payment link** on a sent invoice creates a Stripe link (buy.stripe.com) for the balance due; when the client pays, the invoice is marked paid automatically. Upload the Garbage Gladiators logo in Stripe → Settings → Branding | Stripe login → Developers → API keys → copy the **Secret key** (sk_live_…) and paste it in |
-| **QuickBooks Online** | Copies clients, sent invoices and all payments into QuickBooks every 30 minutes | A free Intuit developer app (about 10 minutes; steps shown on screen), then **Connect to QuickBooks**, then pick the product/service for invoices |
+| **QuickBooks Online** | Two-way client sync, plus sent invoices, payments and job expenses pushed to QuickBooks every 10 minutes. On first connect, all existing records are caught up and QuickBooks clients are imported (matched by name, so no duplicates). After that, edits follow automatically and voided invoices are voided in QuickBooks too | A free Intuit developer app (about 10 minutes; steps shown on screen), then **Connect to QuickBooks**. Then choose the invoice product/service, the account expenses are paid from, and a default expense account (optionally one per category) |
 | **Google Calendar** | Scheduled jobs show in Google Calendar (view only) | Copy the private link → Google Calendar → Other calendars → + → From URL |
 | **Grasshopper** | Tap any phone number to call | Nothing. Grasshopper has no public API, so calls are not logged automatically |
 | **Thumbtack** | Not available | Thumbtack only gives API access to approved partners. Enter Thumbtack leads with **Create → Request** |
@@ -23,6 +23,7 @@ Every card shows step-by-step instructions on screen.
 
 ## Good to know
 - **Card payments:** recorded automatically. Refunds are done in Stripe and are not yet reflected here.
-- **Voiding a synced invoice:** if an invoice was already copied to QuickBooks, void it in QuickBooks too.
-- **Sync problems:** QuickBooks errors (e.g. a duplicate invoice number) appear on the QuickBooks card under **Needs attention** and on the invoice itself.
+- **Sync problems:** QuickBooks errors (e.g. a duplicate invoice number) appear on the QuickBooks card under **Needs attention**. Fix the cause, then click **Retry failed items**. Editing the record also retries it.
+- **Which side wins:** a change made in Jobfather that hasn't synced yet wins over a change to the same client in QuickBooks.
+- **Not synced back from QuickBooks:** invoices, payments and expenses entered directly in QuickBooks do not appear in Jobfather.
 - **Activity log:** owners can see sign-ins and settings changes under **Settings → Activity**.

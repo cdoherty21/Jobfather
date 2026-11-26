@@ -13,7 +13,7 @@ database_name = "jobfather"
 database_id = "e3d69943-bf3f-4479-96e0-1d8f018a87cc"
 migrations_dir = "migrations"
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["*/10 * * * *"]
 # Customer-facing address for payment links, once a domain is connected to this Worker:
 # [vars]
 # CUSTOMER_URL = "https://pay.garbagegladiators.com"

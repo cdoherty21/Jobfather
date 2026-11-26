@@ -2,7 +2,7 @@
 import {dataApi,headers} from './worker.js';
 import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
 import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
-import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,saveQbOptions,qbSync,qbScheduled} from './quickbooks.js';
+import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,qbAccounts,saveQbOptions,qbSync,qbRetry,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
 
 const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -82,7 +82,9 @@ async function route(request,env){
  if(path==='/api/integrations/quickbooks'&&method==='POST'){await saveQbConfig(env,user,await request.json());return json({ok:true});}
  if(path==='/api/integrations/quickbooks/options'&&method==='POST'){await saveQbOptions(env,user,await request.json());return json({ok:true});}
  if(path==='/api/integrations/quickbooks/items'&&method==='GET')return json(await qbItems(env));
+ if(path==='/api/integrations/quickbooks/accounts'&&method==='GET')return json(await qbAccounts(env));
  if(path==='/api/integrations/quickbooks/sync'&&method==='POST')return json(await qbSync(env));
+ if(path==='/api/integrations/quickbooks/retry'&&method==='POST'){await qbRetry(env,user);return json({ok:true});}
  if(path==='/api/integrations/quickbooks/disconnect'&&method==='POST'){await qbDisconnect(env,user);return json({ok:true});}
  if(path==='/api/integrations/calendar/rotate'&&method==='POST')return json({url:await calendarUrl(env,origin,true)});
  m=/^\/api\/invoices\/([^/]+)\/pay-link$/.exec(path);

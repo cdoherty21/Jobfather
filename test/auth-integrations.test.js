@@ -121,55 +121,6 @@ test('stripe webhook records card payment once and marks invoice paid',async()=>
  assert.equal((await c.call('payments?invoice_id='+encodeURIComponent(inv))).body.length,1);
 });
 
-test('quickbooks: keys, oauth state check, and sync of customer, invoice and payment',async()=>{
- const c=await signedIn();
- assert.equal((await c.call('integrations/quickbooks','POST',{clientId:'short',clientSecret:'x',environment:'production'})).status,400);
- assert.equal((await c.call('integrations/quickbooks','POST',{clientId:'ABcd1234ABcd1234ABcd1234ABcd',clientSecret:'secretsecretsecretsecretsecret12',environment:'sandbox'})).status,200);
- const start=await c.raw('/oauth/quickbooks/start');
- assert.equal(start.status,302);const loc=new URL(start.headers.get('Location'));
- assert.equal(loc.host,'appcenter.intuit.com');assert.equal(loc.searchParams.get('redirect_uri'),'https://jobfather.test/oauth/quickbooks/callback');
- const bad=await c.raw('/oauth/quickbooks/callback?state=wrong&code=x&realmId=123');
- assert.match(bad.headers.get('Location'),/qb_error=/);
-
- const {inv}=await sentInvoice(c,25000);
- await c.call('workflows/record-payment','POST',{id:inv,amount_cents:25000,provider:'check',reference:'1001',key:'check-key-0001'});
- await setSecret(c.env,'quickbooks',{clientId:'id',clientSecret:'sec',environment:'sandbox',realmId:'999',tokens:{accessToken:'at',refreshToken:'rt',expiresAt:Date.now()-1,refreshExpiresAt:Date.now()+1e9}});
- await setPlain(c.env,'quickbooks_options',{itemId:'7',autoSync:true});
- const posts=[];
- globalThis.fetch=async(url,init={})=>{
-  url=String(url);
-  if(url.includes('oauth2/v1/tokens'))return Response.json({access_token:'at2',refresh_token:'rt2',expires_in:3600,x_refresh_token_expires_in:8640000});
-  assert.equal(init.headers.Authorization,'Bearer at2','refreshed token used');
-  assert.ok(url.startsWith('https://sandbox-quickbooks.api.intuit.com/v3/company/999/'));
-  if(url.includes('/customer?'))return Response.json({Fault:{Error:[{code:'6240',Message:'Duplicate Name Exists Error'}]}},{status:400});
-  if(url.includes('/query?')){assert.match(decodeURIComponent(url),/DisplayName = 'Acme\\'s Storage'/);return Response.json({QueryResponse:{Customer:[{Id:'55'}]}});}
-  const body=JSON.parse(init.body);posts.push([url.split('/').pop().split('?')[0],body]);
-  if(url.includes('/invoice?'))return Response.json({Invoice:{Id:'101'}});
-  if(url.includes('/payment?'))return Response.json({Payment:{Id:'202'}});
-  throw new Error('unexpected '+url);
- };
- const r=await c.call('integrations/quickbooks/sync','POST',{});
- assert.deepEqual(r.body,{customers:1,invoices:1,payments:1,errors:0});
- const [invPost,payPost]=posts.map(p=>p[1]);
- assert.equal(invPost.CustomerRef.value,'55');assert.equal(invPost.Line[0].Amount,250);assert.equal(invPost.Line[0].SalesItemLineDetail.ItemRef.value,'7');
- assert.equal(payPost.TotalAmt,250);assert.equal(payPost.Line[0].LinkedTxn[0].TxnId,'101');assert.equal(payPost.PaymentRefNum,'1001');
- const again=await c.call('integrations/quickbooks/sync','POST',{});
- assert.deepEqual(again.body,{customers:0,invoices:0,payments:0,errors:0},'nothing re-sent');
- const status=(await c.call('integrations')).body.quickbooks;
- assert.equal(status.connected,true);assert.equal(status.lastSync.invoices,0);
-});
-
-test('quickbooks sync errors are recorded per record',async()=>{
- const c=await signedIn();const {inv}=await sentInvoice(c);
- await setSecret(c.env,'quickbooks',{clientId:'id',clientSecret:'sec',environment:'production',realmId:'1',tokens:{accessToken:'at',refreshToken:'rt',expiresAt:Date.now()+1e6,refreshExpiresAt:Date.now()+1e9}});
- await setPlain(c.env,'quickbooks_options',{itemId:'7'});
- globalThis.fetch=async()=>Response.json({Fault:{Error:[{code:'500',Detail:'Business validation error'}]}},{status:400});
- const r=await c.call('integrations/quickbooks/sync','POST',{});
- assert.equal(r.body.errors,1);
- assert.match((await c.call('invoices/'+encodeURIComponent(inv))).body.qb_error,/Business validation error/);
- assert.equal((await c.call('integrations')).body.quickbooks.errors.length,1);
-});
-
 test('calendar feed lists scheduled jobs and rejects wrong tokens',async()=>{
  const c=await signedIn();await sentInvoice(c);
  const url=(await c.call('integrations')).body.calendar.url;

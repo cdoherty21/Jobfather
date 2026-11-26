@@ -772,23 +772,46 @@ SETTINGS.integrations = async (root, params) => {
       simpleForm([h('div', {class: 'row2'}, field('Client ID', cid), field('Client Secret', sec)), field('Environment', envSel)], qb.configured ? 'Update keys' : 'Save keys', async () => { await api('integrations/quickbooks', 'POST', {clientId: cid.value, clientSecret: sec.value, environment: envSel.value}); toast('Keys saved — now click Connect to QuickBooks'); route(); }, qb.configured ? '' : 'primary'));
     if (qb.configured) qbBody.push(h('div', null, h('a', {class: 'btn gold', href: '/oauth/quickbooks/start'}, h('span', {text: 'Connect to QuickBooks'}))));
   } else {
-    qbBody.push(h('div', {class: 'note', text: 'Connected to ' + (qb.company || 'your QuickBooks company') + (qb.environment === 'sandbox' ? ' (sandbox)' : '') + '. Sent invoices, their clients, and every payment are copied to QuickBooks' + (qb.autoSync ? ' automatically every 30 minutes.' : ' when you click Sync now.')}));
+    qbBody.push(h('div', {class: 'note', text: 'Connected to ' + (qb.company || 'your QuickBooks company') + (qb.environment === 'sandbox' ? ' (sandbox)' : '') + '. Clients, sent invoices, payments and job expenses are kept in step with QuickBooks — existing records were caught up when you connected, and new or edited ones follow' + (qb.autoSync ? ' automatically every 10 minutes.' : ' when you click Sync now.') + (qb.importCustomers ? ' Clients added or edited in QuickBooks also come into Jobfather.' : '')}));
     const itemSel = h('select', null, h('option', {value: '', text: 'Loading…'}));
+    const payFrom = h('select', null, h('option', {value: '', text: 'Loading…'})), expAcct = h('select', null, h('option', {value: '', text: 'Loading…'}));
+    const CATS = ['Labor', 'Dump / disposal fees', 'Fuel & mileage', 'Equipment rental', 'Supplies', 'Subcontractor', 'Other'];
+    const catSels = Object.fromEntries(CATS.map(c => [c, h('select', null, h('option', {value: '', text: 'Loading…'}))]));
+    let payFromTypes = {};
     api('integrations/quickbooks/items').then(items => {
       itemSel.replaceChildren(h('option', {value: '', text: items.length ? 'Choose a product/service' : 'No service items found in QuickBooks'}), ...items.map(i => h('option', {value: i.id, text: i.name})));
       if (qb.itemId) itemSel.value = qb.itemId;
     }).catch(e => itemSel.replaceChildren(h('option', {value: '', text: e.message})));
-    const auto = h('input', {type: 'checkbox', checked: qb.autoSync});
-    qbBody.push(simpleForm([field('Product/service used on invoices', itemSel, 'Usually “Junk Removal” or “Services”. Create one in QuickBooks first if needed.'), h('label', {class: 'field check'}, auto, h('span', {text: 'Sync automatically every 30 minutes'}))], 'Save sync settings', async () => {
-      await api('integrations/quickbooks/options', 'POST', {itemId: itemSel.value, itemName: itemSel.selectedOptions[0]?.textContent, autoSync: auto.checked}); toast('Sync settings saved'); route();
+    api('integrations/quickbooks/accounts').then(a => {
+      payFromTypes = Object.fromEntries(a.payFrom.map(x => [x.id, x.type]));
+      payFrom.replaceChildren(h('option', {value: '', text: 'Choose bank or card account'}), ...a.payFrom.map(x => h('option', {value: x.id, text: x.name + ' (' + x.type + ')'})));
+      expAcct.replaceChildren(h('option', {value: '', text: 'Choose expense account'}), ...a.expense.map(x => h('option', {value: x.id, text: x.name})));
+      for (const [cat, sel] of Object.entries(catSels)) { sel.replaceChildren(h('option', {value: '', text: 'Use default'}), ...a.expense.map(x => h('option', {value: x.id, text: x.name}))); sel.value = qb.categoryAccounts[cat] || ''; }
+      payFrom.value = qb.payFromAccountId || ''; expAcct.value = qb.expenseAccountId || '';
+    }).catch(e => { for (const sel of [payFrom, expAcct, ...Object.values(catSels)]) sel.replaceChildren(h('option', {value: '', text: e.message})); });
+    const auto = h('input', {type: 'checkbox', checked: qb.autoSync}), imp = h('input', {type: 'checkbox', checked: qb.importCustomers});
+    qbBody.push(simpleForm([
+      field('Product/service used on invoices', itemSel, 'Usually “Junk Removal” or “Services”. Create one in QuickBooks first if needed.'),
+      h('div', {class: 'row2'}, field('Expenses paid from', payFrom, 'The bank or credit card account job costs come out of.'), field('Default expense account', expAcct, 'Used for any category not mapped below.')),
+      h('details', null, h('summary', {text: 'Map expense categories to accounts (optional)'}), h('div', {class: 'row2 cat-map'}, ...CATS.map(c => field(c, catSels[c])))),
+      h('label', {class: 'field check'}, auto, h('span', {text: 'Sync automatically every 10 minutes'})),
+      h('label', {class: 'field check'}, imp, h('span', {text: 'Bring clients added in QuickBooks into Jobfather'})),
+    ], 'Save sync settings', async () => {
+      await api('integrations/quickbooks/options', 'POST', {itemId: itemSel.value, itemName: itemSel.selectedOptions[0]?.textContent, autoSync: auto.checked, importCustomers: imp.checked,
+        payFromAccountId: payFrom.value || null, payFromType: payFromTypes[payFrom.value] || 'Bank', expenseAccountId: expAcct.value || null,
+        categoryAccounts: Object.fromEntries(Object.entries(catSels).filter(([, sel]) => sel.value).map(([c, sel]) => [c, sel.value]))});
+      toast('Sync settings saved'); route();
     }));
-    const last = qb.lastSync;
-    qbBody.push(h('div', {class: 'note', text: last ? 'Last sync ' + fmtDateTime(last.at) + ': ' + (last.error ? last.error : (last.invoices || 0) + ' invoices, ' + (last.payments || 0) + ' payments, ' + (last.customers || 0) + ' clients' + (last.errors ? ', ' + last.errors + ' errors' : '')) : 'Not synced yet.'}));
-    if (qb.errors.length) qbBody.push(h('div', {class: 'note warn'}, h('strong', {text: 'Needs attention'}), h('ul', null, ...qb.errors.map(e => h('li', {text: e.kind + ' ' + (e.kind === 'Client' ? e.label : '#' + shortId(e.label)) + ': ' + e.error})))));
-    qbBody.push(h('div', {class: 'actions'}, btn('Sync now', () => act(async () => { const r = await api('integrations/quickbooks/sync', 'POST', {}); toast('Synced ' + r.invoices + ' invoices and ' + r.payments + ' payments' + (r.errors ? ' — ' + r.errors + ' need attention' : '')); route(); }), 'primary'),
+    if (!qb.itemId || !qb.expenseAccountId || !qb.payFromAccountId) qbBody.push(h('div', {class: 'note warn', text: !qb.itemId ? 'Choose the product/service above to start syncing.' : 'Choose “Expenses paid from” and a default expense account to also sync job expenses.'}));
+    const last = qb.lastSync, p = qb.pending;
+    const waiting = p ? [['clients', p.customers], ['invoices', p.invoices], ['payments', p.payments], ['expenses', p.expenses]].filter(([, n]) => n).map(([k, n]) => n + ' ' + k).join(', ') : '';
+    qbBody.push(h('div', {class: 'note', text: (last ? 'Last sync ' + fmtDateTime(last.at) + ': ' + (last.error ? last.error : ['clients', 'imported', 'invoices', 'payments', 'expenses'].map(k => (last[k === 'clients' ? 'customers' : k] || 0) + ' ' + (k === 'imported' ? 'clients imported' : k)).join(', ') + (last.errors ? ', ' + last.errors + ' errors' : '')) : 'Not synced yet.') + (waiting ? ' · Waiting: ' + waiting + (last?.more ? ' (catching up in batches)' : '') : ' · Everything is up to date.')}));
+    if (qb.errors.length) qbBody.push(h('div', {class: 'note warn'}, h('strong', {text: 'Needs attention'}), h('ul', null, ...qb.errors.map(e => h('li', {text: e.kind + ' ' + (['Client', 'Expense'].includes(e.kind) ? e.label : '#' + shortId(e.label)) + ': ' + e.error}))), h('div', {class: 'cell-sub', text: 'Fix the record (or the issue in QuickBooks), then click Retry failed items.'})));
+    qbBody.push(h('div', {class: 'actions'}, btn('Sync now', () => act(async () => { const r = await api('integrations/quickbooks/sync', 'POST', {}); toast('Synced ' + r.customers + ' clients, ' + r.invoices + ' invoices, ' + r.payments + ' payments, ' + r.expenses + ' expenses' + (r.imported ? ', imported ' + r.imported + ' clients' : '') + (r.errors ? ' — ' + r.errors + ' need attention' : '') + (r.more ? ' — more remaining, click again or wait' : '')); route(); }), 'primary'),
+      qb.errors.length ? btn('Retry failed items', () => act(async () => { await api('integrations/quickbooks/retry', 'POST', {}); const r = await api('integrations/quickbooks/sync', 'POST', {}); toast('Retried — ' + (r.errors ? r.errors + ' still need attention' : 'all synced')); route(); })) : null,
       btn('Disconnect', () => { if (confirm('Disconnect QuickBooks? Nothing already in QuickBooks is deleted.')) act(async () => { await api('integrations/quickbooks/disconnect', 'POST', {}); toast('QuickBooks disconnected'); route(); }); }, 'danger')));
   }
-  stack.append(intCard('QB', '#2ca01c', 'QuickBooks Online', 'Copies clients, invoices and payments into QuickBooks for accounting.', statusBadge(qb.connected, 'Connected', qb.configured ? 'Keys saved · not connected' : 'Not connected'), ...qbBody));
+  stack.append(intCard('QB', '#2ca01c', 'QuickBooks Online', 'Keeps clients, invoices, payments and job expenses in step with QuickBooks.', statusBadge(qb.connected, 'Connected', qb.configured ? 'Keys saved · not connected' : 'Not connected'), ...qbBody));
 
   // Google Calendar
   stack.append(intCard('31', '#1a73e8', 'Google Calendar', 'See scheduled jobs in Google Calendar (or Apple/Outlook).', statusBadge(true, 'Ready', ''),
