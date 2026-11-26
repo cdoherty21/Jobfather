@@ -545,7 +545,7 @@ async function invoiceDetail(root, id) {
   const actions = [];
   if (!locked && inv.status !== 'void') actions.push(btn('Edit', () => recordForm('invoices', inv), '', 'edit'));
   if (inv.status === 'draft') actions.push(btn('Mark as sent', () => act(() => patch('invoices', inv.id, {status: 'sent'}, 'Invoice marked as sent')), 'primary'));
-  if (['sent', 'partial'].includes(inv.status) && stripeOn) actions.push(btn('Copy payment link', () => act(async () => { const r = await api('invoices/' + enc(inv.id) + '/pay-link', 'POST', {}); try { await navigator.clipboard.writeText(r.url); toast('Payment link copied — text or email it to the client'); } catch { prompt('Copy this payment link:', r.url); } }), '', 'card'));
+  if (['sent', 'partial'].includes(inv.status) && stripeOn) actions.push(btn('Copy payment link', () => act(async () => { const r = await api('invoices/' + enc(inv.id) + '/pay-link', 'POST', {}); try { await navigator.clipboard.writeText(r.url); toast('Stripe payment link copied (' + money(r.amount) + ') — text or email it to the client'); } catch { prompt('Copy this payment link:', r.url); } }), '', 'card'));
   if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Record payment', () => paymentForm(inv), 'gold', 'card'));
   if (['draft', 'sent'].includes(inv.status)) actions.push(btn('Void', () => { if (confirm('Void this invoice? This cannot be undone from the app.')) act(() => patch('invoices', inv.id, {status: 'void'}, 'Invoice voided')); }, 'danger'));
   root.append(crumb('#/invoices', 'Invoices'));
@@ -570,7 +570,7 @@ function paymentForm(inv) {
     const amount = h('input', {type: 'number', min: '0.01', step: '0.01', max: (balance / 100).toFixed(2), required: true, value: (balance / 100).toFixed(2)}); h('div', {class: 'money-input'}, amount);
     const method = select([['cash', 'Cash'], ['check', 'Check'], ['other', 'Other']], 'check', 'Select method'); method.required = true;
     const ref = h('input', {maxLength: 200, placeholder: 'Check number or note'});
-    body.append(h('p', {class: 'muted', text: 'Balance due: ' + money(balance) + '. Use this for cash, checks and other offline payments. Card payments made through the payment link are recorded automatically.'}), field('Amount', amount), field('Method', method), field('Reference (optional)', ref));
+    body.append(h('p', {class: 'muted', text: 'Balance due: ' + money(balance) + '. Use this for cash, checks and other offline payments. Card payments made through a Stripe payment link are recorded automatically. Recording a payment here switches off any Stripe link already sent, so the client can’t pay the old amount.'}), field('Amount', amount), field('Method', method), field('Reference (optional)', ref));
     return async () => {
       const r = await api('workflows/record-payment', 'POST', {id: inv.id, amount_cents: Math.round(Number(amount.value) * 100), provider: method.value, reference: ref.value.trim() || null, key});
       toast(r.duplicate ? 'Payment was already recorded' : 'Payment recorded'); route();
@@ -747,7 +747,7 @@ SETTINGS.integrations = async (root, params) => {
   // Stripe
   if (s.stripe.connected) {
     stack.append(intCard('S', '#635bff', 'Stripe', 'Card payments on invoices. Paid invoices update automatically.', statusBadge(true, s.stripe.mode === 'live' ? 'Connected' : 'Connected · test mode'),
-      h('div', {class: 'note', text: 'Account: ' + s.stripe.account + '. On any sent invoice, use “Copy payment link” and text or email it to the client. They pay by card on a secure Stripe page and the payment is recorded here on its own.'}),
+      h('div', {class: 'note', text: 'Account: ' + s.stripe.account + '. On any sent invoice, click “Copy payment link” to get a Stripe link (buy.stripe.com) for the balance due, and text or email it to the client. They only see Stripe with your business name and logo, and the payment is recorded here automatically. Tip: in Stripe, Settings → Branding, upload the Garbage Gladiators logo so it shows on the payment page.'}),
       h('div', null, btn('Disconnect Stripe', () => { if (confirm('Disconnect Stripe? Existing payment links will stop accepting cards.')) act(async () => { await api('integrations/stripe/disconnect', 'POST', {}); toast('Stripe disconnected'); route(); }); }, 'sm danger'))));
   } else {
     const key = h('input', {type: 'password', placeholder: 'sk_live_…', autocomplete: 'off', spellcheck: false});

@@ -1,7 +1,7 @@
 // Entry point: public routes, session auth, then the signed-in app and API.
 import {dataApi,headers} from './worker.js';
 import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
-import {customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
+import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
 import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,saveQbOptions,qbSync,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
 
@@ -87,7 +87,16 @@ async function route(request,env){
  if(path==='/api/integrations/calendar/rotate'&&method==='POST')return json({url:await calendarUrl(env,origin,true)});
  m=/^\/api\/invoices\/([^/]+)\/pay-link$/.exec(path);
  if(m&&method==='POST')return json(await payLink(env,origin,decodeURIComponent(m[1])));
- return dataApi(request,env,url);
+ const copy=path==='/api/workflows/record-payment'&&method==='POST'?request.clone():null;
+ const res=await dataApi(request,env,url);
+ // Keep Stripe links in step with the invoice balance.
+ if(res.ok&&(method==='POST'||method==='PATCH')){
+  let invoiceId=null;
+  if(path==='/api/workflows/record-payment')invoiceId=(await copy.json().catch(()=>({}))).id;
+  else{const im=/^\/api\/invoices\/([^/]+)$/.exec(path);if(im&&method==='PATCH')invoiceId=decodeURIComponent(im[1]);}
+  if(typeof invoiceId==='string')await retirePayLink(env,invoiceId).catch(()=>{});
+ }
+ return res;
 }
 
 export default {

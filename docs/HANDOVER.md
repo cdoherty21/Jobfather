@@ -12,7 +12,7 @@ Every card shows step-by-step instructions on screen.
 
 | App | What it does | What you need |
 |---|---|---|
-| **Stripe** | Card payment link on every sent invoice; card payments mark invoices paid automatically | Stripe login → Developers → API keys → copy the **Secret key** (sk_live_…) and paste it in |
+| **Stripe** | **Copy payment link** on a sent invoice creates a Stripe link (buy.stripe.com) for the balance due; when the client pays, the invoice is marked paid automatically. Upload the Garbage Gladiators logo in Stripe → Settings → Branding | Stripe login → Developers → API keys → copy the **Secret key** (sk_live_…) and paste it in |
 | **QuickBooks Online** | Copies clients, sent invoices and all payments into QuickBooks every 30 minutes | A free Intuit developer app (about 10 minutes; steps shown on screen), then **Connect to QuickBooks**, then pick the product/service for invoices |
 | **Google Calendar** | Scheduled jobs show in Google Calendar (view only) | Copy the private link → Google Calendar → Other calendars → + → From URL |
 | **Grasshopper** | Tap any phone number to call | Nothing. Grasshopper has no public API, so calls are not logged automatically |

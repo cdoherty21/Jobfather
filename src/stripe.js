@@ -54,14 +54,36 @@ export async function disconnectStripe(env,user){
 }
 
 // Permanent customer-facing link for an invoice. The token is random and unguessable.
+// Returns a Stripe-hosted payment link (buy.stripe.com) for the invoice balance. Customers only see Stripe
+// with the business's own branding. A link is reused while the balance is unchanged; otherwise the old
+// link is deactivated and a new one is created. Each link accepts one completed payment.
+// Switches off an invoice's Stripe link (after an offline payment, edit or void) so the old amount can't be paid.
+export async function retirePayLink(env,invoiceId){
+ const inv=await env.DB.prepare('SELECT stripe_link_id FROM invoices WHERE id=?').bind(invoiceId).first();
+ if(!inv?.stripe_link_id)return;
+ const s=await getSecret(env,KEY).catch(()=>null);
+ if(s)await stripe(s.secretKey,'POST','payment_links/'+inv.stripe_link_id,{active:false}).catch(()=>{});
+ await env.DB.prepare('UPDATE invoices SET stripe_link_id=NULL,stripe_link_url=NULL,stripe_link_amount=NULL WHERE id=?').bind(invoiceId).run();
+}
 export async function payLink(env,origin,invoiceId){
- origin=customerOrigin(env)||origin;
- const inv=await env.DB.prepare('SELECT id,status,pay_token FROM invoices WHERE id=?').bind(invoiceId).first();
+ const inv=await env.DB.prepare("SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title job_title FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE i.id=?").bind(invoiceId).first();
  if(!inv)throw httpError(404,'Invoice not found');
  if(!['sent','partial'].includes(inv.status))throw httpError(409,'Mark the invoice as sent before sharing a payment link');
- let token=inv.pay_token;
- if(!token){token=randomToken(24);await env.DB.prepare('UPDATE invoices SET pay_token=? WHERE id=? AND pay_token IS NULL').bind(token,invoiceId).run();token=(await env.DB.prepare('SELECT pay_token FROM invoices WHERE id=?').bind(invoiceId).first()).pay_token;}
- return {url:origin+'/pay/'+token};
+ const s=await getSecret(env,KEY);
+ if(!s)throw httpError(400,'Connect Stripe in Settings → Integrations first');
+ const balance=inv.total_cents-inv.paid_cents;
+ if(balance<=0)throw httpError(409,'This invoice has no balance due');
+ if(inv.stripe_link_url&&inv.stripe_link_amount===balance)return {url:inv.stripe_link_url,amount:balance};
+ if(inv.stripe_link_id)await stripe(s.secretKey,'POST','payment_links/'+inv.stripe_link_id,{active:false}).catch(()=>{});
+ const price=await stripe(s.secretKey,'POST','prices',{currency:'usd',unit_amount:balance,product_data:{name:'Invoice #'+shortId(inv.id)+' — '+inv.job_title.slice(0,200)}});
+ const meta={invoice_id:inv.id,app:'gg-billing'};
+ const link=await stripe(s.secretKey,'POST','payment_links',{
+  line_items:[{price:price.id,quantity:1}],metadata:meta,payment_intent_data:{metadata:meta},
+  restrictions:{completed_sessions:{limit:1}},
+  after_completion:{type:'hosted_confirmation',hosted_confirmation:{custom_message:'Thank you! Your payment was received.'}},
+ });
+ await env.DB.prepare('UPDATE invoices SET stripe_link_id=?,stripe_link_url=?,stripe_link_amount=? WHERE id=?').bind(link.id,link.url,balance,inv.id).run();
+ return {url:link.url,amount:balance};
 }
 
 async function invoiceByToken(env,token){
@@ -121,7 +143,8 @@ export async function stripeWebhook(request,env){
  if(!sigs.some(v=>safeEqual(v,expected)))return new Response('Bad signature',{status:400});
  const event=JSON.parse(payload),obj=event.data?.object||{};
  if((event.type==='checkout.session.completed'&&obj.payment_status==='paid')||event.type==='checkout.session.async_payment_succeeded'){
-  const invoiceId=obj.metadata?.invoice_id,ref=obj.payment_intent||obj.id;
+  let invoiceId=obj.metadata?.invoice_id;const ref=obj.payment_intent||obj.id;
+  if(!invoiceId&&obj.payment_link)invoiceId=(await env.DB.prepare('SELECT id FROM invoices WHERE stripe_link_id=?').bind(obj.payment_link).first())?.id;
   if(invoiceId&&Number.isSafeInteger(obj.amount_total)&&obj.amount_total>0){
    if(await recordStripePayment(env.DB,invoiceId,obj.amount_total,ref))await audit(env.DB,null,'payment.stripe',invoiceId+' '+obj.amount_total);
   }

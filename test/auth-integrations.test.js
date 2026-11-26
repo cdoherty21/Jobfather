@@ -121,30 +121,6 @@ test('stripe webhook records card payment once and marks invoice paid',async()=>
  assert.equal((await c.call('payments?invoice_id='+encodeURIComponent(inv))).body.length,1);
 });
 
-test('payment link and public pay page',async()=>{
- const c=await signedIn();const {inv}=await sentInvoice(c,12345);
- const link=(await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{})).body.url;
- assert.match(link,/^https:\/\/jobfather.test\/pay\/[A-Za-z0-9_-]{20,}$/);
- assert.equal((await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{})).body.url,link,'stable link');
- const anon=makeClient();anon.env.DB=c.env.DB;
- const page=await anon.raw(new URL(link).pathname);const html=await page.text();
- assert.equal(page.status,200);assert.match(html,/\$123\.45/);assert.match(html,/Acme&#39;s Storage/);assert.match(html,/isn’t available yet/);
- assert.equal((await anon.raw('/pay/not-a-real-token-123456789')).status,404);
- const checkout=await anon.raw(new URL(link).pathname+'/checkout',{method:'POST',headers:{Origin:'https://evil.test'}});
- assert.equal(checkout.status,403);
-});
-
-test('stripe checkout session uses invoice balance',async()=>{
- const c=await signedIn();const {inv}=await sentInvoice(c,20000);
- await c.call('workflows/record-payment','POST',{id:inv,amount_cents:5000,provider:'cash',key:'cash-key-0001'});
- await setSecret(c.env,'stripe',{secretKey:'sk_test_x',webhookSecret:'whsec_abc'});
- let body;globalThis.fetch=async(url,init)=>{body=init.body;return Response.json({url:'https://checkout.stripe.com/c/pay/cs_1'});};
- const link=(await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{})).body.url;
- const res=await c.raw(new URL(link).pathname+'/checkout',{method:'POST',headers:{Origin:'https://jobfather.test'}});
- assert.equal(res.status,303);assert.equal(res.headers.get('Location'),'https://checkout.stripe.com/c/pay/cs_1');
- assert.match(body,/unit_amount%5D=15000/);assert.match(body,/metadata%5Binvoice_id%5D=/);
-});
-
 test('quickbooks: keys, oauth state check, and sync of customer, invoice and payment',async()=>{
  const c=await signedIn();
  assert.equal((await c.call('integrations/quickbooks','POST',{clientId:'short',clientSecret:'x',environment:'production'})).status,400);
@@ -212,20 +188,42 @@ test('scheduled sync is a no-op when QuickBooks is not connected',async()=>{
  assert.equal(await waited,null);
 });
 
-test('customer-facing pages carry only Garbage Gladiators branding',async()=>{
- const c=await signedIn();const {inv}=await sentInvoice(c);
- const link=(await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{})).body.url;
- const html=await (await c.raw(new URL(link).pathname)).text();
- assert.match(html,/gg-logo\.png/);assert.match(html,/gg-favicon\.ico/);
- assert.doesNotMatch(html,/jobfather/i);
+
+function stripeMock(log){
+ let n=0;
+ return async(url,init={})=>{url=String(url);const body=init.body||'';log.push([init.method||'GET',url.replace('https://api.stripe.com/v1/',''),body]);
+  if(url.endsWith('/prices'))return Response.json({id:'price_'+(++n)});
+  if(url.endsWith('/payment_links'))return Response.json({id:'plink_'+n,url:'https://buy.stripe.com/test_'+n});
+  if(/payment_links\/plink_/.test(url))return Response.json({id:url.split('/').pop(),active:false});
+  return new Response('{}',{status:404});};
+}
+
+test('payment link is a Stripe link for the balance, reused until the balance changes',async()=>{
+ const c=await signedIn();const {inv}=await sentInvoice(c,20000);
+ const linkFor=()=>c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{});
+ assert.equal((await linkFor()).status,400,'Stripe must be connected');
+ await setSecret(c.env,'stripe',{secretKey:'sk_test_x',webhookSecret:'whsec_abc'});
+ const log=[];globalThis.fetch=stripeMock(log);
+ const first=await linkFor();
+ assert.equal(first.body.url,'https://buy.stripe.com/test_1');assert.equal(first.body.amount,20000);
+ const priceCall=log.find(l=>l[1]==='prices');assert.match(priceCall[2],/unit_amount=20000/);assert.doesNotMatch(priceCall[2],/jobfather/i);
+ const linkCall=log.find(l=>l[1]==='payment_links');
+ assert.match(linkCall[2],/restrictions%5Bcompleted_sessions%5D%5Blimit%5D=1/);assert.match(linkCall[2],/metadata%5Binvoice_id%5D=/);
+ assert.equal((await linkFor()).body.url,first.body.url,'reused while unchanged');
+ assert.equal(log.filter(l=>l[1]==='payment_links').length,1);
+ await c.call('workflows/record-payment','POST',{id:inv,amount_cents:5000,provider:'cash',key:'cash-key-0001'});
+ assert.ok(log.some(l=>l[1]==='payment_links/plink_1'&&/active=false/.test(l[2])),'old link deactivated');
+ const second=await linkFor();
+ assert.equal(second.body.url,'https://buy.stripe.com/test_2');assert.equal(second.body.amount,15000);
 });
 
-test('customer domain serves only payment pages and builds payment links',async()=>{
- const c=makeClient({CUSTOMER_URL:'https://pay.gg.test/'});await c.signIn();const {inv}=await sentInvoice(c);
- const link=(await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{})).body.url;
- assert.match(link,/^https:\/\/pay\.gg\.test\/pay\//);
- const get=p=>worker.fetch(new Request('https://pay.gg.test'+p,{redirect:'manual'}),c.env);
- assert.equal((await get(new URL(link).pathname)).status,200);
- assert.equal((await get('/gg-logo.png')).status,200);
- for(const p of ['/','/login','/api/customers','/logo.webp','/app.js','/calendar/x.ics'])assert.equal((await get(p)).status,404,p);
+test('payment through a Stripe payment link is matched to its invoice',async()=>{
+ const c=await signedIn();const {inv}=await sentInvoice(c,30000);
+ await setSecret(c.env,'stripe',{secretKey:'sk_test_x',webhookSecret:'whsec_abc'});
+ globalThis.fetch=stripeMock([]);
+ await c.call('invoices/'+encodeURIComponent(inv)+'/pay-link','POST',{});
+ const event=JSON.stringify({type:'checkout.session.completed',data:{object:{id:'cs_9',payment_status:'paid',amount_total:30000,payment_intent:'pi_9',payment_link:'plink_1',metadata:{}}}});
+ const t=Math.floor(Date.now()/1000),sig=await hmacHex('whsec_abc',t+'.'+event);
+ assert.equal((await c.raw('/webhooks/stripe',{method:'POST',headers:{'Stripe-Signature':'t='+t+',v1='+sig},body:event})).status,200);
+ assert.equal((await c.call('invoices/'+encodeURIComponent(inv))).body.status,'paid');
 });
