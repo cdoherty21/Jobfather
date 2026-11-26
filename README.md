@@ -18,7 +18,7 @@ Responsive field-service UI: home dashboard with workflow pipeline and today's v
 
 Tests: `npm test` runs unit tests plus integration tests that apply the real migrations to an in-memory SQLite database (node:sqlite, Node 22.13+).
 
-See ROADMAP.md for outstanding feature parity. Do not commit secrets or enable paid services without approval.
+See DEVELOPMENT-STATUS.md (what's next) and FEATURE-PARITY.md (feature status). Client hub: docs/CUSTOMER-HUB.md. Backups: docs/BACKUPS.md. Do not commit secrets or enable paid services without approval.
 
 ## Accounts and secrets
 - First sign-in: username `owner` with the `DEV_PASSWORD` secret creates the owner account. After that, accounts are managed in Settings, and DEV_PASSWORD is no longer used for sign-in.

@@ -27,7 +27,13 @@ Every card shows step-by-step instructions on screen.
 Submissions from the **Get A Quote** form on garbagegladiators.org land in **Requests** automatically, marked **Website**, with photos and details. Setup and troubleshooting: docs/WEBSITE-FORM.md. Phone, text and Thumbtack leads are entered with **New request**.
 
 ## 3. Sending quotes and invoices to customers
-On any quote or invoice, click **Print / PDF**, then choose **Save as PDF** and attach the file to your email or text. These documents carry only the Garbage Gladiators logo and the details from **Settings → Company** (phone, email, website, terms). Customers never see Jobfather.
+**Quotes (recommended):** open the quote and click **Send to client**. The client gets a private link by text and/or email where they pick add-ons, sign to approve, pay any deposit or ask for changes. The bell (top right) tells you when they respond. Full guide: `docs/CUSTOMER-HUB.md`.
+
+**Two-step sign-in:** owners should turn it on under **Settings → Account** (uses an authenticator app on your phone). Keep the recovery codes somewhere safe.
+
+**Backups:** owners can download everything under **Settings → Activity → Download backup**. Do this once a month.
+
+**Printing:** on any quote or invoice, click **Print / PDF**, then choose **Save as PDF** and attach the file to your email or text. These documents carry only the Garbage Gladiators logo and the details from **Settings → Company** (phone, email, website, terms). Customers never see Jobfather.
 
 **New client while creating a job, quote or request:** in the Client list choose **+ Add new client**. You get the same fields as the Clients page; the address becomes the job's property.
 

@@ -1,0 +1,76 @@
+# Feature parity: Jobber → Jobfather
+
+This is a living tracker. Each row maps a public Jobber feature page to what Jobfather actually does.
+Functionality is reproduced originally from Jobber's public descriptions: no Jobber code, text or branding is copied.
+
+**Status values**
+- **Missing**: nothing built.
+- **Planned**: designed, not started.
+- **In development**: partly built, not usable end to end.
+- **Implemented, unverified**: works in automated tests, but not yet used with the real outside service.
+- **Tested & working**: automated tests pass and it was checked in a real browser or against the live deployment.
+- **Exceeds Jobber**: does something Jobber's public page doesn't describe.
+
+**Column meanings**
+- **Back / Front / Tests**: ✅ done, ◐ partial, — none.
+- **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
+
+Last updated: 2026-11-26, after the Customer Hub batch (migration 0010).
+
+## Clients, requests and quotes
+
+| Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
+|---|---|---|---|---|---|---|---|---|
+| [CRM](https://www.getjobber.com/features/field-service-crm/) | Clients, properties, client page with quotes / jobs / invoices / balance, comms timeline, search by name/email/phone | Tested & working | ✅ | ✅ | ✅ | — | Free | No tags, custom fields or client notes field yet |
+| [Request form](https://www.getjobber.com/features/quote-request-form/) | Website "Get A Quote" form → Requests (with photos, town, referral, SMS consent); clients also request work from their hub | Tested & working | ✅ | ✅ | ✅ | Website snippet installed by web person | Free | No embeddable Jobfather-hosted form yet; no on-site assessment scheduling ([#section_on-site-assessments](https://www.getjobber.com/features/quote-request-form/#section_on-site-assessments)) |
+| [Online booking](https://www.getjobber.com/features/online-booking/) | — | Missing | — | — | — | Scheduling phase | Free | |
+| [Quotes](https://www.getjobber.com/features/quotes/) | Line items, totals, margin, GG-branded print/PDF | Tested & working | ✅ | ✅ | ✅ | — | Free | No product catalog yet (phase 8) |
+| [Optional line items](https://www.getjobber.com/features/quotes/#section_optional-line-items) | Optional add-ons the client ticks in the hub; live total; server recalculates on approval | Tested & working | ✅ | ✅ | ✅ | — | Free | |
+| [Quote approvals](https://www.getjobber.com/features/quotes/#section_quote-approvals) | Client hub approve / decline / request changes, typed e-signature with name, time, IP, device and document fingerprint; team notified; job auto-created | Tested & working | ✅ | ✅ | ✅ | — | Free | Typed-name signature (no drawn signature) |
+| Quote deposits (part of quote approvals) | Deposit amount per quote, paid through Stripe Checkout on approval, confirmed only by signed webhook, applied to the invoice automatically | Implemented, unverified | ✅ | ✅ | ✅ | Stripe connected | Stripe fees only (2.9% + 30¢) | Fixed amount only (no percentage yet) |
+| Quote revisions / view tracking | Version history, snapshot of each sent version, first-view tracking and notification | Exceeds Jobber | ✅ | ✅ | ✅ | — | Free | |
+| [Automated quote follow-ups](https://www.getjobber.com/features/quotes/#section_automated-quote-follow-ups) | "Quote follow-up" text automation (off by default) | Implemented, unverified | ✅ | ✅ | ✅ | Twilio + A2P approval | Twilio per text | Text only; email follow-ups not yet |
+| [Markups](https://www.getjobber.com/features/quotes/#section_markups) | Job costing calculator recommends a price from labor, disposal and margin | Tested & working | ✅ | ✅ | ✅ | — | Free | Not per line item |
+| [Consumer financing](https://www.getjobber.com/features/quotes/#section_consumer-financing) | — | Missing | — | — | — | A financing partner (paid) | — | Not planned without approval |
+
+## Jobs, scheduling and team
+
+| Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
+|---|---|---|---|---|---|---|---|---|
+| [Jobs](https://www.getjobber.com/features/jobs/) | Jobs from approved quotes, statuses, all-day / multi-day, expenses, profit | Tested & working | ✅ | ✅ | ✅ | — | Free | No visits / recurring jobs yet (phase 4) |
+| [Scheduling](https://www.getjobber.com/features/scheduling/) | Week calendar, Google Calendar push, ICS subscribe link | Tested & working | ✅ | ✅ | ✅ | Google OAuth (optional) | Free | No drag-and-drop dispatch, map or routing yet |
+| [Work orders / forms](https://www.getjobber.com/features/work-order-management-software/) | — | Planned | — | — | — | Phase 5 | Free | |
+| [Team management](https://www.getjobber.com/features/team-management/) | Users, owner / member roles, phone access levels, activity log | ◐ In development | ✅ | ✅ | ✅ | — | Free | No granular permissions, crews or GPS |
+| [Automatic time tracking](https://www.getjobber.com/features/automatic-time-tracking-software/) | — | Planned | — | — | — | Phase 3 | Free | |
+| On-my-way texts ([Jobs](https://www.getjobber.com/features/jobs/)) | "On my way" button and automation | Implemented, unverified | ✅ | ✅ | ✅ | Twilio | Twilio per text | |
+
+## Invoicing and payments
+
+| Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
+|---|---|---|---|---|---|---|---|---|
+| [Invoicing](https://www.getjobber.com/features/field-service-invoicing-software/) | Invoice from completed job, GG-branded print/PDF, payment ledger, statuses | Tested & working | ✅ | ✅ | ✅ | — | Free | No batch invoicing yet |
+| [Invoice reminders](https://www.getjobber.com/features/field-service-invoicing-software/#section_invoice-reminders) | Invoice delivery / reminder text automations | Implemented, unverified | ✅ | ✅ | ✅ | Twilio | Twilio per text | Email reminders not yet |
+| [Payments](https://www.getjobber.com/features/field-service-credit-card-processing/) | Stripe payment links, pay from client hub, signed webhooks, cash/check recording, deposits | Implemented, unverified | ✅ | ✅ | ✅ | Stripe key | Stripe fees | No tips, saved cards or refunds in-app |
+| [Job costing](https://www.getjobber.com/features/job-costing-software/) | Expenses per job (dump fees by weight etc.), estimated vs actual profit | Tested & working | ✅ | ✅ | ✅ | — | Free | |
+| QuickBooks integration | Two-way clients; push invoices, payments, expenses | Implemented, unverified | ✅ | ✅ | ✅ | Intuit app keys | Free | |
+
+## Client experience and communication
+
+| Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
+|---|---|---|---|---|---|---|---|---|
+| [Client Hub](https://www.getjobber.com/features/client-hub/) | Private GG-branded hub: quotes (approve/sign/add-ons/deposit), invoices (pay), upcoming appointments, request work; expiring, revocable links | Tested & working | ✅ | ✅ | ✅ | Stripe for online payment | Free | No tips or referrals; no client login (link-based) |
+| [Customer communication](https://www.getjobber.com/features/customer-communication-management/) | Business phone & texting (Twilio): calls in browser, forwarding, voicemail, two-way texts, 15 automations, consent/STOP handling | Implemented, unverified | ✅ | ✅ | ✅ | Twilio + A2P | ~$11–13/mo typical | See docs/PHONE-SETUP.md |
+| Quote / invoice email | Email quotes from the business's own Gmail (send-only), branded | Implemented, unverified | ✅ | ✅ | ✅ | Google reconnect with Gmail permission | Free | Invoice email button not yet (quote only) |
+| [Real-time notifications](https://www.getjobber.com/features/real-time-notifications/) | Notification bell: quote viewed / approved / declined / changes, deposits, hub requests | Tested & working | ✅ | ✅ | ✅ | — | Free | No push notifications to phones yet |
+| [AI receptionist](https://www.getjobber.com/features/ai-receptionist/) | Prepared, switched off | Planned | ◐ | — | ◐ | Paid AI provider (needs approval) | Paid | Off by design |
+| [Marketing / reviews / campaigns](https://www.getjobber.com/features/marketing-tools/) | Review-request and win-back text automations (consent required) | ◐ In development | ✅ | ✅ | ✅ | Twilio | Twilio per text | No email campaigns or referrals |
+
+## Insight, platform and security
+
+| Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
+|---|---|---|---|---|---|---|---|---|
+| [Dashboard](https://www.getjobber.com/features/dashboard/) | Home: today's visits, KPIs, workflow counts | ◐ In development | ✅ | ✅ | ✅ | — | Free | Not the "intelligent" briefing yet (phase 9) |
+| [Reporting](https://www.getjobber.com/features/field-service-reporting/) | Phone usage & cost report | ◐ In development | ◐ | ◐ | ◐ | — | Free | No financial reports yet (phase 9) |
+| Two-step sign-in | Authenticator app codes, recovery codes, owner reset | Tested & working | ✅ | ✅ | ✅ | — | Free | |
+| Backups | Owner JSON export (no secrets) + D1 Time Travel (7 days on free plan) | Tested & working | ✅ | ✅ | ✅ | — | Free | See docs/BACKUPS.md |
+| Installable mobile app (PWA) | Home-screen app with offline shell | Tested & working | ✅ | ✅ | ✅ | — | Free | No background push |

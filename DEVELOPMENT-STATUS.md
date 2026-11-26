@@ -1,0 +1,83 @@
+# Development status (for whoever picks this up next)
+
+Last updated: 2026-11-26. Feature-by-feature status is in [FEATURE-PARITY.md](FEATURE-PARITY.md).
+
+## Where things run
+- **Live app:** https://jobfather.doherty-connor30.workers.dev (Cloudflare Workers, free plan)
+- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0010.
+- **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync and phone/text jobs, in that order.
+- **Repo:** `main` is what's deployed.
+
+## How to work on it
+- Run the tests: `npm test` (Node 22+, uses `node:sqlite` to simulate D1 and applies every migration). All must pass before deploying.
+- Deploy: `npm run deploy:bundled` with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set. It bundles `public/` into the Worker (flat folder, no subfolders). Plain `wrangler deploy` also works where asset upload isn't blocked.
+- Migrations: add `migrations/00NN_name.sql`, additive only (new tables or columns with defaults). Apply with `npm run db:remote`, or through the Cloudflare D1 console. If you apply by hand, also run `INSERT INTO d1_migrations(name) VALUES ('00NN_name.sql')`. Check row counts before and after.
+- After deploying: `curl https://…/health` should return `{"service":"Jobfather","status":"ok"}`. Then open the app and sign in.
+- Service worker: bump `VERSION` in `public/sw.js` whenever app files change.
+
+## Ground rules (from the owner)
+- Customers must never see the Jobfather name. Everything customer-facing uses Garbage Gladiators branding (`gg-logo.png`).
+- Never activate paid services, send real customer messages, charge cards or change live financial records during testing.
+- Never skip failing security or accounting tests to deploy. Don't claim a deploy worked until `/health` and a sign-in are verified.
+- Keep the black-and-gold look. Every button must do something real. No fake data in production.
+- Don't touch DNS for garbagegladiators.org. The website person manages it.
+- Twilio: never buy numbers, start a port or cancel Grasshopper without the owner's approval.
+
+## Code map
+| Area | Files |
+|---|---|
+| Routing, security headers | `src/index.js` |
+| Generic CRUD + workflows | `src/worker.js`, `src/workflows.js` |
+| Sign-in, sessions, users, two-step sign-in | `src/auth.js`, `src/mfa.js` |
+| Customer Hub (client links, approvals, signatures, deposits, quote sending) | `src/hub.js`, `public/hub.js` |
+| Notifications bell | `src/notify.js` |
+| Email (Gmail send-only) | `src/email.js` |
+| Stripe | `src/stripe.js` |
+| QuickBooks | `src/quickbooks.js` |
+| Google Calendar | `src/google.js` |
+| Phone & texting (Twilio) | `src/comms/*` |
+| Printable quotes and invoices | `src/documents.js` |
+| Backups | `src/backup.js`, `docs/BACKUPS.md` |
+| Staff UI (single-page app) | `public/app.js`, `public/comms.js`, `public/style.css` |
+
+## Done
+- **Phase 1 (security):** two-step sign-in (authenticator app + recovery codes, owner reset), sign-out clears cached app data, owner backup download.
+- **Phase 2 (Customer Hub):**
+  - secure expiring and revocable client links
+  - quote approval with e-signature, plus decline and request changes
+  - optional add-ons chosen by the client
+  - view tracking, history and versions
+  - Stripe deposits, applied to the invoice
+  - sending quotes by text or Gmail
+  - auto-create the job on approval
+  - notifications bell
+  - paying invoices and requesting work from the hub
+
+## Not done yet (in the owner's order)
+1. **Phase 1 leftovers:**
+   - split `public/app.js` (~1,400 lines) into modules
+   - custom fields and multi-tenant preparation in the database
+2. **Phase 3:** employees with granular roles and permissions, timesheets (clock in and out, per job), crews.
+3. **Phase 4:** scheduling and dispatch:
+   - visits and recurring jobs
+   - drag-and-drop calendar
+   - map and route order
+   - assignments with notifications
+4. **Phase 5:** job forms and checklists, before/after photos (needs storage: R2 is free up to 10 GB).
+5. **Phase 6:**
+   - invoice line items
+   - batch invoicing
+   - an email invoice button
+   - tips
+   - refunds recorded from Stripe
+6. **Phase 7:** a general automation engine (trigger → conditions → actions), with default workflows A–J from the owner's brief.
+7. **Phase 8:** products & services catalog, custom fields.
+8. **Phase 9:** reports (revenue, A/R aging, profit by job and service, lead sources), intelligent dashboard and daily briefing (deterministic, no AI).
+9. **Phase 10:** email campaigns and review requests with consent, a referral program.
+10. **Phase 11:** junk-removal tools (load size presets, dump fees by weight, donation/recycling tracking).
+11. **Phase 12:** commercial readiness (multi-company). Billing must stay off unless the owner approves.
+
+## Known limitations
+- Phone features and texting need Twilio set up and A2P approval. See `docs/PHONE-SETUP.md`.
+- Gmail sending needs the Google connection redone with the Gmail permission. See `docs/CUSTOMER-HUB.md`.
+- D1 Time Travel keeps only 7 days on the free plan. Download a backup monthly.
