@@ -6,9 +6,11 @@ import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,qbAccounts
 import {calendarUrl,calendarFeed} from './calendar.js';
 import {googleStatus,saveGoogleConfig,saveGoogleOptions,googleStart,googleCallback,googleDisconnect,googleSync,googleRetry,googleScheduled,rememberOrigin} from './google.js';
 import {intakeStatus,rotateIntakeKey,websiteIntake,testIntake} from './intake.js';
+import {handleWebhook,commsApi,commsScheduled,afterMutation} from './comms/routes.js';
 import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from './documents.js';
 
-const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+// Twilio's browser calling SDK (served from /vendor) talks to Twilio over secure websockets and plays ringtones.
+const CSP="default-src 'self'; connect-src 'self' https://*.twilio.com wss://*.twilio.com; media-src 'self' blob: https://sdk.twilio.com https://media.twiliocdn.com; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
 const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico','/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/icon-maskable-512.png']);
 const CUSTOMER_ASSETS=new Set(['/style.css','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
@@ -42,6 +44,8 @@ async function route(request,env,ctx){
  // Public, unauthenticated routes.
  if(path==='/webhooks/stripe'&&method==='POST')return stripeWebhook(request,env);
  if(path==='/intake/website'&&method==='POST')return websiteIntake(request,env);
+ // Phone provider webhooks and media: verified by signature (or unguessable token), not by session.
+ if(path.startsWith('/twilio/'))return handleWebhook(request,env,ctx);
  let m=/^\/calendar\/([A-Za-z0-9_-]+)\.ics$/.exec(path);
  if(m&&method==='GET')return calendarFeed(env,origin,m[1]);
  m=/^\/pay\/([A-Za-z0-9_-]+)$/.exec(path);
@@ -87,6 +91,7 @@ async function route(request,env,ctx){
  if(m&&method==='PATCH'){await updateUser(request,env,user,m[1]);return json({ok:true});}
  if(path==='/api/audit'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json((await env.DB.prepare('SELECT a.action,a.detail,a.created_at,u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100').all()).results);}
 
+ if(path.startsWith('/api/comms/'))return commsApi(request,env,ctx,user,url,origin);
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});
  if(path==='/api/integrations/website'&&method==='GET')return json(await intakeStatus(env,origin));
  if(path==='/api/integrations/website/rotate'&&method==='POST')return json(await rotateIntakeKey(env,user,origin));
@@ -124,6 +129,8 @@ async function route(request,env,ctx){
    const push=googleSync(env,origin,{limit:10}).catch(e=>console.error('google sync',e));
    if(ctx?.waitUntil)ctx.waitUntil(push);else await push;
   }
+  // Business changes (jobs scheduled, quotes sent, payments…) may trigger customer texts.
+  const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;
  }
  return res;
 }
@@ -137,5 +144,5 @@ export default {
    return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
   }
  },
- async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));},
+ async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));},
 };

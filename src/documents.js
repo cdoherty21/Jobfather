@@ -6,8 +6,8 @@ import {escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
-const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.'};
-const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500};
+const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:''};
+const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300};
 
 export async function getCompany(env){return {...COMPANY_DEFAULTS,...(await getPlain(env,'company')||{})};}
 export async function saveCompany(env,user,body){

@@ -118,6 +118,8 @@ export async function createWebsiteRequest(env,body){
   if(externalId&&/UNIQUE/i.test(e.message))return {id:(await db.prepare('SELECT id FROM requests WHERE external_id=?').bind(externalId).first()).id,duplicate:true};
   throw e;
  }
+ // Texting consent from the website form's checkbox is recorded for the business phone line.
+ if(p.smsConsent===1&&p.phone){const {normalizePhone}=await import('./comms/core.js');const {setConsent}=await import('./comms/messaging.js');const ph=normalizePhone(p.phone);if(ph)await setConsent(env,ph,{transactional:'opted_in',marketing:'opted_in'},'website form checkbox (entry '+(entry||'?')+')');}
  await setPlain(env,LAST,{at:new Date().toISOString(),name:p.name||p.email||p.phone});
  await audit(db,null,'request.website',(p.name||'')+(created?' (new client)':' (existing client)'));
  return {id,customerId:cust.id,newClient:created};
