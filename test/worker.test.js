@@ -1,12 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import worker,{validate} from '../src/worker.js';
+import {validate} from '../src/worker.js';
+import worker from '../src/index.js';
 test('reject unknown fields',()=>assert.throws(()=>validate('customers',{name:'Test',admin:true})));
 test('reject noninteger cents',()=>assert.throws(()=>validate('quotes',{customer_id:'x',total_cents:1.5})));
 test('reject missing customer',()=>assert.throws(()=>validate('jobs',{title:'Test'})));
 test('allow valid customer',()=>assert.deepEqual(validate('customers',{name:'Test'}),{name:'Test'}));
 test('reject fake paid invoice',()=>assert.throws(()=>validate('invoices',{job_id:'x',total_cents:100,status:'paid'})));
-test('fail closed when password missing',async()=>assert.equal((await worker.fetch(new Request('https://example.test/'),{})).status,401));
+test('fail closed without database',async()=>assert.equal((await worker.fetch(new Request('https://example.test/'),{})).status,503));
 test('health endpoint',async()=>assert.equal((await worker.fetch(new Request('https://example.test/health'),{})).status,200));
 test('line item quantity must be positive',()=>assert.throws(()=>validate('quote_line_items',{quote_id:'q',description:'Load',quantity:0,unit_price_cents:100})));
 test('line item optional flag normalized',()=>assert.equal(validate('quote_line_items',{quote_id:'q',description:'Load',quantity:1,unit_price_cents:100,optional:true}).optional,1));

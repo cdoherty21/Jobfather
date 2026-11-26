@@ -1,7 +1,7 @@
 # Jobfather
 Private operations software for Garbage Gladiators (junk removal only).
 
-Development preview only. No real customer or financial data. No live payments, employee access, customer portal or accounting sync yet.
+Sign-in with named accounts (owner/member roles), Stripe card payments, QuickBooks Online sync and a Google Calendar feed. Team guide: docs/HANDOVER.md.
 
 ## Setup
 1. npm install
@@ -19,3 +19,13 @@ Responsive field-service UI: home dashboard with workflow pipeline and today's v
 Tests: `npm test` runs unit tests plus integration tests that apply the real migrations to an in-memory SQLite database (node:sqlite, Node 22.13+).
 
 See ROADMAP.md for outstanding feature parity. Do not commit secrets or enable paid services without approval.
+
+## Accounts and secrets
+- First sign-in: username `owner` with the `DEV_PASSWORD` secret creates the owner account. After that, accounts are managed in Settings, and DEV_PASSWORD is no longer used for sign-in.
+- `APP_ENCRYPTION_KEY` (32 random bytes, base64url) encrypts stored Stripe/QuickBooks credentials. If it is lost or changed, reconnect Stripe and QuickBooks.
+- Cron trigger (every 30 minutes) runs QuickBooks auto-sync.
+
+## Deploying
+- `npm run deploy` deploys with static assets (normal).
+- `npm run deploy:bundled` bundles public/ into the Worker. Use it where asset upload is blocked, e.g. behind a proxy that injects credentials.
+- Apply new migrations to the remote D1 database before deploying code that needs them.

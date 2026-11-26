@@ -29,16 +29,8 @@ readOnly.payments.order='created_at DESC,id';
 // Re-checked inside the UPDATE so a concurrent payment or quote status change cannot slip through.
 const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND q.status='draft')"};
 const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position'].includes(k);
-const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
+export const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
 const json=(body,status=200)=>Response.json(body,{status,headers});
-async function authorized(request,env){
- if(!env.DEV_PASSWORD||env.DEV_PASSWORD.length<24)return false;
- const actual=request.headers.get('Authorization')||'';
- const expected='Basic '+btoa('owner:'+env.DEV_PASSWORD);
- const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
- const a=await digest(actual),b=await digest(expected);
- let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;
-}
 export function validate(table,body,partial=false){
  const spec=specs[table];if(!spec||!body||typeof body!=='object'||Array.isArray(body))throw new Error('Invalid record');
  const out={};for(const [key,value] of Object.entries(body)){
@@ -62,16 +54,8 @@ async function checkLinks(db,table,row){
  if(row.property_id){const p=await db.prepare('SELECT customer_id FROM properties WHERE id=?').bind(row.property_id).first();if(!p||p.customer_id!==row.customer_id)throw new Error('Property belongs to another customer');}
  if(table==='jobs'&&row.quote_id){const q=await db.prepare('SELECT customer_id,property_id FROM quotes WHERE id=?').bind(row.quote_id).first();if(!q||q.customer_id!==row.customer_id||(q.property_id&&q.property_id!==row.property_id))throw new Error('Quote belongs to another customer or property');}
 }
-export default {async fetch(request,env){
- const url=new URL(request.url);
- if(url.pathname==='/health'&&request.method==='GET')return json({service:'Jobfather',status:'ok',mode:'development'});
- if(!await authorized(request,env))return new Response('Private development preview',{status:401,headers:{...headers,'WWW-Authenticate':'Basic realm="Jobfather development"'}});
- if(!url.pathname.startsWith('/api/')){
- if(!['GET','HEAD'].includes(request.method))return json({error:'Method not allowed'},405);
- const res=await env.ASSETS.fetch(request);const h=new Headers(res.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);h.set('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");return new Response(res.body,{status:res.status,headers:h});
- }
- if(!['GET','POST','PATCH'].includes(request.method))return json({error:'Method not allowed'},405);
- if(request.method!=='GET'&&(request.headers.get('Origin')!==url.origin||!request.headers.get('Content-Type')?.startsWith('application/json')))return json({error:'Invalid request origin or content type'},403);
+// Data API for signed-in users. Routing, auth and origin checks happen in index.js.
+export async function dataApi(request,env,url){
  if(!env.DB)return json({error:'Development database not configured'},503);
  try{
  const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);const table=parts[1],id=parts[2];if(parts.length>3)return json({error:'Not found'},404);
@@ -98,4 +82,4 @@ export default {async fetch(request,env){
  if(request.method==='PATCH'&&id){const body=validate(table,await request.json(),true);const old=await env.DB.prepare('SELECT * FROM '+table+' WHERE id=?').bind(id).first();if(!old)return json({error:'Not found'},404);for(const key of ['customer_id','job_id','property_id','quote_id'])if(key in body&&body[key]!==old[key])return json({error:'Linked record cannot be reassigned'},400);if(table==='invoices'&&['partial','paid'].includes(old.status))return json({error:'Invoices with recorded payments cannot be edited'},409);await checkLinks(env.DB,table,{...old,...body});const keys=Object.keys(body);const r=await env.DB.prepare('UPDATE '+table+' SET '+keys.map(k=>k+'=?').join(',')+' WHERE id=?'+(updateGuards[table]||'')).bind(...Object.values(body),id).run();if(!r.meta.changes)return json({error:'Record changed; reload and try again'},409);return json({id});}
  return json({error:'Method not allowed'},405);
  }catch(e){return json({error:'Invalid record or operation'},400);}
-}};
+}

@@ -1,19 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import worker from '../src/worker.js';
-import {createD1} from './d1.js';
-const PASSWORD='integration-test-password-0123456789';
-const origin='https://jobfather.test';
-function client(){
- const env={DB:createD1(),DEV_PASSWORD:PASSWORD};
- const call=async(path,method='GET',body)=>{
- const headers={Authorization:'Basic '+btoa('owner:'+PASSWORD)};
- if(body!==undefined){headers['Content-Type']='application/json';headers.Origin=origin;}
- const res=await worker.fetch(new Request(origin+'/api/'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),env);
- return {status:res.status,body:await res.json()};
- };
- return {env,call};
-}
+import {makeClient} from './helpers.js';
+function client(){const c=makeClient();c.ready=c.signIn();const call=async(...a)=>{await c.ready;return c.call(...a);};return {...c,call};}
 async function draftQuote(call){
  const c=await call('customers','POST',{name:'Acme Storage'});
  const q=await call('quotes','POST',{customer_id:c.body.id,total_cents:0});

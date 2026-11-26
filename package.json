@@ -8,7 +8,8 @@
     "test": "node --test",
     "db:local": "wrangler d1 migrations apply jobfather --local",
     "db:remote": "wrangler d1 migrations apply jobfather --remote",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "deploy:bundled": "node scripts/deploy-bundled.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

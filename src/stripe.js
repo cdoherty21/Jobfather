@@ -1,0 +1,127 @@
+// Stripe: card payments through hosted Checkout, confirmed by signed webhooks.
+import {getSecret,setSecret,removeSetting} from './settings.js';
+import {hmacHex,safeEqual,randomToken,escapeHtml} from './security.js';
+import {audit} from './auth.js';
+
+const API='https://api.stripe.com/v1/';
+const httpError=(status,message)=>Object.assign(new Error(message),{status});
+const KEY='stripe';
+
+function form(obj,prefix='',out=new URLSearchParams()){
+ for(const [k,v] of Object.entries(obj)){
+  const name=prefix?prefix+'['+k+']':k;
+  if(v==null)continue;
+  if(Array.isArray(v))v.forEach((x,i)=>typeof x==='object'?form(x,name+'['+i+']',out):out.append(name+'[]',x));
+  else if(typeof v==='object')form(v,name,out);
+  else out.append(name,String(v));
+ }
+ return out;
+}
+async function stripe(secretKey,method,path,body){
+ const res=await fetch(API+path,{method,headers:{Authorization:'Bearer '+secretKey,'Content-Type':'application/x-www-form-urlencoded','Stripe-Version':'2024-06-20'},body:body?form(body).toString():undefined});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok)throw httpError(res.status===401?400:502,'Stripe: '+(data.error?.message||'request failed ('+res.status+')'));
+ return data;
+}
+
+export async function stripeStatus(env){
+ const s=await getSecret(env,KEY);
+ return s?{connected:true,mode:s.mode,account:s.accountName,connectedAt:s.connectedAt}:{connected:false};
+}
+
+export async function connectStripe(env,origin,user,secretKey){
+ if(typeof secretKey!=='string'||!/^(sk|rk)_(live|test)_[A-Za-z0-9]{10,}$/.test(secretKey.trim()))throw httpError(400,'Paste a Stripe secret key — it starts with sk_live_ (or sk_test_ for testing)');
+ secretKey=secretKey.trim();
+ const account=await stripe(secretKey,'GET','account');
+ const url=origin+'/webhooks/stripe';
+ // Replace any webhook this app created before so there is exactly one.
+ const existing=await stripe(secretKey,'GET','webhook_endpoints?limit=100');
+ for(const w of existing.data||[])if(w.url===url||w.metadata?.app==='jobfather')await stripe(secretKey,'DELETE','webhook_endpoints/'+w.id).catch(()=>{});
+ const hook=await stripe(secretKey,'POST','webhook_endpoints',{url,enabled_events:['checkout.session.completed','checkout.session.async_payment_succeeded'],description:'Jobfather invoice payments',metadata:{app:'jobfather'}});
+ const name=account.settings?.dashboard?.display_name||account.business_profile?.name||account.email||account.id;
+ await setSecret(env,KEY,{secretKey,webhookSecret:hook.secret,webhookId:hook.id,mode:secretKey.includes('_live_')?'live':'test',accountName:name,connectedAt:new Date().toISOString()});
+ await audit(env.DB,user.id,'integration.stripe.connected',name);
+ return stripeStatus(env);
+}
+
+export async function disconnectStripe(env,user){
+ const s=await getSecret(env,KEY);
+ if(s?.webhookId)await stripe(s.secretKey,'DELETE','webhook_endpoints/'+s.webhookId).catch(()=>{});
+ await removeSetting(env,KEY);
+ await audit(env.DB,user.id,'integration.stripe.disconnected','');
+}
+
+// Permanent customer-facing link for an invoice. The token is random and unguessable.
+export async function payLink(env,origin,invoiceId){
+ const inv=await env.DB.prepare('SELECT id,status,pay_token FROM invoices WHERE id=?').bind(invoiceId).first();
+ if(!inv)throw httpError(404,'Invoice not found');
+ if(!['sent','partial'].includes(inv.status))throw httpError(409,'Mark the invoice as sent before sharing a payment link');
+ let token=inv.pay_token;
+ if(!token){token=randomToken(24);await env.DB.prepare('UPDATE invoices SET pay_token=? WHERE id=? AND pay_token IS NULL').bind(token,invoiceId).run();token=(await env.DB.prepare('SELECT pay_token FROM invoices WHERE id=?').bind(invoiceId).first()).pay_token;}
+ return {url:origin+'/pay/'+token};
+}
+
+async function invoiceByToken(env,token){
+ if(!/^[A-Za-z0-9_-]{20,64}$/.test(token))return null;
+ return env.DB.prepare("SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title job_title,c.name customer_name,c.email customer_email FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id WHERE i.pay_token=?").bind(token).first();
+}
+const money=c=>'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const shortId=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
+function page(title,body,status=200){
+ return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><link rel="stylesheet" href="/style.css"></head><body class="auth-body"><main class="auth-card pay-card"><div class="auth-brand"><span class="brand-mark">G</span><div><strong>Garbage Gladiators</strong><small>Junk removal</small></div></div>${body}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"}});
+}
+
+export async function payPage(env,token,url){
+ const inv=await invoiceByToken(env,token);
+ if(!inv||inv.status==='void'||inv.status==='draft')return page('Invoice not found','<h1>Invoice not available</h1><p class="muted">This payment link is no longer valid. Please contact us.</p>',404);
+ const balance=Math.max(0,inv.total_cents-inv.paid_cents),connected=!!(await getSecret(env,KEY));
+ const just=url.searchParams.get('paid')==='1';
+ let action;
+ if(balance===0)action='<p class="pay-done">Paid in full — thank you!</p>';
+ else if(just)action='<p class="pay-done">Thank you! Your payment is processing and will appear here shortly.</p>';
+ else if(connected)action=`<form method="post" action="/pay/${escapeHtml(token)}/checkout"><button class="btn primary pay-btn" type="submit">Pay ${money(balance)} by card</button></form><p class="muted small">Secure payment by Stripe.</p>`;
+ else action='<p class="muted">Online card payment isn’t available yet. Please contact us to pay.</p>';
+ return page('Invoice #'+shortId(inv.id),`<h1>Invoice #${escapeHtml(shortId(inv.id))}</h1><p class="muted">For ${escapeHtml(inv.customer_name)} · ${escapeHtml(inv.job_title)}</p><dl class="pay-lines"><div><dt>Total</dt><dd>${money(inv.total_cents)}</dd></div><div><dt>Paid</dt><dd>${money(inv.paid_cents)}</dd></div><div class="grand"><dt>Balance due</dt><dd>${money(balance)}</dd></div></dl>${action}`);
+}
+
+export async function payCheckout(env,token,origin){
+ const inv=await invoiceByToken(env,token),s=await getSecret(env,KEY);
+ if(!inv||!s||!['sent','partial'].includes(inv.status))return Response.redirect(origin+'/pay/'+token,303);
+ const balance=inv.total_cents-inv.paid_cents;
+ if(balance<=0)return Response.redirect(origin+'/pay/'+token,303);
+ const session=await stripe(s.secretKey,'POST','checkout/sessions',{
+  mode:'payment',success_url:origin+'/pay/'+token+'?paid=1',cancel_url:origin+'/pay/'+token,
+  customer_email:inv.customer_email&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(inv.customer_email)?inv.customer_email:null,
+  line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:balance,product_data:{name:'Invoice #'+shortId(inv.id)+' — '+inv.job_title.slice(0,200)}}}],
+  metadata:{invoice_id:inv.id,app:'jobfather'},payment_intent_data:{metadata:{invoice_id:inv.id,app:'jobfather'}},
+ });
+ return Response.redirect(session.url,303);
+}
+
+// Records a card payment exactly once (payment intent id is unique) and updates invoice status from the ledger.
+export async function recordStripePayment(db,invoiceId,amount,externalId){
+ const [ins]=await db.batch([
+  db.prepare("INSERT OR IGNORE INTO payments(id,invoice_id,amount_cents,provider,external_id) SELECT ?,i.id,?,'stripe',? FROM invoices i WHERE i.id=?").bind('stripe:'+externalId,amount,externalId,invoiceId),
+  db.prepare("UPDATE invoices SET status=CASE WHEN (SELECT sum(p.amount_cents) FROM payments p WHERE p.invoice_id=invoices.id)>=total_cents THEN 'paid' ELSE 'partial' END WHERE id=? AND status IN ('sent','partial','paid') AND EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id=invoices.id)").bind(invoiceId),
+ ]);
+ return ins.meta.changes>0;
+}
+
+export async function stripeWebhook(request,env){
+ const s=await getSecret(env,KEY).catch(()=>null);
+ if(!s)return new Response('Not configured',{status:400});
+ const payload=await request.text(),header=request.headers.get('Stripe-Signature')||'';
+ const parts=Object.groupBy?Object.groupBy(header.split(','),p=>p.split('=')[0]):header.split(',').reduce((a,p)=>((a[p.split('=')[0]]??=[]).push(p),a),{});
+ const t=parts.t?.[0]?.slice(2),sigs=(parts.v1||[]).map(p=>p.slice(3));
+ if(!t||!sigs.length||Math.abs(Date.now()/1000-Number(t))>300)return new Response('Bad signature',{status:400});
+ const expected=await hmacHex(s.webhookSecret,t+'.'+payload);
+ if(!sigs.some(v=>safeEqual(v,expected)))return new Response('Bad signature',{status:400});
+ const event=JSON.parse(payload),obj=event.data?.object||{};
+ if((event.type==='checkout.session.completed'&&obj.payment_status==='paid')||event.type==='checkout.session.async_payment_succeeded'){
+  const invoiceId=obj.metadata?.invoice_id,ref=obj.payment_intent||obj.id;
+  if(invoiceId&&Number.isSafeInteger(obj.amount_total)&&obj.amount_total>0){
+   if(await recordStripePayment(env.DB,invoiceId,obj.amount_total,ref))await audit(env.DB,null,'payment.stripe',invoiceId+' '+obj.amount_total);
+  }
+ }
+ return new Response(JSON.stringify({received:true}),{headers:{'Content-Type':'application/json'}});
+}

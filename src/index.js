@@ -1,0 +1,96 @@
+// Entry point: public routes, session auth, then the signed-in app and API.
+import {dataApi,headers} from './worker.js';
+import {currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
+import {stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
+import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,saveQbOptions,qbSync,qbScheduled} from './quickbooks.js';
+import {calendarUrl,calendarFeed} from './calendar.js';
+
+const CSP="default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
+const PUBLIC_ASSETS=new Set(['/login','/login.html','/login.js','/style.css']);
+
+async function asset(request,env,path){
+ const url=new URL(request.url);if(path)url.pathname=path;
+ const res=await env.ASSETS.fetch(new Request(url,request));
+ const h=new Headers(res.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);h.set('Content-Security-Policy',CSP);
+ return new Response(res.body,{status:res.status,headers:h});
+}
+const sameOrigin=(request,url)=>request.headers.get('Origin')===url.origin;
+const jsonBody=request=>request.headers.get('Content-Type')?.startsWith('application/json');
+const redirect=(location,extra={})=>new Response(null,{status:302,headers:{Location:location,'Cache-Control':'no-store',...extra}});
+
+async function integrations(env,origin){
+ const [stripe,quickbooks,calendar]=await Promise.all([stripeStatus(env),qbStatus(env,origin),calendarUrl(env,origin)]);
+ return {stripe,quickbooks,calendar:{url:calendar},encryption:!!env.APP_ENCRYPTION_KEY};
+}
+
+async function route(request,env){
+ const url=new URL(request.url),path=url.pathname,method=request.method,origin=url.origin;
+ if(path==='/health'&&method==='GET')return json({service:'Jobfather',status:'ok'});
+ if(!env.DB)return json({error:'Database not configured'},503);
+
+ // Public, unauthenticated routes.
+ if(path==='/webhooks/stripe'&&method==='POST')return stripeWebhook(request,env);
+ let m=/^\/calendar\/([A-Za-z0-9_-]+)\.ics$/.exec(path);
+ if(m&&method==='GET')return calendarFeed(env,origin,m[1]);
+ m=/^\/pay\/([A-Za-z0-9_-]+)$/.exec(path);
+ if(m&&method==='GET')return payPage(env,m[1],url);
+ m=/^\/pay\/([A-Za-z0-9_-]+)\/checkout$/.exec(path);
+ if(m&&method==='POST'){if(!sameOrigin(request,url))return new Response('Forbidden',{status:403});return payCheckout(env,m[1],origin);}
+ if(PUBLIC_ASSETS.has(path)&&['GET','HEAD'].includes(method)){
+  if(path==='/login'||path==='/login.html'){if(await currentUser(request,env))return redirect('/');return asset(request,env,'/login.html');}
+  return asset(request,env);
+ }
+ if(path==='/api/auth/login'&&method==='POST'){
+  if(!sameOrigin(request,url)||!jsonBody(request))return json({error:'Invalid request'},403);
+  const r=await login(request,env);return json({user:r.user},200,{'Set-Cookie':r.cookie});
+ }
+
+ // Everything below requires a signed-in user.
+ const user=await currentUser(request,env);
+ if(!user)return path.startsWith('/api/')?json({error:'Signed out',signedOut:true},401):redirect('/login');
+ if(!['GET','HEAD','POST','PATCH'].includes(method))return json({error:'Method not allowed'},405);
+ if(method==='POST'||method==='PATCH'){if(!sameOrigin(request,url)||(path.startsWith('/api/')&&!jsonBody(request)))return json({error:'Invalid request origin or content type'},403);}
+
+ if(path==='/oauth/quickbooks/start'&&method==='GET')return redirect(await qbStart(env,origin));
+ if(path==='/oauth/quickbooks/callback'&&method==='GET'){
+  try{await qbCallback(env,origin,url,user);return redirect('/#/settings/integrations?qb=connected');}
+  catch(e){return redirect('/#/settings/integrations?qb_error='+encodeURIComponent(e.message));}
+ }
+ if(!path.startsWith('/api/')){if(!['GET','HEAD'].includes(method))return json({error:'Method not allowed'},405);return asset(request,env);}
+
+ if(path==='/api/auth/logout'&&method==='POST')return json({ok:true},200,{'Set-Cookie':await logout(request,env)});
+ if(path==='/api/auth/me'&&method==='GET')return json(user);
+ if(path==='/api/account'&&method==='PATCH'){await updateAccount(request,env,user);return json({ok:true});}
+ if(path==='/api/account/password'&&method==='POST'){await changePassword(request,env,user);return json({ok:true});}
+ if(path==='/api/users'&&method==='GET')return json(await listUsers(env,user));
+ if(path==='/api/users'&&method==='POST')return json(await createUser(request,env,user),201);
+ m=/^\/api\/users\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH'){await updateUser(request,env,user,m[1]);return json({ok:true});}
+ if(path==='/api/audit'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json((await env.DB.prepare('SELECT a.action,a.detail,a.created_at,u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100').all()).results);}
+
+ if(path==='/api/integrations'&&method==='GET')return json(await integrations(env,origin));
+ if(path==='/api/integrations/stripe'&&method==='POST'){const b=await request.json();return json(await connectStripe(env,origin,user,b.secretKey));}
+ if(path==='/api/integrations/stripe/disconnect'&&method==='POST'){await disconnectStripe(env,user);return json({ok:true});}
+ if(path==='/api/integrations/quickbooks'&&method==='POST'){await saveQbConfig(env,user,await request.json());return json({ok:true});}
+ if(path==='/api/integrations/quickbooks/options'&&method==='POST'){await saveQbOptions(env,user,await request.json());return json({ok:true});}
+ if(path==='/api/integrations/quickbooks/items'&&method==='GET')return json(await qbItems(env));
+ if(path==='/api/integrations/quickbooks/sync'&&method==='POST')return json(await qbSync(env));
+ if(path==='/api/integrations/quickbooks/disconnect'&&method==='POST'){await qbDisconnect(env,user);return json({ok:true});}
+ if(path==='/api/integrations/calendar/rotate'&&method==='POST')return json({url:await calendarUrl(env,origin,true)});
+ m=/^\/api\/invoices\/([^/]+)\/pay-link$/.exec(path);
+ if(m&&method==='POST')return json(await payLink(env,origin,decodeURIComponent(m[1])));
+ return dataApi(request,env,url);
+}
+
+export default {
+ async fetch(request,env){
+  try{return await route(request,env);}
+  catch(e){
+   const status=e.status||500;
+   if(status>=500&&!e.status)console.error(e);
+   return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
+  }
+ },
+ async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));},
+};

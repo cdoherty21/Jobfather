@@ -77,6 +77,7 @@ const badge = (type, s) => { const [label, color] = STATUS[type]?.[s] || [s, 'gr
 async function api(path, method = 'GET', body) {
   const r = await fetch('/api/' + path, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
   let data; try { data = await r.json(); } catch { data = {}; }
+  if (r.status === 401 && data.signedOut) { location.replace('/login'); throw new Error('Signed out'); }
   if (!r.ok) throw new Error(data.error || 'Request failed (' + r.status + ')');
   return data;
 }
@@ -538,12 +539,14 @@ PAGES.invoices = async (root, id, params) => {
     cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + shortId(r.id)))}, {label: 'Job', hideSm: true, render: r => r.job_title}, {label: 'Status', render: r => badge('invoices', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}, {label: 'Balance', num: true, render: r => ['void', 'draft'].includes(r.status) ? '—' : money(r.total_cents - r.paid_cents)}]});
 };
 async function invoiceDetail(root, id) {
-  const [inv, payments] = await Promise.all([api('invoices/' + enc(id)), api('payments?' + qs({invoice_id: id, limit: 100}))]);
+  const [inv, payments, ints] = await Promise.all([api('invoices/' + enc(id)), api('payments?' + qs({invoice_id: id, limit: 100})), api('integrations').catch(() => null)]);
+  const stripeOn = !!ints?.stripe?.connected, qbOn = !!ints?.quickbooks?.connected;
   const balance = inv.total_cents - inv.paid_cents, locked = ['partial', 'paid'].includes(inv.status);
   const actions = [];
   if (!locked && inv.status !== 'void') actions.push(btn('Edit', () => recordForm('invoices', inv), '', 'edit'));
   if (inv.status === 'draft') actions.push(btn('Mark as sent', () => act(() => patch('invoices', inv.id, {status: 'sent'}, 'Invoice marked as sent')), 'primary'));
-  if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Collect payment', () => paymentForm(inv), 'gold', 'card'));
+  if (['sent', 'partial'].includes(inv.status) && stripeOn) actions.push(btn('Copy payment link', () => act(async () => { const r = await api('invoices/' + enc(inv.id) + '/pay-link', 'POST', {}); try { await navigator.clipboard.writeText(r.url); toast('Payment link copied — text or email it to the client'); } catch { prompt('Copy this payment link:', r.url); } }), '', 'card'));
+  if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Record payment', () => paymentForm(inv), 'gold', 'card'));
   if (['draft', 'sent'].includes(inv.status)) actions.push(btn('Void', () => { if (confirm('Void this invoice? This cannot be undone from the app.')) act(() => patch('invoices', inv.id, {status: 'void'}, 'Invoice voided')); }, 'danger'));
   root.append(crumb('#/invoices', 'Invoices'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Invoice #' + shortId(inv.id)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('invoices', inv.status), h('span', {text: 'for '}), clientLink(inv.customer_id, inv.customer_name)))), h('div', {class: 'actions'}, ...actions)));
@@ -556,7 +559,8 @@ async function invoiceDetail(root, id) {
       h('div', {class: 'totals'}, h('div', null, h('span', {class: 'muted', text: 'Total'}), h('span', {class: 'mono', text: money(inv.total_cents)})), h('div', null, h('span', {class: 'muted', text: 'Payments'}), h('span', {class: 'mono', text: '−' + money(inv.paid_cents)})), h('div', {class: 'grand'}, h('span', {text: 'Balance due'}), h('span', {class: 'mono', text: money(inv.status === 'void' ? 0 : balance)})))),
     card('Payments', payList));
   const side = h('div', {class: 'stack'}, card('Collection', h('div', {class: 'card-body'}, h('div', {class: 'kpi', style: null}, h('span', {text: pct + '% collected'}), h('strong', {class: 'mono', text: money(inv.paid_cents)}), h('small', {text: 'of ' + money(inv.total_cents)})), bar)),
-    card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(inv.customer_id, inv.customer_name)]]))));
+    card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(inv.customer_id, inv.customer_name)]]))),
+    card('Accounting', h('div', {class: 'card-body'}, props([['QuickBooks', !qbOn ? h('a', {href: '#/settings/integrations', text: 'Not connected'}) : inv.qb_id ? h('span', {class: 'badge b-green', text: 'Synced'}) : inv.qb_error ? h('span', {class: 'profit-neg', text: inv.qb_error}) : ['draft', 'void'].includes(inv.status) ? 'Syncs once sent' : 'Waiting for next sync'], ['Card payments', stripeOn ? 'Stripe connected' : h('a', {href: '#/settings/integrations', text: 'Connect Stripe'})]]))));
   side.querySelector('.kpi').style.padding = '0';
   root.append(h('div', {class: 'grid detail'}, main, side));
 }
@@ -566,7 +570,7 @@ function paymentForm(inv) {
     const amount = h('input', {type: 'number', min: '0.01', step: '0.01', max: (balance / 100).toFixed(2), required: true, value: (balance / 100).toFixed(2)}); h('div', {class: 'money-input'}, amount);
     const method = select([['cash', 'Cash'], ['check', 'Check'], ['other', 'Other']], 'check', 'Select method'); method.required = true;
     const ref = h('input', {maxLength: 200, placeholder: 'Check number or note'});
-    body.append(h('p', {class: 'muted', text: 'Balance due: ' + money(balance) + '. Card payments will be available once Stripe is connected.'}), field('Amount', amount), field('Method', method), field('Reference (optional)', ref));
+    body.append(h('p', {class: 'muted', text: 'Balance due: ' + money(balance) + '. Use this for cash, checks and other offline payments. Card payments made through the payment link are recorded automatically.'}), field('Amount', amount), field('Method', method), field('Reference (optional)', ref));
     return async () => {
       const r = await api('workflows/record-payment', 'POST', {id: inv.id, amount_cents: Math.round(Number(amount.value) * 100), provider: method.value, reference: ref.value.trim() || null, key});
       toast(r.duplicate ? 'Payment was already recorded' : 'Payment recorded'); route();
@@ -638,17 +642,170 @@ PAGES.estimator = async root => {
   root.append(h('div', {class: 'grid detail'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Job inputs'})), form), h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Estimate'})), result)));
 };
 
-PAGES.settings = async root => {
-  root.append(pageHead('Apps & settings', 'Connected services and account configuration.'));
-  const row = (abbr, color, name, desc, state) => { const logo = h('div', {class: 'logo-box', text: abbr}); logo.style.background = color; return h('div', {class: 'integration'}, logo, h('div', null, h('div', {class: 'cell-main', text: name}), h('div', {class: 'cell-sub', text: desc})), h('div', {class: 'actions'}, h('span', {class: 'badge b-gray', text: state}))); };
-  root.append(card('Integrations', h('div', null,
-    row('S', '#635bff', 'Stripe', 'Card payments and online checkout for invoices.', 'Not connected'),
-    row('QB', '#2ca01c', 'QuickBooks Online', 'Sync clients, invoices and payments to accounting.', 'Not connected'),
-    row('G', '#f47b20', 'Grasshopper', 'Click-to-call from client records. Automated sync not supported.', 'Phone links only'))));
-  const c = card('Workspace', h('div', {class: 'card-body'}, props([['Company', 'Garbage Gladiators'], ['Service', 'Junk removal'], ['Environment', 'Development preview — test data only'], ['Signed in as', 'owner']])));
-  c.style.marginTop = '18px'; root.append(c);
+/* ---------- Signed-in user ---------- */
+let ME = null;
+async function loadMe() {
+  try { ME = await api('auth/me'); } catch { return; }
+  const label = ME.name || ME.username;
+  $('#avatar-btn').textContent = label.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  $('#foot-user').textContent = 'Signed in as ' + ME.username;
+  const menu = $('#user-menu'), btn = $('#avatar-btn');
+  menu.replaceChildren(
+    h('div', {class: 'who'}, h('div', {class: 'cell-main', text: label}), h('div', {class: 'cell-sub', text: '@' + ME.username + ' · ' + (ME.role === 'owner' ? 'Owner' : 'Team member')})),
+    h('button', {type: 'button', role: 'menuitem', onclick: () => { menu.hidden = true; go('settings/account'); }}, icon('users'), h('span', {text: 'Account & password'})),
+    h('button', {type: 'button', role: 'menuitem', onclick: () => { menu.hidden = true; go('settings/integrations'); }}, icon('plug'), h('span', {text: 'Integrations'})),
+    h('button', {type: 'button', role: 'menuitem', onclick: async () => { try { await api('auth/logout', 'POST', {}); } finally { location.replace('/login'); } }}, icon('back'), h('span', {text: 'Sign out'})));
+  btn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+  document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.hidden = true; });
+}
+
+/* ---------- Settings ---------- */
+const copyBtn = input => btn('Copy', async () => { try { await navigator.clipboard.writeText(input.value); toast('Copied'); } catch { input.select(); toast('Press Ctrl+C to copy'); } }, 'sm');
+const copyRow = value => { const i = h('input', {value, readOnly: true, onfocus: e => e.target.select()}); return h('div', {class: 'copy-row'}, i, copyBtn(i)); };
+const statusBadge = (on, onText = 'Connected', offText = 'Not connected') => h('span', {class: 'badge ' + (on ? 'b-green' : 'b-gray'), text: on ? onText : offText});
+const logo = (abbr, color) => { const l = h('div', {class: 'logo-box', text: abbr}); l.style.background = color; return l; };
+function simpleForm(fields, submitLabel, onSubmit, cls = 'primary') {
+  const err = h('div', {class: 'form-error', hidden: true}), submit = h('button', {class: 'btn ' + cls, type: 'submit', text: submitLabel});
+  const f = h('form', null, err, ...fields, h('div', null, submit));
+  f.onsubmit = async e => { e.preventDefault(); err.hidden = true; submit.disabled = true; try { await onSubmit(); } catch (x) { err.textContent = x.message; err.hidden = false; } finally { submit.disabled = false; } };
+  return f;
+}
+
+PAGES.settings = async (root, tab = 'account', params) => {
+  if (!ME) await loadMe();
+  const tabs = [['account', 'Account'], ['integrations', 'Integrations'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  if (!tabs.some(([t]) => t === tab)) tab = 'account';
+  root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
+  const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
+  for (const [t, label] of tabs) nav.append(h('a', {href: '#/settings/' + t, class: t === tab ? 'active' : '', text: label}));
+  root.append(nav);
+  await SETTINGS[tab](root, params);
+};
+const SETTINGS = {};
+
+SETTINGS.account = async root => {
+  const username = h('input', {value: ME.username, required: true, autocomplete: 'username', maxLength: 64});
+  const name = h('input', {value: ME.name || '', maxLength: 100, autocomplete: 'name'});
+  const profile = simpleForm([h('div', {class: 'row2'}, field('Username', username, 'Used to sign in. Letters, numbers, . _ @ -'), field('Display name (optional)', name))], 'Save profile', async () => {
+    await api('account', 'PATCH', {username: username.value.trim(), name: name.value.trim()}); toast('Profile saved'); ME = null; await loadMe(); route();
+  });
+  const cur = h('input', {type: 'password', required: true, autocomplete: 'current-password'}), nw = h('input', {type: 'password', required: true, minLength: 12, autocomplete: 'new-password'}), conf = h('input', {type: 'password', required: true, autocomplete: 'new-password'});
+  const pw = simpleForm([field('Current password', cur), h('div', {class: 'row2'}, field('New password', nw, 'At least 12 characters.'), field('Confirm new password', conf))], 'Change password', async () => {
+    if (nw.value !== conf.value) throw new Error('New passwords do not match');
+    await api('account/password', 'POST', {current: cur.value, next: nw.value}); cur.value = nw.value = conf.value = ''; toast('Password changed — other devices were signed out');
+  });
+  const grid = h('div', {class: 'grid two'}, card('Profile', h('div', {class: 'card-body'}, profile)), card('Password', h('div', {class: 'card-body'}, pw)));
+  root.append(grid);
 };
 
+SETTINGS.team = async root => {
+  const users = await api('users');
+  const list = h('ul', {class: 'list-plain'}, ...users.map(u => h('li', null,
+    h('div', {class: 'person'}, initials(u.name || u.username), two((u.name || u.username) + (u.id === ME.id ? ' (you)' : ''), '@' + u.username + ' · ' + (u.role === 'owner' ? 'Owner' : 'Team member') + ' · added ' + fmtDate(u.created_at))),
+    h('div', {class: 'actions'}, u.disabled ? h('span', {class: 'badge b-gray', text: 'Disabled'}) : null,
+      u.id === ME.id ? null : btn('Reset password', () => resetPassword(u), 'sm'),
+      u.id === ME.id ? null : btn(u.disabled ? 'Enable' : 'Disable', () => act(async () => { await api('users/' + u.id, 'PATCH', {disabled: !u.disabled}); toast(u.disabled ? 'Account enabled' : 'Account disabled'); route(); }), 'sm' + (u.disabled ? '' : ' danger')),
+      u.id === ME.id ? null : btn(u.role === 'owner' ? 'Make member' : 'Make owner', () => act(async () => { await api('users/' + u.id, 'PATCH', {role: u.role === 'owner' ? 'member' : 'owner'}); toast('Role updated'); route(); }), 'sm ghost')))));
+  root.append(card('Team members', list, btn('Add team member', addUser, 'sm primary', 'plus')));
+  const note = h('div', {class: 'note', text: 'Owners can add people, reset passwords and see the activity log. Team members can use everything else, including connecting integrations.'}); note.style.marginTop = '18px'; root.append(note);
+};
+function addUser() {
+  openDrawer('Add team member', body => {
+    const username = h('input', {required: true, maxLength: 64, autocapitalize: 'none', placeholder: 'e.g. mike'}), name = h('input', {maxLength: 100, placeholder: 'e.g. Mike Rivera'});
+    const pw = h('input', {type: 'text', required: true, minLength: 12, value: tempPassword()}), role = select([['member', 'Team member'], ['owner', 'Owner (can manage team)']], 'owner', 'Role');
+    body.append(field('Username', username, 'They sign in with this.'), field('Name (optional)', name), field('Temporary password', pw, 'Share this privately. They can change it under Settings → Account.'), field('Role', role));
+    return async () => { await api('users', 'POST', {username: username.value.trim(), name: name.value.trim(), password: pw.value, role: role.value}); toast('Team member added'); route(); };
+  }, 'Add member');
+}
+function resetPassword(u) {
+  openDrawer('Reset password for ' + u.username, body => {
+    const pw = h('input', {type: 'text', required: true, minLength: 12, value: tempPassword()});
+    body.append(h('p', {class: 'muted', text: 'They will be signed out everywhere and must use this new password.'}), field('New password', pw, 'At least 12 characters. Share it privately.'));
+    return async () => { await api('users/' + u.id, 'PATCH', {password: pw.value}); toast('Password reset'); route(); };
+  }, 'Reset password');
+}
+function tempPassword() { const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => a[b % a.length]).join(''); }
+
+SETTINGS.activity = async root => {
+  const rows = await api('audit');
+  root.append(card('Recent activity', rows.length ? h('ul', {class: 'list-plain'}, ...rows.map(r => h('li', null, two(r.action.replace(/\./g, ' › '), [r.username ? '@' + r.username : 'system', r.detail].filter(Boolean).join(' · ')), h('span', {class: 'cell-sub', text: fmtDateTime(r.created_at)})))) : emptyState('No activity yet', 'Sign-ins, account changes and integration changes appear here.')));
+};
+
+function intCard(abbr, color, name, desc, badge, ...body) {
+  return h('div', {class: 'card'}, h('div', {class: 'integration int-head'}, logo(abbr, color), h('div', {class: 'grow'}, h('div', {class: 'cell-main', text: name}), h('div', {class: 'cell-sub', text: desc})), badge), h('div', {class: 'int-body'}, ...body));
+}
+const steps = items => h('ol', {class: 'steps'}, ...items.map(x => h('li', null, ...(Array.isArray(x) ? x : [x]))));
+const ext = (href, text) => h('a', {href, text, target: '_blank', rel: 'noopener noreferrer'});
+
+SETTINGS.integrations = async (root, params) => {
+  if (params.get('qb') === 'connected') toast('QuickBooks connected');
+  if (params.get('qb_error')) toast(params.get('qb_error'), true);
+  const s = await api('integrations');
+  if (!s.encryption) root.append(h('div', {class: 'note warn', text: 'Integrations are locked: the server encryption key (APP_ENCRYPTION_KEY) is not set. Ask whoever deployed the app to set it.'}));
+  const stack = h('div', {class: 'stack'});
+
+  // Stripe
+  if (s.stripe.connected) {
+    stack.append(intCard('S', '#635bff', 'Stripe', 'Card payments on invoices. Paid invoices update automatically.', statusBadge(true, s.stripe.mode === 'live' ? 'Connected' : 'Connected · test mode'),
+      h('div', {class: 'note', text: 'Account: ' + s.stripe.account + '. On any sent invoice, use “Copy payment link” and text or email it to the client. They pay by card on a secure Stripe page and the payment is recorded here on its own.'}),
+      h('div', null, btn('Disconnect Stripe', () => { if (confirm('Disconnect Stripe? Existing payment links will stop accepting cards.')) act(async () => { await api('integrations/stripe/disconnect', 'POST', {}); toast('Stripe disconnected'); route(); }); }, 'sm danger'))));
+  } else {
+    const key = h('input', {type: 'password', placeholder: 'sk_live_…', autocomplete: 'off', spellcheck: false});
+    stack.append(intCard('S', '#635bff', 'Stripe', 'Card payments on invoices. Paid invoices update automatically.', statusBadge(false),
+      steps([[ 'Sign in to ', ext('https://dashboard.stripe.com/apikeys', 'Stripe → Developers → API keys'), '.'], 'Next to “Secret key”, click Reveal and copy it (starts with sk_live_).', 'Paste it below and click Connect. The app sets up everything else (payment confirmations) for you.']),
+      simpleForm([field('Stripe secret key', key, 'Stored encrypted. Only used to create payment pages and confirm payments.')], 'Connect Stripe', async () => { await api('integrations/stripe', 'POST', {secretKey: key.value}); toast('Stripe connected'); route(); })));
+  }
+
+  // QuickBooks
+  const qb = s.quickbooks;
+  const qbBody = [];
+  if (!qb.connected) {
+    const cid = h('input', {autocomplete: 'off', spellcheck: false, placeholder: qb.clientIdHint || ''}), sec = h('input', {type: 'password', autocomplete: 'off'}), envSel = select([['production', 'Production (real company)'], ['sandbox', 'Sandbox (testing)']], qb.environment, 'Environment');
+    qbBody.push(
+      steps([
+        ['Go to ', ext('https://developer.intuit.com/app/developer/dashboard', 'developer.intuit.com'), ' and sign in with the same Intuit login you use for QuickBooks.'],
+        'Click “Create an app” → QuickBooks Online and Payments → name it “Jobfather” → choose the Accounting scope.',
+        'Open the app → Keys & credentials → Production. (Intuit asks a short questionnaire to unlock production keys — answer that it is a private app for your own company.)',
+        ['Under Redirect URIs, add exactly this address and save:', copyRow(qb.redirectUri)],
+        'Copy the Client ID and Client Secret into the boxes below, then click Save. Then click Connect to QuickBooks.',
+      ]),
+      simpleForm([h('div', {class: 'row2'}, field('Client ID', cid), field('Client Secret', sec)), field('Environment', envSel)], qb.configured ? 'Update keys' : 'Save keys', async () => { await api('integrations/quickbooks', 'POST', {clientId: cid.value, clientSecret: sec.value, environment: envSel.value}); toast('Keys saved — now click Connect to QuickBooks'); route(); }, qb.configured ? '' : 'primary'));
+    if (qb.configured) qbBody.push(h('div', null, h('a', {class: 'btn gold', href: '/oauth/quickbooks/start'}, h('span', {text: 'Connect to QuickBooks'}))));
+  } else {
+    qbBody.push(h('div', {class: 'note', text: 'Connected to ' + (qb.company || 'your QuickBooks company') + (qb.environment === 'sandbox' ? ' (sandbox)' : '') + '. Sent invoices, their clients, and every payment are copied to QuickBooks' + (qb.autoSync ? ' automatically every 30 minutes.' : ' when you click Sync now.')}));
+    const itemSel = h('select', null, h('option', {value: '', text: 'Loading…'}));
+    api('integrations/quickbooks/items').then(items => {
+      itemSel.replaceChildren(h('option', {value: '', text: items.length ? 'Choose a product/service' : 'No service items found in QuickBooks'}), ...items.map(i => h('option', {value: i.id, text: i.name})));
+      if (qb.itemId) itemSel.value = qb.itemId;
+    }).catch(e => itemSel.replaceChildren(h('option', {value: '', text: e.message})));
+    const auto = h('input', {type: 'checkbox', checked: qb.autoSync});
+    qbBody.push(simpleForm([field('Product/service used on invoices', itemSel, 'Usually “Junk Removal” or “Services”. Create one in QuickBooks first if needed.'), h('label', {class: 'field check'}, auto, h('span', {text: 'Sync automatically every 30 minutes'}))], 'Save sync settings', async () => {
+      await api('integrations/quickbooks/options', 'POST', {itemId: itemSel.value, itemName: itemSel.selectedOptions[0]?.textContent, autoSync: auto.checked}); toast('Sync settings saved'); route();
+    }));
+    const last = qb.lastSync;
+    qbBody.push(h('div', {class: 'note', text: last ? 'Last sync ' + fmtDateTime(last.at) + ': ' + (last.error ? last.error : (last.invoices || 0) + ' invoices, ' + (last.payments || 0) + ' payments, ' + (last.customers || 0) + ' clients' + (last.errors ? ', ' + last.errors + ' errors' : '')) : 'Not synced yet.'}));
+    if (qb.errors.length) qbBody.push(h('div', {class: 'note warn'}, h('strong', {text: 'Needs attention'}), h('ul', null, ...qb.errors.map(e => h('li', {text: e.kind + ' ' + (e.kind === 'Client' ? e.label : '#' + shortId(e.label)) + ': ' + e.error})))));
+    qbBody.push(h('div', {class: 'actions'}, btn('Sync now', () => act(async () => { const r = await api('integrations/quickbooks/sync', 'POST', {}); toast('Synced ' + r.invoices + ' invoices and ' + r.payments + ' payments' + (r.errors ? ' — ' + r.errors + ' need attention' : '')); route(); }), 'primary'),
+      btn('Disconnect', () => { if (confirm('Disconnect QuickBooks? Nothing already in QuickBooks is deleted.')) act(async () => { await api('integrations/quickbooks/disconnect', 'POST', {}); toast('QuickBooks disconnected'); route(); }); }, 'danger')));
+  }
+  stack.append(intCard('QB', '#2ca01c', 'QuickBooks Online', 'Copies clients, invoices and payments into QuickBooks for accounting.', statusBadge(qb.connected, 'Connected', qb.configured ? 'Keys saved · not connected' : 'Not connected'), ...qbBody));
+
+  // Google Calendar
+  stack.append(intCard('31', '#1a73e8', 'Google Calendar', 'See scheduled jobs in Google Calendar (or Apple/Outlook).', statusBadge(true, 'Ready', ''),
+    steps([['Copy this private calendar link:', copyRow(s.calendar.url)], ['In Google Calendar on a computer, next to “Other calendars” click + → ', h('strong', {text: 'From URL'}), ', paste the link, and click Add calendar.'], 'Jobs appear with time, client and address. It also shows on phones signed in to the same Google account.']),
+    h('div', {class: 'note', text: 'Google refreshes subscribed calendars on its own schedule — usually every few hours — so new or moved jobs can take a while to appear. Changes are made here in Jobfather; the Google calendar is view-only.'}),
+    h('div', null, btn('Create a new link (stops the old one)', () => { if (confirm('Create a new calendar link? Anyone using the old link will stop seeing jobs.')) act(async () => { await api('integrations/calendar/rotate', 'POST', {}); toast('New calendar link created'); route(); }); }, 'sm'))));
+
+  // Grasshopper
+  stack.append(intCard('G', '#f47b20', 'Grasshopper', 'Business phone.', statusBadge(true, 'Click-to-call', ''),
+    h('div', {class: 'note', text: 'Grasshopper does not offer a public API, so calls and texts can’t sync into Jobfather automatically. Every phone number in the app is tappable: on a phone with the Grasshopper app installed, choose Grasshopper when asked which app to call with, and the call goes out from your business number.'})));
+
+  // Thumbtack
+  stack.append(intCard('T', '#009fd9', 'Thumbtack', 'Lead marketplace.', statusBadge(false, '', 'Not available yet'),
+    h('div', {class: 'note', text: 'Thumbtack only offers its lead API to approved software partners, so a direct connection isn’t possible yet. For now, when a Thumbtack lead comes in, add it with Create → Request (takes about 20 seconds). If Thumbtack approves a partner application later, leads can flow in automatically.'})));
+  root.append(stack);
+};
 buildNav();
+loadMe();
 addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0, 0); });
 route();

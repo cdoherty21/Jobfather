@@ -1,5 +1,5 @@
 name = "jobfather"
-main = "src/worker.js"
+main = "src/index.js"
 compatibility_date = "2026-01-01"
 workers_dev = true
 preview_urls = false
@@ -12,3 +12,5 @@ binding = "DB"
 database_name = "jobfather"
 database_id = "e3d69943-bf3f-4479-96e0-1d8f018a87cc"
 migrations_dir = "migrations"
+[triggers]
+crons = ["*/30 * * * *"]

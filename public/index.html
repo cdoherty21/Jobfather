@@ -20,7 +20,7 @@
     </div>
     <nav id="nav" aria-label="Main"></nav>
     <div class="sidebar-foot">
-      <span class="env-dot"></span><span>Development preview · test data only</span>
+      <span class="env-dot"></span><span id="foot-user">Signed in</span>
     </div>
   </aside>
   <div class="scrim" id="scrim" hidden></div>
@@ -32,7 +32,7 @@
         <div class="search-results" id="search-results" hidden></div>
       </div>
       <div class="topbar-right">
-        <a class="avatar" href="#/settings" title="Owner">GG</a>
+        <div class="user-menu"><button class="avatar" id="avatar-btn" type="button" aria-haspopup="menu" aria-label="Account menu">··</button><div class="menu" id="user-menu" role="menu" hidden></div></div>
       </div>
     </header>
     <main id="view" tabindex="-1"></main>

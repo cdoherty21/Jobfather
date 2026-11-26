@@ -1,0 +1,15 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE users(id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')), disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, password_changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL);
+CREATE INDEX sessions_user ON sessions(user_id);
+CREATE TABLE login_attempts(key TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, window_start TEXT NOT NULL);
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, action TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+ALTER TABLE customers ADD COLUMN qb_id TEXT;
+ALTER TABLE customers ADD COLUMN qb_error TEXT;
+ALTER TABLE invoices ADD COLUMN qb_id TEXT;
+ALTER TABLE invoices ADD COLUMN qb_error TEXT;
+ALTER TABLE invoices ADD COLUMN pay_token TEXT;
+ALTER TABLE payments ADD COLUMN qb_id TEXT;
+ALTER TABLE payments ADD COLUMN qb_error TEXT;
+CREATE UNIQUE INDEX invoices_pay_token ON invoices(pay_token) WHERE pay_token IS NOT NULL;
