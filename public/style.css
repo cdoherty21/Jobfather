@@ -723,3 +723,30 @@ body.crew-mode #create-btn,body.crew-mode #search{display:none}
 .batch-row span{display:flex;flex-direction:column}
 .batch-send{display:flex;gap:18px;padding-left:28px}
 @media (max-width:600px){.tip-row{grid-template-columns:repeat(3,1fr)}}
+
+/* Automations & tasks */
+.rule-list li{align-items:flex-start;gap:14px}
+.switch-wrap{padding-top:2px}
+input.switch{appearance:none;-webkit-appearance:none;width:40px;height:24px;border-radius:12px;background:#d0d5dd;position:relative;cursor:pointer;transition:background .15s;margin:0;flex:none}
+input.switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
+input.switch:checked{background:#c9a24a}
+input.switch:checked::after{left:19px}
+input.switch:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.tag-row{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.run-list details{min-width:0}
+.run-list summary{cursor:pointer;list-style:revert}
+.run-log{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--text-2);display:grid;gap:3px}
+.cond-list{display:grid;gap:8px;margin-bottom:8px}
+.cond-row{display:grid;grid-template-columns:1fr 120px 1fr auto;gap:8px;align-items:center}
+.cond-row select,.cond-row input,.action-top select{height:36px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:0 8px;background:var(--surface);min-width:0}
+.action-list{display:grid;gap:12px;margin-bottom:10px}
+.action-row{border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;background:var(--surface-2);display:grid;gap:8px}
+.action-top{display:flex;gap:8px;align-items:center}.action-top select{flex:1}
+.task-list li{align-items:flex-start;gap:12px}
+.task-list li input[type=checkbox]{width:20px;height:20px;margin-top:2px;accent-color:#c9a24a;flex:none}
+.task-list li.urgent .cell-main{color:#b42318}
+.task-list a.cell-main{text-decoration:none}
+.task-list a.cell-main:hover{text-decoration:underline}
+@media (max-width:600px){.cond-row{grid-template-columns:1fr 1fr}.cond-row input{grid-column:1/-1}}
+.rule-list li>.grow,.task-list li>.grow,.run-list li>.grow{flex:1;min-width:0}
+.rule-list li{justify-content:flex-start}

@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the invoicing & payments batch (migration 0014).
+Last updated: 2026-11-27, after the automation engine batch (migration 0015).
 
 ## Clients, requests and quotes
 
@@ -66,6 +66,13 @@ Last updated: 2026-11-27, after the invoicing & payments batch (migration 0014).
 | [Real-time notifications](https://www.getjobber.com/features/real-time-notifications/) | Notification bell: quote viewed / approved / declined / changes, deposits, hub requests | Tested & working | ✅ | ✅ | ✅ | — | Free | No push notifications to phones yet |
 | [AI receptionist](https://www.getjobber.com/features/ai-receptionist/) | Prepared, switched off | Planned | ◐ | — | ◐ | Paid AI provider (needs approval) | Paid | Off by design |
 | [Marketing / reviews / campaigns](https://www.getjobber.com/features/marketing-tools/) | Review-request and win-back text automations (consent required) | ◐ In development | ✅ | ✅ | ✅ | Twilio | Twilio per text | No email campaigns or referrals |
+
+## Automation
+
+| Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
+|---|---|---|---|---|---|---|---|---|
+| Automated follow-ups ([quotes](https://www.getjobber.com/features/quotes/#section_automated-quote-follow-ups), [invoices](https://www.getjobber.com/features/field-service-invoicing-software/#section_automated-invoice-follow-ups)) and workflows | Automation engine: 24 triggers (records + time-based sweeps), conditions, delays, business hours, owner approval, test mode, run history with step log, retries, duplicate protection; actions: notify, task, escalate, email, text, create job/invoice, send invoice, status, assign, review request, QuickBooks sync; default workflows A–J (off by default) | Tested & working | ✅ | ✅ | ✅ | Gmail for emails, Twilio for texts | Free | No "employee running late" or "payment failed" triggers yet (no data source); emails need the Gmail connection |
+| Tasks | Task list from automations and manual to-dos; crew see their own | Tested & working | ✅ | ✅ | ✅ | — | Free | No recurring tasks |
 
 ## Insight, platform and security
 

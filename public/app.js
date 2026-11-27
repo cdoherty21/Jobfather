@@ -38,6 +38,7 @@ const ICONS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   check: 'M5 12l5 5L20 7',
   chevron: 'M6 9l6 6 6-6',
+  bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
@@ -418,9 +419,9 @@ function clientPicker({allowNew = true} = {}) {
 
 /* ---------- Layout chrome ---------- */
 const NAV = [
-  ['', 'home', 'Home'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
+  ['', 'home', 'Home'], ['tasks', 'check', 'Tasks'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
   null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
-  'Operations', ['time', 'clock', 'Timesheets'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
+  'Operations', ['time', 'clock', 'Timesheets'], ['automations', 'bolt', 'Automations'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
 ];
 function buildNav() {
   const nav = $('#nav');
@@ -1353,6 +1354,7 @@ await import('/comms.js').catch(e => console.error('Communications module failed
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));
 await import('/forms.js').catch(e => console.error('Forms module failed to load', e));
+await import('/automations.js').catch(e => console.error('Automations module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

@@ -3,6 +3,7 @@ import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.j
 import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
+import {listRules,saveRule,listRuns,decideRun,automationsTick,automationsScheduled,listTasks,saveTask} from './automations.js';
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
@@ -38,6 +39,13 @@ async function integrations(env,origin){
  return {stripe,quickbooks,calendar:{url:calendar},google,encryption:!!env.APP_ENCRYPTION_KEY};
 }
 
+// After any change: customer texts (phone automations) and the automation engine.
+async function afterAll(env){
+ await afterMutation(env).catch(e=>console.error('comms',e));
+ await automationsTick(env).catch(e=>console.error('automations',e));
+}
+const background=(ctx,p)=>{if(ctx?.waitUntil)ctx.waitUntil(p);else return p;};
+
 async function route(request,env,ctx){
  const url=new URL(request.url),path=url.pathname,method=request.method,origin=url.origin;
  if(path==='/health'&&method==='GET')return json({service:'Jobfather',status:'ok'});
@@ -50,10 +58,10 @@ async function route(request,env,ctx){
   return new Response('Not found',{status:404,headers:{'Content-Type':'text/plain; charset=utf-8','X-Robots-Tag':'noindex'}});
  }
  // Public, unauthenticated routes.
- if(path==='/webhooks/stripe'&&method==='POST')return stripeWebhook(request,env);
+ if(path==='/webhooks/stripe'&&method==='POST'){const r=await stripeWebhook(request,env);await background(ctx,afterAll(env));return r;}
  if(path==='/intake/website'&&method==='POST')return websiteIntake(request,env);
  // Customer Hub: secured by the unguessable, expiring link token (and same-origin checks on form posts).
- if(path.startsWith('/hub/')&&['GET','POST'].includes(method))return hubRequest(request,env,url);
+ if(path.startsWith('/hub/')&&['GET','POST'].includes(method)){const r=await hubRequest(request,env,url);await background(ctx,afterAll(env));return r;}
  // Phone provider webhooks and media: verified by signature (or unguessable token), not by session.
  if(path.startsWith('/twilio/'))return handleWebhook(request,env,ctx);
  let m=/^\/calendar\/([A-Za-z0-9_-]+)\.ics$/.exec(path);
@@ -138,7 +146,7 @@ async function route(request,env,ctx){
   if(m[2]==='send'&&method==='POST'){
    const b=await request.json().catch(()=>({}));
    const r=await sendQuote(env,user,origin,qid,{sms:b.sms===true,email:b.email===true,message:b.message});
-   const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;
+   const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;
    return json(r);
   }
  }
@@ -164,7 +172,7 @@ async function route(request,env,ctx){
  m=/^\/api\/crew\/jobs\/([^/]+)(\/status|\/expenses)?$/.exec(path);
  if(m){const jid=decodeURIComponent(m[1]);
   if(!m[2]&&method==='GET')return json(await crewJob(env,user,jid));
-  if(m[2]==='/status'&&method==='POST'){const b=await request.json();if(b?.status==='completed'){const left=await incompleteRequired(env,jid);if(left.length)return json({error:'Finish the required checklist first: '+left.join(', ')},409);}const r=await crewJobStatus(env,user,jid,b);const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+  if(m[2]==='/status'&&method==='POST'){const b=await request.json();if(b?.status==='completed'){const left=await incompleteRequired(env,jid);if(left.length)return json({error:'Finish the required checklist first: '+left.join(', ')},409);}const r=await crewJobStatus(env,user,jid,b);const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
   if(m[2]==='/expenses'&&method==='POST')return json(await crewExpense(env,user,jid,await request.json()),201);
  }
  // Scheduling: recurring series and day routes (office and owners)
@@ -177,11 +185,24 @@ async function route(request,env,ctx){
   if(m&&!m[2]&&method==='GET')return json(await getSeries(env,m[1]));
   if(m&&m[2]&&method==='POST'){const b=await request.json().catch(()=>({}));return json(await stopSeries(env,user,m[1],{removeFuture:b.removeFuture!==false}));}
  }
+ // Automations & tasks
+ if(path.startsWith('/api/automations')&&levelOf(user)==='crew')return json({error:'Not available for crew accounts'},403);
+ if(path==='/api/automations'&&method==='GET')return json(await listRules(env));
+ if(path==='/api/automations'&&method==='POST')return json(await saveRule(env,user,null,await request.json()),201);
+ if(path==='/api/automations/runs'&&method==='GET')return json(await listRuns(env,url));
+ m=/^\/api\/automations\/runs\/([0-9a-f-]{36})\/(approve|skip|retry)$/.exec(path);
+ if(m&&method==='POST')return json(await decideRun(env,user,m[1],m[2]));
+ m=/^\/api\/automations\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveRule(env,user,m[1],await request.json()));
+ if(path==='/api/tasks'&&method==='GET')return json(await listTasks(env,user,url));
+ if(path==='/api/tasks'&&method==='POST')return json(await saveTask(env,user,null,await request.json()),201);
+ m=/^\/api\/tasks\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveTask(env,user,m[1],await request.json()));
  // Invoicing
  m=/^\/api\/invoices\/([^/]+)\/send$/.exec(path);
- if(m&&method==='POST'){const b=await request.json().catch(()=>({}));const r=await sendInvoice(env,user,origin,decodeURIComponent(m[1]),{sms:b.sms===true,email:b.email===true,message:b.message});const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+ if(m&&method==='POST'){const b=await request.json().catch(()=>({}));const r=await sendInvoice(env,user,origin,decodeURIComponent(m[1]),{sms:b.sms===true,email:b.email===true,message:b.message});const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
  if(path==='/api/billing/uninvoiced'&&method==='GET')return json(await uninvoicedJobs(env));
- if(path==='/api/billing/batch'&&method==='POST'){const r=await batchInvoice(env,user,origin,await request.json());const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+ if(path==='/api/billing/batch'&&method==='POST'){const r=await batchInvoice(env,user,origin,await request.json());const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
  m=/^\/api\/(invoice|quote)_line_items\/([^/]+)\/delete$/.exec(path);
  if(m&&method==='POST')return json(await deleteLineItem(env,m[1],decodeURIComponent(m[2])));
  // Job forms / checklists and photos
@@ -252,7 +273,7 @@ async function route(request,env,ctx){
    if(ctx?.waitUntil)ctx.waitUntil(push);else await push;
   }
   // Business changes (jobs scheduled, quotes sent, payments…) may trigger customer texts.
-  const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;
+  const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;
  }
  return res;
 }
@@ -266,5 +287,5 @@ export default {
    return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
   }
  },
- async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));ctx.waitUntil(stripeMaintenance(env).catch(e=>console.error('stripe',e)));},
+ async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));ctx.waitUntil(stripeMaintenance(env).catch(e=>console.error('stripe',e)));ctx.waitUntil(automationsScheduled(env).catch(e=>console.error('automations',e)));},
 };

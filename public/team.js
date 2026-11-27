@@ -192,7 +192,7 @@ function crewExpense(j) {
 
 // Called by app.js once the signed-in user is known.
 export function setupCrew(NAV) {
-  NAV.splice(0, NAV.length, ['', 'home', 'My jobs'], ['time', 'clock', 'My timesheet'], ['settings', 'users', 'My account']);
+  NAV.splice(0, NAV.length, ['', 'home', 'My jobs'], ['tasks', 'check', 'My tasks'], ['time', 'clock', 'My timesheet'], ['settings', 'users', 'My account']);
   PAGES[''] = crewHome;
   PAGES.jobs = (root, id) => id ? crewJobPage(root, id) : (go(''), crewHome(root));
   for (const k of ['clients', 'requests', 'quotes', 'invoices', 'payments', 'expenses', 'estimator', 'schedule']) PAGES[k] = async root => { root.append(h('div', {class: 'card'}, emptyState('Not available', 'Your account shows your assigned jobs and your time. Ask an owner if you need more access.'))); };
