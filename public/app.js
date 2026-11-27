@@ -38,6 +38,7 @@ const ICONS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   check: 'M5 12l5 5L20 7',
   chevron: 'M6 9l6 6 6-6',
+  chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   tag: 'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
@@ -420,7 +421,7 @@ function clientPicker({allowNew = true} = {}) {
 
 /* ---------- Layout chrome ---------- */
 const NAV = [
-  ['', 'home', 'Home'], ['tasks', 'check', 'Tasks'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
+  ['', 'home', 'Home'], ['tasks', 'check', 'Tasks'], ['reports', 'chart', 'Reports'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
   null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
   'Operations', ['time', 'clock', 'Timesheets'], ['automations', 'bolt', 'Automations'], ['catalog', 'tag', 'Products & services'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
 ];
@@ -1361,6 +1362,7 @@ await import('/schedule.js').catch(e => console.error('Schedule module failed to
 await import('/forms.js').catch(e => console.error('Forms module failed to load', e));
 await import('/automations.js').catch(e => console.error('Automations module failed to load', e));
 await import('/catalog.js').catch(e => console.error('Catalog module failed to load', e));
+await import('/insights.js').catch(e => console.error('Insights module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

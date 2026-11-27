@@ -32,6 +32,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Customer Hub (client links, approvals, signatures, deposits, quote sending) | `src/hub.js`, `public/hub.js` |
 | Notifications bell | `src/notify.js` |
 | Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
+| Reports, Home dashboard, daily briefing | `src/reports.js`, `public/insights.js` |
 | Catalog, packages, custom fields | `src/catalog.js`, `public/catalog.js` |
 | Automation engine (rules, runs, sweeps, defaults A–J) and tasks | `src/automations.js`, `public/automations.js` |
 | Invoice sending, batch invoicing, line-item deletes | `src/billing.js` (hub invoice page + tips in `src/hub.js`) |
@@ -92,6 +93,10 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - `catalog_items` table (services, products, packages); `/api/catalog/add-lines` adds lines (packages expand, add-ons come in optional) and recalculates the draft
   - `quote_line_items` / `invoice_line_items` keep `catalog_item_id` and `unit_cost_cents`; the invoice trigger copies them
   - `custom_fields` + `custom_values` on customer/job/quote/invoice, with a crew-visible flag for job fields
+- **Phase 9 (reports & dashboard):**
+  - `/api/insights/dashboard` (periods in the business time zone; rates only shown with 3+ data points), `/api/insights/briefing`, `/api/reports/:name` and `.csv`
+  - revenue = invoices sent; cash = payments received; tips and refunds are kept separate
+  - gross profit only counts jobs with recorded costs; net profit isn't claimed
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
@@ -103,7 +108,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 5. **Phase 6 leftovers:** saved cards / autopay, late fees, in-app refunds, invoice reminder emails (with the automation engine).
 6. **Phase 7 leftovers:** "employee running late" (needs GPS/arrival data), "payment failed" (Stripe `payment_intent.payment_failed`), email review requests with unsubscribe (Phase 10).
 7. **Phase 8 leftovers:** sales tax on quotes/invoices (with QuickBooks tax codes), custom fields on printed documents and in search, mapping catalog items to separate QuickBooks products.
-8. **Phase 9:** reports (revenue, A/R aging, profit by job and service, lead sources), intelligent dashboard and daily briefing (deterministic, no AI).
+8. **Phase 9 leftovers:** saved / emailed reports, emailing the daily briefing, sales tax report (after tax support), employee time off / availability calendar.
 9. **Phase 10:** email campaigns and review requests with consent, a referral program.
 10. **Phase 11:** junk-removal tools (load size presets, dump fees by weight, donation/recycling tracking).
 11. **Phase 12:** commercial readiness (multi-company). Billing must stay off unless the owner approves.

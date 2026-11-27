@@ -4,6 +4,7 @@ import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
 import {listRules,saveRule,listRuns,decideRun,automationsTick,automationsScheduled,listTasks,saveTask} from './automations.js';
+import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
@@ -199,6 +200,13 @@ async function route(request,env,ctx){
  if(path==='/api/tasks'&&method==='POST')return json(await saveTask(env,user,null,await request.json()),201);
  m=/^\/api\/tasks\/([0-9a-f-]{36})$/.exec(path);
  if(m&&method==='PATCH')return json(await saveTask(env,user,m[1],await request.json()));
+ // Reports & dashboard
+ if(path==='/api/insights/dashboard'&&method==='GET')return json(await dashboard(env,user,url));
+ if(path==='/api/insights/briefing'&&method==='GET')return json(await briefing(env,user,url));
+ if(path==='/api/insights/goals'&&method==='POST')return json(await saveGoals(env,user,await request.json()));
+ if(path==='/api/reports'&&method==='GET')return json(REPORTS);
+ m=/^\/api\/reports\/([a-z]+)(\.csv)?$/.exec(path);
+ if(m&&method==='GET')return m[2]?reportCsv(env,user,m[1],url):json(await runReport(env,user,m[1],url));
  // Catalog & custom fields
  if(path==='/api/catalog'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await listCatalog(env,url));}
  if(path==='/api/catalog'&&method==='POST')return json(await saveCatalogItem(env,user,null,await request.json()),201);

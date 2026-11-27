@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the catalog & custom fields batch (migration 0016).
+Last updated: 2026-11-27, after the reports & dashboard batch (no new migration).
 
 ## Clients, requests and quotes
 
@@ -80,8 +80,8 @@ Last updated: 2026-11-27, after the catalog & custom fields batch (migration 001
 
 | Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
 |---|---|---|---|---|---|---|---|---|
-| [Dashboard](https://www.getjobber.com/features/dashboard/) | Home: today's visits, KPIs, workflow counts | ◐ In development | ✅ | ✅ | ✅ | — | Free | Not the "intelligent" briefing yet (phase 9) |
-| [Reporting](https://www.getjobber.com/features/field-service-reporting/) | Phone usage & cost report | ◐ In development | ◐ | ◐ | ◐ | — | Free | No financial reports yet (phase 9) |
+| [Dashboard](https://www.getjobber.com/features/dashboard/) | Home command center: revenue invoiced vs collected (today/week/month/year with comparisons), monthly goal + projection, outstanding/overdue, quote acceptance, average job, lead conversion, completion rate, gross profit (flagged incomplete), Action required list, daily briefing, team today, recent activity; sections can be hidden | Tested & working | ✅ | ✅ | ✅ | — | Free | Customization is saved per device; briefing isn't emailed yet |
+| [Reporting](https://www.getjobber.com/features/field-service-reporting/) | 14 reports: revenue vs cash, job profitability, sales by service / client / employee, lead sources, quote & request conversion, A/R aging, payments & estimated card fees, expenses, labor & utilization, retention & lifetime value, recurring revenue; date presets, custom ranges, CSV export; phone usage report | Tested & working | ✅ | ✅ | ✅ | — | Free | No saved or emailed reports yet; net profit needs QuickBooks (overhead isn't tracked here); sales tax report waits for tax support |
 | Two-step sign-in | Authenticator app codes, recovery codes, owner reset | Tested & working | ✅ | ✅ | ✅ | — | Free | |
 | Backups | Owner JSON export (no secrets) + D1 Time Travel (7 days on free plan) | Tested & working | ✅ | ✅ | ✅ | — | Free | See docs/BACKUPS.md |
 | Installable mobile app (PWA) | Home-screen app with offline shell | Tested & working | ✅ | ✅ | ✅ | — | Free | No background push |
