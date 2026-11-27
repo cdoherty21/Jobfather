@@ -37,6 +37,8 @@ Submissions from the **Get A Quote** form on garbagegladiators.org land in **Req
 - **Owner:** everything.
 To assign people, open a job and use **Crew → Assign crew**; they get a notification. Everyone clocks in and out under **Timesheets** or on the job. Owners and office staff approve the week and click **Export CSV** for payroll. Set hourly rates (Settings → Team → Edit) to see labor cost on each job.
 
+**Checklists & photos:** under **Settings → Checklists**, click **Add our junk-removal checklist** (walkthrough, hazards, load size, before/after photos, clean-up, sign-off) and edit it to fit how you work. Tick "Must be finished before a job can be marked complete" to make sure it's always done. On every job (and in the crew app) use **Photos → Before / After** to take pictures; they're shrunk automatically.
+
 **Backups:** owners can download everything under **Settings → Activity → Download backup**. Do this once a month.
 
 **Printing:** on any quote or invoice, click **Print / PDF**, then choose **Save as PDF** and attach the file to your email or text. These documents carry only the Garbage Gladiators logo and the details from **Settings → Company** (phone, email, website, terms). Customers never see Jobfather.

@@ -689,3 +689,25 @@ body.crew-mode #create-btn,body.crew-mode #search{display:none}
 .map-pin.shop span{background:#c9a24a;color:#141414;border-color:#141414}
 @media (max-width:1100px){.sched-grid{grid-template-columns:1fr}}
 @media (max-width:700px){.route-map{height:320px}}
+
+/* Checklists & photos */
+.photo-groups{display:grid;gap:14px}
+.photo-kind{font-weight:600;text-transform:uppercase;letter-spacing:.5px;font-size:11.5px;margin-bottom:6px}
+.photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.photo{margin:0;position:relative}
+.photo img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;border:1px solid var(--border);display:block;background:var(--surface-2)}
+.photo figcaption{margin-top:4px;font-size:11.5px}
+.photo-del{position:absolute;top:6px;right:6px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(20,20,20,.7);color:#fff;display:grid;place-items:center;cursor:pointer}
+.photo-del .i{width:14px;height:14px}
+.yesno{display:flex;gap:18px}
+.yesno label{display:flex;align-items:center;gap:6px;font-weight:500}
+.yesno input{width:20px;height:20px;accent-color:#c9a24a}
+.form-q{margin-top:4px}
+.photo-q{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.q-title{margin:16px 0 6px;font-size:14px}
+.q-rows{display:grid;gap:10px;margin-bottom:10px}
+.q-row{display:grid;grid-template-columns:1fr 170px auto auto;gap:8px;align-items:center;padding:10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2)}
+.q-row input:not([type=checkbox]),.q-row select{height:36px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:0 8px;background:var(--surface);min-width:0}
+.q-row>input[placeholder^="Choices"]{grid-column:1/-1}
+.q-row .check{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+@media (max-width:600px){.q-row{grid-template-columns:1fr auto}.q-row select{grid-column:1/-1;grid-row:2}}

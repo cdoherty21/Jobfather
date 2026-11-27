@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the scheduling & dispatch batch (migration 0012).
+Last updated: 2026-11-27, after the job forms & photos batch (migration 0013).
 
 ## Clients, requests and quotes
 
@@ -39,7 +39,8 @@ Last updated: 2026-11-27, after the scheduling & dispatch batch (migration 0012)
 |---|---|---|---|---|---|---|---|---|
 | [Jobs](https://www.getjobber.com/features/jobs/) | Jobs from approved quotes, statuses, all-day / multi-day, expenses, profit; recurring series (weekly / every 2 weeks / monthly) that create visits ~8 weeks ahead, each invoiceable at the per-visit quote price | Tested & working | ✅ | ✅ | ✅ | — | Free | A visit is a separate job (no multi-visit job container); no custom recurrence like "2nd Tuesday" |
 | [Scheduling](https://www.getjobber.com/features/scheduling/) | Week calendar with drag-and-drop (with undo), unscheduled tray, crew filter, day view with map, suggested driving order from the shop and one-tap Google Maps multi-stop route; crew notified when their job moves; Google Calendar push, ICS link | Tested & working | ✅ | ✅ | ✅ | Business address in Settings → Company | Free (OpenStreetMap tiles, Photon geocoding) | Drag-and-drop on computers (phones use Edit); route order uses straight-line distance, not live traffic; Google Maps link holds up to 9 stops |
-| [Work orders / forms](https://www.getjobber.com/features/work-order-management-software/) | — | Planned | — | — | — | Phase 5 | Free | |
+| [Work orders / forms](https://www.getjobber.com/features/work-order-management-software/) | Checklist builder (checkbox, yes/no, text, number, pick-one, photo-required), one-click junk-removal starter checklist, auto-add to every job, "required before complete" enforced on the server, filled in by crew on phones, answers frozen per job | Tested & working | ✅ | ✅ | ✅ | — | Free | No signature field or conditional questions yet |
+| Job photos (part of work orders) | Before / after / other photos, resized on the phone (~250 KB), private to the job's team, count toward photo questions | Tested & working | ✅ | ✅ | ✅ | — | Free in the database (~2,000 photos); switches to R2 automatically if a bucket is bound | No photo markup; not yet shown to clients in the hub |
 | [Team management](https://www.getjobber.com/features/team-management/) | Owner / Office / Crew access (enforced on the server), job assignments with notifications, crew field view without prices, hourly rates, activity log | Tested & working | ✅ | ✅ | ✅ | — | Free | Three fixed levels (no custom permission sets yet); no GPS |
 | [Automatic time tracking](https://www.getjobber.com/features/automatic-time-tracking-software/) | Clock in/out (per job or general), switch job, manual corrections, approvals, CSV export, labor hours and cost per job | Tested & working | ✅ | ✅ | ✅ | — | Free | Manual clock (no automatic GPS-based start/stop); no payroll export formats beyond CSV |
 | On-my-way texts ([Jobs](https://www.getjobber.com/features/jobs/)) | "On my way" button and automation | Implemented, unverified | ✅ | ✅ | ✅ | Twilio | Twilio per text | |

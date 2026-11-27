@@ -746,8 +746,8 @@ function sendQuoteDrawer(q) {
     const msg = h('textarea', {maxLength: 1000, value: q.message || '', placeholder: 'Optional note, e.g. “Thanks for having us out today!”'});
     const why = (ready, reason, has, what) => !has ? 'No ' + what + ' on file for this client.' : ready ? null : reason;
     body.append(h('p', {class: 'muted', text: 'The client gets a secure link to their client hub (Garbage Gladiators branding). They can choose add-ons, sign to approve' + (q.deposit_cents ? ', pay the ' + money(q.deposit_cents) + ' deposit' : '') + ' or ask for changes. You’ll get a notification when they respond.'}),
-      h('label', {class: 'field check'}, sms, h('span', {text: 'Text it to ' + (c.phone || 'the client')})), why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number') ? h('div', {class: 'hint', text: why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number')}) : null,
-      h('label', {class: 'field check'}, mail, h('span', {text: 'Email it to ' + (c.email || 'the client') + (opts.email.from ? ' from ' + opts.email.from : '')})), why(opts.email.ready, opts.email.reason, !!c.email, 'email address') ? h('div', {class: 'hint', text: why(opts.email.ready, opts.email.reason, !!c.email, 'email address')}) : null,
+      h('label', {class: 'field check'}, sms, h('span', {text: 'Text it to ' + (c.phone || 'the client')})), why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number') ? h('div', {class: 'hint', text: why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number')}) : '',
+      h('label', {class: 'field check'}, mail, h('span', {text: 'Email it to ' + (c.email || 'the client') + (opts.email.from ? ' from ' + opts.email.from : '')})), why(opts.email.ready, opts.email.reason, !!c.email, 'email address') ? h('div', {class: 'hint', text: why(opts.email.ready, opts.email.reason, !!c.email, 'email address')}) : '',
       field('Message (optional)', msg),
       h('div', {class: 'note', text: 'Leave both boxes unticked to just get the link and send it yourself (for example from your own phone).'}));
     return async () => {
@@ -820,6 +820,7 @@ async function jobDetail(root, id) {
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFTeam) await window.JFTeam.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFSchedule) await window.JFSchedule.seriesCard(j, side).catch(e => console.error(e));
+  if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
 }
 
 PAGES.invoices = async (root, id, params) => {
@@ -1020,7 +1021,7 @@ function simpleForm(fields, submitLabel, onSubmit, cls = 'primary') {
 PAGES.settings = async (root, tab = 'account', params) => {
   if (!ME) await loadMe();
   const crew = ME?.role !== 'owner' && ME?.access === 'crew';
-  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
   if (!tabs.some(([t]) => t === tab)) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
@@ -1305,6 +1306,7 @@ window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select,
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));
+await import('/forms.js').catch(e => console.error('Forms module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

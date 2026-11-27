@@ -179,6 +179,7 @@ async function crewJobPage(root, id) {
   const side = h('div', {class: 'stack'}, await clockCard(() => route(), j.status !== 'completed' ? j : null),
     card('Dump tickets & costs', h('div', {class: 'card-body'}, h('p', {class: 'cell-sub', text: 'Log dump fees (with weight), fuel or supplies for this job.'})), btn('Add cost', () => crewExpense(j), 'sm', 'plus')));
   root.append(h('div', {class: 'grid detail'}, main, side));
+  if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
 }
 function crewExpense(j) {
   openDrawer('Add cost', body => {

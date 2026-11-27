@@ -1,8 +1,8 @@
 // Jobfather service worker: keeps the app shell (HTML, CSS, JS, icons) on the device so the app opens
 // without a blank screen on a weak connection. Data is never cached: /api and every other dynamic
 // route always go straight to the network.
-const VERSION = 'jf-shell-v7';
-const SHELL = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/style.css', '/login', '/login.js', '/manifest.webmanifest', '/mark.webp', '/logo.webp', '/icon-192.png', '/apple-touch-icon.png', '/favicon.ico'];
+const VERSION = 'jf-shell-v8';
+const SHELL = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/forms.js', '/style.css', '/login', '/login.js', '/manifest.webmanifest', '/mark.webp', '/logo.webp', '/icon-192.png', '/apple-touch-icon.png', '/favicon.ico'];
 const NEVER = /^\/(api|intake|webhooks|pay|print|oauth|calendar|twilio|hub)(\/|$)/;
 const NETWORK_TIMEOUT = 3000;
 
@@ -51,7 +51,7 @@ async function staleWhileRevalidate(request) {
 
 // The app asks "is there a newer version?" when it returns to the foreground. Compare the live app files with
 // the saved copies; refresh the saved copies and answer whether anything changed.
-const WATCH = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/style.css'];
+const WATCH = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/forms.js', '/style.css'];
 self.addEventListener('message', event => {
   if (event.data?.type !== 'check-update' || !event.ports?.[0]) return;
   event.waitUntil((async () => {

@@ -3,6 +3,7 @@ import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.j
 import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
+import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
 import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense} from './team.js';
 import {dataApi,headers} from './worker.js';
@@ -162,7 +163,7 @@ async function route(request,env,ctx){
  m=/^\/api\/crew\/jobs\/([^/]+)(\/status|\/expenses)?$/.exec(path);
  if(m){const jid=decodeURIComponent(m[1]);
   if(!m[2]&&method==='GET')return json(await crewJob(env,user,jid));
-  if(m[2]==='/status'&&method==='POST'){const r=await crewJobStatus(env,user,jid,await request.json());const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+  if(m[2]==='/status'&&method==='POST'){const b=await request.json();if(b?.status==='completed'){const left=await incompleteRequired(env,jid);if(left.length)return json({error:'Finish the required checklist first: '+left.join(', ')},409);}const r=await crewJobStatus(env,user,jid,b);const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
   if(m[2]==='/expenses'&&method==='POST')return json(await crewExpense(env,user,jid,await request.json()),201);
  }
  // Scheduling: recurring series and day routes (office and owners)
@@ -174,6 +175,31 @@ async function route(request,env,ctx){
   m=/^\/api\/series\/([0-9a-f-]{36})(\/stop)?$/.exec(path);
   if(m&&!m[2]&&method==='GET')return json(await getSeries(env,m[1]));
   if(m&&m[2]&&method==='POST'){const b=await request.json().catch(()=>({}));return json(await stopSeries(env,user,m[1],{removeFuture:b.removeFuture!==false}));}
+ }
+ // Job forms / checklists and photos
+ if(path==='/api/forms/templates'&&method==='GET')return json(await listTemplates(env));
+ if(path==='/api/forms/templates'&&method==='POST')return json(await saveTemplate(env,user,null,await request.json()),201);
+ if(path==='/api/forms/templates/starter'&&method==='POST')return json(await saveTemplate(env,user,null,STARTER),201);
+ m=/^\/api\/forms\/templates\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveTemplate(env,user,m[1],await request.json()));
+ m=/^\/api\/jobs\/([^/]+)\/(forms|photos)$/.exec(path);
+ if(m){const jid=decodeURIComponent(m[1]);
+  if(m[2]==='forms'&&method==='GET')return json(await jobForms(env,user,jid));
+  if(m[2]==='forms'&&method==='POST')return json(await attachForm(env,user,jid,await request.json()),201);
+  if(m[2]==='photos'&&method==='GET')return json(await listPhotos(env,user,jid));
+  if(m[2]==='photos'&&method==='POST')return json(await addPhoto(env,user,jid,await request.json()),201);
+ }
+ m=/^\/api\/job-forms\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveForm(env,user,m[1],await request.json()));
+ m=/^\/api\/photos\/([0-9a-f-]{36})(\/delete)?$/.exec(path);
+ if(m&&!m[2]&&method==='GET')return photoFile(env,user,m[1]);
+ if(m&&m[2]&&method==='POST'){await deletePhoto(env,user,m[1]);return json({ok:true});}
+ if(path==='/api/storage'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await storageUsage(env));}
+ // Required checklists must be finished before a job is marked complete.
+ const done=/^\/api\/jobs\/([^/]+)$/.exec(path);
+ if(done&&method==='PATCH'){
+  const b=await request.clone().json().catch(()=>({}));
+  if(b?.status==='completed'){const left=await incompleteRequired(env,decodeURIComponent(done[1]));if(left.length)return json({error:'Finish the required checklist first: '+left.join(', ')},409);}
  }
  if(path.startsWith('/api/comms/'))return commsApi(request,env,ctx,user,url,origin);
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});

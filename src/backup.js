@@ -12,7 +12,8 @@ export async function exportData(env,user){
  const tables=(await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()).results.map(r=>r.name).filter(n=>!SKIP.has(n));
  const out={format:'jobfather-export',version:1,exportedAt:new Date().toISOString(),tables:{}};
  for(const t of tables){
-  const cols=t==='users'?USER_COLUMNS:'*';
+  // Photo files are left out (they'd make the file huge); their details are kept.
+  const cols=t==='users'?USER_COLUMNS:t==='job_photos'?'id,job_id,kind,caption,content_type,size,width,height,storage,uploaded_by,created_at':'*';
   out.tables[t]=(await env.DB.prepare(`SELECT ${cols} FROM "${t.replace(/"/g,'')}" LIMIT 100000`).all()).results;
  }
  const settings=(await env.DB.prepare(`SELECT key,value FROM settings WHERE key IN (${SAFE_SETTINGS.map(()=>'?').join(',')})`).bind(...SAFE_SETTINGS).all()).results;
