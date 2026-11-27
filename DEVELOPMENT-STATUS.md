@@ -4,8 +4,8 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 
 ## Where things run
 - **Live app:** https://jobfather.doherty-connor30.workers.dev (Cloudflare Workers, free plan)
-- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0011.
-- **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync and phone/text jobs, in that order.
+- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0012.
+- **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync, phone/text jobs, then recurring-visit generation.
 - **Repo:** `main` is what's deployed.
 
 ## How to work on it
@@ -32,6 +32,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Customer Hub (client links, approvals, signatures, deposits, quote sending) | `src/hub.js`, `public/hub.js` |
 | Notifications bell | `src/notify.js` |
 | Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
+| Recurring series, day routes, reschedule notices | `src/schedule.js`, `public/schedule.js` (Leaflet in `public/leaflet.*`) |
 | Email (Gmail send-only) | `src/email.js` |
 | Stripe | `src/stripe.js` |
 | QuickBooks | `src/quickbooks.js` |
@@ -59,17 +60,18 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - crew field view: assigned jobs, directions, call client, start/complete, log dump tickets, no prices
   - timesheets: clock in/out, switch job, manual entries, overlap checks, approval, CSV export with formula escaping
   - hourly rates and labor cost (owner only)
+- **Phase 4 (scheduling & dispatch):**
+  - drag-and-drop week calendar with undo, unscheduled tray, crew filter
+  - day view with map (OpenStreetMap), suggested order (nearest neighbour + 2-opt), Google Maps multi-stop link
+  - recurring series that create visits about 8 weeks ahead (cron extends them), with no per-visit "booked" text
+  - crew notified when their job moves
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
    - keep splitting `public/app.js` into modules (`public/team.js` is the pattern: import shared helpers from `window.JF`)
    - custom fields and multi-tenant preparation in the database
 2. **Phase 3 leftovers:** custom permission sets, optional GPS clock-in location (needs consent).
-3. **Phase 4:** scheduling and dispatch:
-   - visits and recurring jobs
-   - drag-and-drop calendar
-   - map and route order
-   - assignments with notifications
+3. **Phase 4 leftovers:** custom recurrence rules, a time-grid day view with drag to change time, live-traffic routing (would need a paid maps API, so not without approval).
 4. **Phase 5:** job forms and checklists, before/after photos (needs storage: R2 is free up to 10 GB).
 5. **Phase 6:**
    - invoice line items

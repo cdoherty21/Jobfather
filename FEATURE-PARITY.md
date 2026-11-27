@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the team & timesheets batch (migration 0011).
+Last updated: 2026-11-27, after the scheduling & dispatch batch (migration 0012).
 
 ## Clients, requests and quotes
 
@@ -37,8 +37,8 @@ Last updated: 2026-11-27, after the team & timesheets batch (migration 0011).
 
 | Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
 |---|---|---|---|---|---|---|---|---|
-| [Jobs](https://www.getjobber.com/features/jobs/) | Jobs from approved quotes, statuses, all-day / multi-day, expenses, profit | Tested & working | ✅ | ✅ | ✅ | — | Free | No visits / recurring jobs yet (phase 4) |
-| [Scheduling](https://www.getjobber.com/features/scheduling/) | Week calendar, Google Calendar push, ICS subscribe link | Tested & working | ✅ | ✅ | ✅ | Google OAuth (optional) | Free | No drag-and-drop dispatch, map or routing yet |
+| [Jobs](https://www.getjobber.com/features/jobs/) | Jobs from approved quotes, statuses, all-day / multi-day, expenses, profit; recurring series (weekly / every 2 weeks / monthly) that create visits ~8 weeks ahead, each invoiceable at the per-visit quote price | Tested & working | ✅ | ✅ | ✅ | — | Free | A visit is a separate job (no multi-visit job container); no custom recurrence like "2nd Tuesday" |
+| [Scheduling](https://www.getjobber.com/features/scheduling/) | Week calendar with drag-and-drop (with undo), unscheduled tray, crew filter, day view with map, suggested driving order from the shop and one-tap Google Maps multi-stop route; crew notified when their job moves; Google Calendar push, ICS link | Tested & working | ✅ | ✅ | ✅ | Business address in Settings → Company | Free (OpenStreetMap tiles, Photon geocoding) | Drag-and-drop on computers (phones use Edit); route order uses straight-line distance, not live traffic; Google Maps link holds up to 9 stops |
 | [Work orders / forms](https://www.getjobber.com/features/work-order-management-software/) | — | Planned | — | — | — | Phase 5 | Free | |
 | [Team management](https://www.getjobber.com/features/team-management/) | Owner / Office / Crew access (enforced on the server), job assignments with notifications, crew field view without prices, hourly rates, activity log | Tested & working | ✅ | ✅ | ✅ | — | Free | Three fixed levels (no custom permission sets yet); no GPS |
 | [Automatic time tracking](https://www.getjobber.com/features/automatic-time-tracking-software/) | Clock in/out (per job or general), switch job, manual corrections, approvals, CSV export, labor hours and cost per job | Tested & working | ✅ | ✅ | ✅ | — | Free | Manual clock (no automatic GPS-based start/stop); no payroll export formats beyond CSV |

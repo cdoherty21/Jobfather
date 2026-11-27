@@ -139,6 +139,8 @@ async function handle(env,cfg,key,ev){
  if(key.startsWith('appointment_')||key==='job_completed'){
   const x=await jobCtx(env,cfg,ev.entity_id);if(!x)return;
   if(key!=='job_completed'&&(!x.job.scheduled_start||['cancelled','completed'].includes(x.job.status)))return;
+  // Recurring visits are created weeks ahead; the client already agreed to the series, so no per-visit "booked" text.
+  if(key==='appointment_confirmation'&&x.job.series_id)return;
   return queue(env,key,{customer:x.customer,ctx:x.ctx,dedupeKey:key+':'+x.job.id+':'+(key==='job_completed'?'':x.job.scheduled_start),at});
  }
  if(key==='quote_delivery'||key==='quote_approved'){

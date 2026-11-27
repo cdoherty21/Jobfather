@@ -819,6 +819,7 @@ async function jobDetail(root, id) {
     card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(j.customer_id, j.customer_name)]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFTeam) await window.JFTeam.jobCards(j, main, side).catch(e => console.error(e));
+  if (window.JFSchedule) await window.JFSchedule.seriesCard(j, side).catch(e => console.error(e));
 }
 
 PAGES.invoices = async (root, id, params) => {
@@ -1303,6 +1304,7 @@ SETTINGS.integrations = async (root, params) => {
 window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe()};
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
+await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

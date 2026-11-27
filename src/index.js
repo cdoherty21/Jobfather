@@ -3,6 +3,7 @@ import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.j
 import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
+import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
 import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense} from './team.js';
 import {dataApi,headers} from './worker.js';
 import {audit,currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
@@ -15,7 +16,7 @@ import {handleWebhook,commsApi,commsScheduled,afterMutation} from './comms/route
 import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from './documents.js';
 
 // Twilio's browser calling SDK (served from /vendor) talks to Twilio over secure websockets and plays ringtones.
-const CSP="default-src 'self'; connect-src 'self' https://*.twilio.com wss://*.twilio.com; media-src 'self' blob: https://sdk.twilio.com https://media.twiliocdn.com; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP="default-src 'self'; connect-src 'self' https://*.twilio.com wss://*.twilio.com; media-src 'self' blob: https://sdk.twilio.com https://media.twiliocdn.com; img-src 'self' data: blob: https://tile.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const json=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
 const PUBLIC_ASSETS=new Set(['/hub.js','/login','/login.html','/login.js','/style.css','/logo.webp','/mark.webp','/icon.png','/apple-touch-icon.png','/favicon.ico','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico','/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/icon-maskable-512.png']);
 const CUSTOMER_ASSETS=new Set(['/hub.js','/style.css','/gg-logo.png','/gg-touch-icon.png','/gg-favicon.ico']);
@@ -164,6 +165,16 @@ async function route(request,env,ctx){
   if(m[2]==='/status'&&method==='POST'){const r=await crewJobStatus(env,user,jid,await request.json());const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
   if(m[2]==='/expenses'&&method==='POST')return json(await crewExpense(env,user,jid,await request.json()),201);
  }
+ // Scheduling: recurring series and day routes (office and owners)
+ if(path.startsWith('/api/series')||path==='/api/schedule/route'){
+  if(levelOf(user)==='crew')return json({error:'Not available for crew accounts'},403);
+  if(path==='/api/schedule/route'&&method==='GET')return json(await dayRoute(env,user,url));
+  if(path==='/api/series'&&method==='GET')return json(await listSeries(env,url));
+  if(path==='/api/series'&&method==='POST')return json(await createSeries(env,user,await request.json()),201);
+  m=/^\/api\/series\/([0-9a-f-]{36})(\/stop)?$/.exec(path);
+  if(m&&!m[2]&&method==='GET')return json(await getSeries(env,m[1]));
+  if(m&&m[2]&&method==='POST'){const b=await request.json().catch(()=>({}));return json(await stopSeries(env,user,m[1],{removeFuture:b.removeFuture!==false}));}
+ }
  if(path.startsWith('/api/comms/'))return commsApi(request,env,ctx,user,url,origin);
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});
  if(path==='/api/integrations/website'&&method==='GET')return json(await intakeStatus(env,origin));
@@ -190,6 +201,9 @@ async function route(request,env,ctx){
  m=/^\/api\/invoices\/([^/]+)\/pay-link$/.exec(path);
  if(m&&method==='POST')return json(await payLink(env,origin,decodeURIComponent(m[1])));
  const copy=path==='/api/workflows/record-payment'&&method==='POST'?request.clone():null;
+ // Remember a job's time before an edit so assigned crew can be told if it moves.
+ const jm=method==='PATCH'?/^\/api\/jobs\/([^/]+)$/.exec(path):null;
+ const jobBefore=jm?await env.DB.prepare('SELECT scheduled_start FROM jobs WHERE id=?').bind(decodeURIComponent(jm[1])).first():null;
  const res=await dataApi(request,env,url);
  // Keep Stripe links in step with the invoice balance.
  if(res.ok&&(method==='POST'||method==='PATCH')){
@@ -197,6 +211,7 @@ async function route(request,env,ctx){
   if(path==='/api/workflows/record-payment')invoiceId=(await copy.json().catch(()=>({}))).id;
   else{const im=/^\/api\/invoices\/([^/]+)$/.exec(path);if(im&&method==='PATCH')invoiceId=decodeURIComponent(im[1]);}
   if(typeof invoiceId==='string')await retirePayLink(env,invoiceId).catch(()=>{});
+  if(jobBefore)await notifyReschedule(env,user,decodeURIComponent(jm[1]),jobBefore.scheduled_start).catch(e=>console.error('notify',e));
   // New or changed jobs go to Google Calendar straight away; anything missed is retried by the cron sync.
   if(/^\/api\/(jobs|customers|properties)(\/|$)/.test(path)){
    const push=googleSync(env,origin,{limit:10}).catch(e=>console.error('google sync',e));
@@ -217,5 +232,5 @@ export default {
    return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
   }
  },
- async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));},
+ async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));},
 };

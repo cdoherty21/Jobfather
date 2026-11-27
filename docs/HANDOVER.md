@@ -43,6 +43,11 @@ To assign people, open a job and use **Crew → Assign crew**; they get a notifi
 
 **New client while creating a job, quote or request:** in the Client list choose **+ Add new client**. You get the same fields as the Clients page; the address becomes the job's property.
 
+**Schedule page:**
+- **Week:** drag a job onto another day to move it (an Undo button appears). Drag jobs from the **Unscheduled** list onto a day to book them. Use the Everyone menu to see one person's jobs.
+- **Day & route:** shows the day's stops on a map in a suggested driving order, starting and ending at the shop. **Open route in Google Maps** gives turn-by-turn directions. Add the business address under Settings → Company first.
+- **Recurring work** (regular commercial pickups): open the job → **Make recurring**. Visits are added about 8 weeks ahead automatically. **Stop repeating** cancels the upcoming ones.
+
 **Scheduling:** set a start and end date with times, or tick **All day** (like Google Calendar). Moving the start moves the end with it. On the Schedule page, the **+** on each day starts a new job on that day.
 
 **Quick quote:** in **Job costing**, enter crew, hours and weight, click **Calculate price**, then **Create quote from this price**. Pick or type the client and the quote is ready to print.
