@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the automation engine batch (migration 0015).
+Last updated: 2026-11-27, after the catalog & custom fields batch (migration 0016).
 
 ## Clients, requests and quotes
 
@@ -30,7 +30,9 @@ Last updated: 2026-11-27, after the automation engine batch (migration 0015).
 | Quote deposits (part of quote approvals) | Deposit amount per quote, paid through Stripe Checkout on approval, confirmed only by signed webhook, applied to the invoice automatically | Implemented, unverified | ✅ | ✅ | ✅ | Stripe connected | Stripe fees only (2.9% + 30¢) | Fixed amount only (no percentage yet) |
 | Quote revisions / view tracking | Version history, snapshot of each sent version, first-view tracking and notification | Exceeds Jobber | ✅ | ✅ | ✅ | — | Free | |
 | [Automated quote follow-ups](https://www.getjobber.com/features/quotes/#section_automated-quote-follow-ups) | "Quote follow-up" text automation (off by default) | Implemented, unverified | ✅ | ✅ | ✅ | Twilio + A2P approval | Twilio per text | Text only; email follow-ups not yet |
-| [Markups](https://www.getjobber.com/features/quotes/#section_markups) | Job costing calculator recommends a price from labor, disposal and margin | Tested & working | ✅ | ✅ | ✅ | — | Free | Not per line item |
+| [Markups](https://www.getjobber.com/features/quotes/#section_markups) | Catalog items: set price from cost + markup %, margin shown; quotes show catalog cost of chosen items and can use it as the estimated cost; job costing calculator | Tested & working | ✅ | ✅ | ✅ | — | Free | |
+| Products & services catalog | Services, products and packages with categories, units, price, internal cost, margin/markup, taxable flag, add-on flag (comes in optional), active/inactive, picture; pick into quotes and invoices; lines remember catalog item and cost | Tested & working | ✅ | ✅ | ✅ | — | Free | Sales tax not yet calculated on quotes/invoices (flag recorded only); no online booking yet |
+| Custom fields | Text / number / date / pick-one / yes-no fields on clients, jobs, quotes and invoices; job fields can be shown to crew | Tested & working | ✅ | ✅ | ✅ | — | Free | Not yet searchable or on printed documents |
 | [Consumer financing](https://www.getjobber.com/features/quotes/#section_consumer-financing) | — | Missing | — | — | — | A financing partner (paid) | — | Not planned without approval |
 
 ## Jobs, scheduling and team

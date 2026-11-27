@@ -4,6 +4,7 @@ import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
 import {listRules,saveRule,listRuns,decideRun,automationsTick,automationsScheduled,listTasks,saveTask} from './automations.js';
+import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
@@ -198,6 +199,23 @@ async function route(request,env,ctx){
  if(path==='/api/tasks'&&method==='POST')return json(await saveTask(env,user,null,await request.json()),201);
  m=/^\/api\/tasks\/([0-9a-f-]{36})$/.exec(path);
  if(m&&method==='PATCH')return json(await saveTask(env,user,m[1],await request.json()));
+ // Catalog & custom fields
+ if(path==='/api/catalog'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await listCatalog(env,url));}
+ if(path==='/api/catalog'&&method==='POST')return json(await saveCatalogItem(env,user,null,await request.json()),201);
+ if(path==='/api/catalog/add-lines'&&method==='POST')return json(await addCatalogLines(env,user,await request.json()));
+ m=/^\/api\/catalog\/([0-9a-f-]{36})(\/image)?$/.exec(path);
+ if(m&&!m[2]&&method==='PATCH')return json(await saveCatalogItem(env,user,m[1],await request.json()));
+ if(m&&m[2]&&method==='POST')return json(await setCatalogImage(env,user,m[1],await request.json()));
+ if(m&&m[2]&&method==='GET')return catalogImage(env,m[1]);
+ m=/^\/api\/quotes\/([^/]+)\/catalog-cost$/.exec(path);
+ if(m&&method==='GET')return json(await quoteCatalogCost(env,decodeURIComponent(m[1])));
+ if(path==='/api/custom-fields'&&method==='GET')return json(await listFields(env,user,url.searchParams.get('entity')));
+ if(path==='/api/custom-fields'&&method==='POST')return json(await saveField(env,user,null,await request.json()),201);
+ m=/^\/api\/custom-fields\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveField(env,user,m[1],await request.json()));
+ m=/^\/api\/custom-values\/(customer|job|quote|invoice)\/([^/]+)$/.exec(path);
+ if(m&&method==='GET')return json(await getValues(env,user,m[1],decodeURIComponent(m[2])));
+ if(m&&method==='POST')return json(await setValues(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
  // Invoicing
  m=/^\/api\/invoices\/([^/]+)\/send$/.exec(path);
  if(m&&method==='POST'){const b=await request.json().catch(()=>({}));const r=await sendInvoice(env,user,origin,decodeURIComponent(m[1]),{sms:b.sms===true,email:b.email===true,message:b.message});const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}

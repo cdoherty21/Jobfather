@@ -4,7 +4,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 
 ## Where things run
 - **Live app:** https://jobfather.doherty-connor30.workers.dev (Cloudflare Workers, free plan)
-- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0015.
+- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0016.
 - **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync, phone/text jobs, recurring-visit generation, a one-time Stripe webhook upgrade, then the automation engine (sweeps → events → runs).
 - **Repo:** `main` is what's deployed.
 
@@ -32,6 +32,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Customer Hub (client links, approvals, signatures, deposits, quote sending) | `src/hub.js`, `public/hub.js` |
 | Notifications bell | `src/notify.js` |
 | Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
+| Catalog, packages, custom fields | `src/catalog.js`, `public/catalog.js` |
 | Automation engine (rules, runs, sweeps, defaults A–J) and tasks | `src/automations.js`, `public/automations.js` |
 | Invoice sending, batch invoicing, line-item deletes | `src/billing.js` (hub invoice page + tips in `src/hub.js`) |
 | Checklists (job forms) and job photos | `src/forms.js`, `public/forms.js` |
@@ -87,6 +88,10 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - approvals, test mode, retries (3 attempts with backoff; 4xx channel problems skip the step instead), step log
   - the engine also runs right after every change (`afterAll` in `src/index.js`), including hub actions and Stripe webhooks
   - defaults A–J are installed switched off
+- **Phase 8 (catalog & custom fields):**
+  - `catalog_items` table (services, products, packages); `/api/catalog/add-lines` adds lines (packages expand, add-ons come in optional) and recalculates the draft
+  - `quote_line_items` / `invoice_line_items` keep `catalog_item_id` and `unit_cost_cents`; the invoice trigger copies them
+  - `custom_fields` + `custom_values` on customer/job/quote/invoice, with a crew-visible flag for job fields
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
@@ -97,7 +102,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 4. **Phase 5 leftovers:** signature question type, conditional questions, sharing photos in the client hub. To move photos to R2: the owner enables R2 in the Cloudflare dashboard (needs a payment method; 10 GB free), creates a bucket and adds a `PHOTOS` binding in `wrangler.toml`. New photos then go to R2 automatically.
 5. **Phase 6 leftovers:** saved cards / autopay, late fees, in-app refunds, invoice reminder emails (with the automation engine).
 6. **Phase 7 leftovers:** "employee running late" (needs GPS/arrival data), "payment failed" (Stripe `payment_intent.payment_failed`), email review requests with unsubscribe (Phase 10).
-7. **Phase 8:** products & services catalog, custom fields.
+7. **Phase 8 leftovers:** sales tax on quotes/invoices (with QuickBooks tax codes), custom fields on printed documents and in search, mapping catalog items to separate QuickBooks products.
 8. **Phase 9:** reports (revenue, A/R aging, profit by job and service, lead sources), intelligent dashboard and daily briefing (deterministic, no AI).
 9. **Phase 10:** email campaigns and review requests with consent, a referral program.
 10. **Phase 11:** junk-removal tools (load size presets, dump fees by weight, donation/recycling tracking).

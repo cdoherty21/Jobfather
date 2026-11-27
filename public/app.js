@@ -38,6 +38,7 @@ const ICONS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   check: 'M5 12l5 5L20 7',
   chevron: 'M6 9l6 6 6-6',
+  tag: 'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
@@ -421,7 +422,7 @@ function clientPicker({allowNew = true} = {}) {
 const NAV = [
   ['', 'home', 'Home'], ['tasks', 'check', 'Tasks'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
   null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
-  'Operations', ['time', 'clock', 'Timesheets'], ['automations', 'bolt', 'Automations'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
+  'Operations', ['time', 'clock', 'Timesheets'], ['automations', 'bolt', 'Automations'], ['catalog', 'tag', 'Products & services'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
 ];
 function buildNav() {
   const nav = $('#nav');
@@ -626,6 +627,7 @@ async function clientDetail(root, id) {
     hubCard(c),
     card('Billing', h('div', {class: 'card-body'}, props([['Current balance', h('strong', {class: 'mono', text: money(owed)})], ['Lifetime invoiced', money(invoices.filter(i => i.status !== 'void').reduce((n, i) => n + i.total_cents, 0))], ['Lifetime paid', money(invoices.reduce((n, i) => n + i.paid_cents, 0))]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
+  if (window.JFCatalog) await window.JFCatalog.fieldsCard('customer', c.id, side);
   if (window.JFComms) await window.JFComms.clientTimeline(main, c);
 }
 function hubCard(c) {
@@ -719,12 +721,13 @@ async function quoteDetail(root, id) {
     items.length ? h('div', null, h('span', {class: 'muted', text: 'Line item subtotal'}), h('span', {class: 'mono', text: money(subtotal)})) : null,
     h('div', {class: 'grand'}, h('span', {text: 'Quote total'}), h('span', {class: 'mono', text: money(q.total_cents)})),
     mismatch && draft ? btn('Update total to ' + money(subtotal), () => act(async () => { await api('workflows/quote-recalculate', 'POST', {id: q.id}); toast('Quote total updated'); route(); }), 'sm gold') : null);
-  const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus') : null), table, totals));
+  const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog ? btn('From catalog', () => window.JFCatalog.addFromCatalog('quote', q.id), 'sm', 'tag') : null, btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus')) : null), table, totals));
   const margin = q.total_cents ? Math.round((q.total_cents - q.estimated_cost_cents) / q.total_cents * 100) : 0;
   const side = h('div', {class: 'stack'},
     card('Quote details', h('div', {class: 'card-body'}, props([['Client', clientLink(q.customer_id, q.customer_name)], ['Property', q.property_address || '—'], ['Created', fmtDate(q.created_at)]]))),
     card('Profitability', h('div', {class: 'card-body'}, props([['Estimated cost', money(q.estimated_cost_cents)], ['Estimated profit', h('strong', {class: 'mono ' + (q.total_cents >= q.estimated_cost_cents ? 'profit-pos' : 'profit-neg'), text: money(q.total_cents - q.estimated_cost_cents) + (q.total_cents ? ' · ' + margin + '%' : '')})]]), h('a', {class: 'btn sm', href: '#/estimator', text: 'Open job costing calculator'}))));
   side.lastChild.querySelector('.btn').style.marginTop = '14px';
+  if (window.JFCatalog) { const row = await window.JFCatalog.quoteCostRow(q).catch(() => null); if (row) side.lastChild.querySelector('.card-body').append(row); await window.JFCatalog.fieldsCard('quote', q.id, side); }
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (q.changes_requested && q.status === 'sent') main.prepend(h('div', {class: 'note warn', text: 'The client asked for changes: “' + (q.client_note || '') + '”. Click Revise, update the quote, then send the new version.'}));
   else if (q.status === 'declined' && q.client_note) main.prepend(h('div', {class: 'note', text: 'Client’s reason for declining: “' + q.client_note + '”'}));
@@ -823,6 +826,7 @@ async function jobDetail(root, id) {
   if (window.JFTeam) await window.JFTeam.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFSchedule) await window.JFSchedule.seriesCard(j, side).catch(e => console.error(e));
   if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
+  if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, side).catch(e => console.error(e));
 }
 
 PAGES.invoices = async (root, id, params) => {
@@ -858,6 +862,7 @@ async function invoiceDetail(root, id) {
     card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(inv.customer_id, inv.customer_name)]]))),
     card('Accounting', h('div', {class: 'card-body'}, props([['QuickBooks', !qbOn ? h('a', {href: '#/settings/integrations', text: 'Not connected'}) : inv.qb_id ? h('span', {class: 'badge b-green', text: 'Synced'}) : inv.qb_error ? h('span', {class: 'profit-neg', text: inv.qb_error}) : ['draft', 'void'].includes(inv.status) ? 'Syncs once sent' : 'Waiting for next sync'], ['Card payments', stripeOn ? 'Stripe connected' : h('a', {href: '#/settings/integrations', text: 'Connect Stripe'})]]))));
   side.querySelector('.kpi').style.padding = '0';
+  if (window.JFCatalog) await window.JFCatalog.fieldsCard('invoice', inv.id, side);
   root.append(h('div', {class: 'grid detail'}, main, side));
 }
 async function invoiceLines(inv) {
@@ -869,7 +874,7 @@ async function invoiceLines(inv) {
   const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
     : emptyState('No line items', draft ? 'Add what you did: truck loads, item fees, labor.' : 'This invoice was billed as a single total.');
   const note = draft && items.length && sum !== inv.total_cents ? h('div', {class: 'totals'}, btn('Update total to ' + money(sum), () => act(async () => { await api('workflows/invoice-recalculate', 'POST', {id: inv.id}); toast('Invoice total updated'); route(); }), 'sm gold')) : null;
-  return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? btn('Add line item', () => invoiceItemForm(inv, null, items.length), 'sm', 'plus') : null), table, note);
+  return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog ? btn('From catalog', () => window.JFCatalog.addFromCatalog('invoice', inv.id), 'sm', 'tag') : null, btn('Add line item', () => invoiceItemForm(inv, null, items.length), 'sm', 'plus')) : null), table, note);
 }
 function invoiceItemForm(inv, it, count) {
   openDrawer(it ? 'Edit line item' : 'Add line item', body => {
@@ -1066,7 +1071,7 @@ function simpleForm(fields, submitLabel, onSubmit, cls = 'primary') {
 PAGES.settings = async (root, tab = 'account', params) => {
   if (!ME) await loadMe();
   const crew = ME?.role !== 'owner' && ME?.access === 'crew';
-  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
   if (!tabs.some(([t]) => t === tab)) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
@@ -1355,6 +1360,7 @@ const team = await import('/team.js').catch(e => { console.error('Team module fa
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));
 await import('/forms.js').catch(e => console.error('Forms module failed to load', e));
 await import('/automations.js').catch(e => console.error('Automations module failed to load', e));
+await import('/catalog.js').catch(e => console.error('Catalog module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

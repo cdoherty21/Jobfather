@@ -8,8 +8,8 @@ const specs={
  jobs:{fields:['customer_id','quote_id','property_id','title','scheduled_start','scheduled_end','all_day','status'],required:['customer_id','title'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
  invoices:{fields:['job_id','total_cents','status','due_date','message'],required:['job_id','total_cents'],status:['draft','sent','void']},
  expenses:{fields:['job_id','category','amount_cents','weight_lb'],required:['job_id','category','amount_cents'],filters:['job_id']},
- invoice_line_items:{fields:['invoice_id','description','quantity','unit_price_cents','position'],required:['invoice_id','description','quantity','unit_price_cents'],filters:['invoice_id'],order:'invoice_id,position,created_at,id'},
- quote_line_items:{fields:['quote_id','description','quantity','unit_price_cents','optional','selected','position'],required:['quote_id','description','quantity','unit_price_cents'],filters:['quote_id'],order:'quote_id,position,created_at,id'}
+ invoice_line_items:{fields:['invoice_id','description','quantity','unit_price_cents','position','catalog_item_id','unit_cost_cents'],required:['invoice_id','description','quantity','unit_price_cents'],filters:['invoice_id'],order:'invoice_id,position,created_at,id'},
+ quote_line_items:{fields:['quote_id','description','quantity','unit_price_cents','optional','selected','position','catalog_item_id','unit_cost_cents'],required:['quote_id','description','quantity','unit_price_cents'],filters:['quote_id'],order:'quote_id,position,created_at,id'}
 };
 // Read-only through the generic API; payments are written only by the record-payment workflow.
 const readOnly={payments:{filters:['invoice_id'],order:'created_at,id'}};

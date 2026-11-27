@@ -180,6 +180,7 @@ async function crewJobPage(root, id) {
     card('Dump tickets & costs', h('div', {class: 'card-body'}, h('p', {class: 'cell-sub', text: 'Log dump fees (with weight), fuel or supplies for this job.'})), btn('Add cost', () => crewExpense(j), 'sm', 'plus')));
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
+  if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, main, {readOnly: true}).catch(() => {});
 }
 function crewExpense(j) {
   openDrawer('Add cost', body => {
