@@ -22,7 +22,7 @@ const named=(t,extra='')=>'SELECT * FROM (SELECT t.*,c.name customer_name'+extra
 const selects={
  properties:named('properties'),requests:named('requests'),
  quotes:named('quotes',',(SELECT address FROM properties p WHERE p.id=t.property_id) property_address'),
- jobs:named('jobs',',(SELECT address FROM properties p WHERE p.id=t.property_id) property_address,(SELECT total_cents FROM quotes q WHERE q.id=t.quote_id) quote_total_cents'),
+ jobs:named('jobs',',(SELECT address FROM properties p WHERE p.id=t.property_id) property_address,(SELECT total_cents FROM quotes q WHERE q.id=t.quote_id) quote_total_cents,(SELECT group_concat(coalesce(u.name,u.username),\', \') FROM job_assignments a JOIN users u ON u.id=a.user_id WHERE a.job_id=t.id) crew_names'),
  invoices:'SELECT * FROM (SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.customer_id,j.title job_title,c.name customer_name FROM invoices i LEFT JOIN jobs j ON j.id=i.job_id LEFT JOIN customers c ON c.id=j.customer_id)',
  payments:'SELECT * FROM (SELECT p.*,c.name customer_name FROM payments p LEFT JOIN invoices i ON i.id=p.invoice_id LEFT JOIN jobs j ON j.id=i.job_id LEFT JOIN customers c ON c.id=j.customer_id)'
 };

@@ -20,7 +20,7 @@ export async function audit(db,userId,action,detail){
 export async function currentUser(request,env){
  const token=cookieValue(request,COOKIE);
  if(!token||token.length>100)return null;
- return await env.DB.prepare("SELECT u.id,u.username,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND u.disabled=0").bind(await sha256(token)).first();
+ return await env.DB.prepare("SELECT u.id,u.username,u.name,u.role,u.access FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND u.disabled=0").bind(await sha256(token)).first();
 }
 
 async function tooMany(db,key,max){
@@ -57,7 +57,7 @@ export async function login(request,env){
  const token=randomToken(32);
  await db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,datetime('now',?))").bind(await sha256(token),user.id,'+'+SESSION_DAYS+' days').run();
  await audit(db,user.id,'login','');
- return {user:{id:user.id,username:user.username,name:user.name,role:user.role},cookie:sessionCookie(token,SESSION_DAYS*86400)};
+ return {user:{id:user.id,username:user.username,name:user.name,role:user.role,access:user.access},cookie:sessionCookie(token,SESSION_DAYS*86400)};
 }
 
 export async function logout(request,env){
@@ -96,15 +96,15 @@ export async function updateAccount(request,env,user){
 const requireOwner=user=>{if(user.role!=='owner')throw httpError(403,'Only an owner can manage team members');};
 export async function listUsers(env,user){
  requireOwner(user);
- return (await env.DB.prepare('SELECT id,username,name,role,disabled,created_at,totp_enabled_at IS NOT NULL AS mfa FROM users ORDER BY created_at').all()).results;
+ return (await env.DB.prepare('SELECT id,username,name,role,access,hourly_rate_cents,disabled,created_at,totp_enabled_at IS NOT NULL AS mfa FROM users ORDER BY created_at').all()).results;
 }
 export async function createUser(request,env,user){
  requireOwner(user);
  const b=await request.json();checkUsername(b.username);checkNewPassword(b.password);
- const role=b.role==='owner'?'owner':'member',id=crypto.randomUUID();
- try{await env.DB.prepare('INSERT INTO users(id,username,name,password_hash,role) VALUES (?,?,?,?,?)').bind(id,b.username,cleanName(b.name),await hashPassword(b.password),role).run();}
+ const role=b.role==='owner'?'owner':'member',access=b.access==='crew'?'crew':'office',id=crypto.randomUUID();
+ try{await env.DB.prepare('INSERT INTO users(id,username,name,password_hash,role,access) VALUES (?,?,?,?,?,?)').bind(id,b.username,cleanName(b.name),await hashPassword(b.password),role,access).run();}
  catch(e){if(/UNIQUE/i.test(e.message))throw httpError(409,'That username is taken');throw e;}
- await audit(env.DB,user.id,'user.created',b.username+' ('+role+')');
+ await audit(env.DB,user.id,'user.created',b.username+' ('+(role==='owner'?role:access)+')');
  return {id};
 }
 export async function updateUser(request,env,user,id){
@@ -121,6 +121,8 @@ export async function updateUser(request,env,user,id){
   stmts.push(env.DB.prepare('UPDATE users SET role=?,disabled=? WHERE id=?').bind(role,disabled,id));
   if(disabled)stmts.push(env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));
  }
+ if('access' in b){if(!['office','crew'].includes(b.access))throw httpError(400,'Access must be office or crew');stmts.push(env.DB.prepare('UPDATE users SET access=? WHERE id=?').bind(b.access,id),env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));}
+ if('hourlyRateCents' in b){if(!Number.isSafeInteger(b.hourlyRateCents)||b.hourlyRateCents<0||b.hourlyRateCents>100000)throw httpError(400,'Enter an hourly rate');stmts.push(env.DB.prepare('UPDATE users SET hourly_rate_cents=? WHERE id=?').bind(b.hourlyRateCents,id));}
  if('password' in b){checkNewPassword(b.password);stmts.push(env.DB.prepare("UPDATE users SET password_hash=?,password_changed_at=datetime('now') WHERE id=?").bind(await hashPassword(b.password),id),env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));}
  if(!stmts.length)throw httpError(400,'Nothing to update');
  await env.DB.batch(stmts);

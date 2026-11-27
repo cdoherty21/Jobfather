@@ -72,7 +72,7 @@ export async function completeChallenge(env,{challenge,code}){
  const c=await env.DB.prepare("SELECT * FROM login_challenges WHERE token_hash=? AND expires_at>datetime('now')").bind(h).first();
  if(!c)throw httpError(401,'This sign-in expired. Enter your password again.');
  if(c.attempts>=5){await env.DB.prepare('DELETE FROM login_challenges WHERE token_hash=?').bind(h).run();throw httpError(429,'Too many wrong codes. Enter your password again.');}
- const u=await env.DB.prepare('SELECT id,username,name,role,totp_secret,totp_last_step,recovery_codes,disabled FROM users WHERE id=?').bind(c.user_id).first();
+ const u=await env.DB.prepare('SELECT id,username,name,role,access,totp_secret,totp_last_step,recovery_codes,disabled FROM users WHERE id=?').bind(c.user_id).first();
  if(!u||u.disabled||!u.totp_secret)throw httpError(401,'Sign in again');
  const value=String(code||'').trim().toLowerCase().replace(/\s/g,'');
  let ok=false;
@@ -89,6 +89,6 @@ export async function completeChallenge(env,{challenge,code}){
  const token=randomToken(32);
  await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,datetime('now','+30 days'))").bind(await sha256(token),u.id).run();
  await audit(env.DB,u.id,'login','two-step');
- return {user:{id:u.id,username:u.username,name:u.name,role:u.role},cookie:sessionCookie(token,30*86400)};
+ return {user:{id:u.id,username:u.username,name:u.name,role:u.role,access:u.access},cookie:sessionCookie(token,30*86400)};
 }
 export {COOKIE};

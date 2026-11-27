@@ -31,6 +31,12 @@ Submissions from the **Get A Quote** form on garbagegladiators.org land in **Req
 
 **Two-step sign-in:** owners should turn it on under **Settings → Account** (uses an authenticator app on your phone). Keep the recovery codes somewhere safe.
 
+**Team & timesheets:** add people under **Settings → Team** and choose their access:
+- **Crew:** sees only the jobs they're assigned to (address, directions, client phone, work list; never prices) and their own timesheet.
+- **Office:** everything except managing the team and pay rates.
+- **Owner:** everything.
+To assign people, open a job and use **Crew → Assign crew**; they get a notification. Everyone clocks in and out under **Timesheets** or on the job. Owners and office staff approve the week and click **Export CSV** for payroll. Set hourly rates (Settings → Team → Edit) to see labor cost on each job.
+
 **Backups:** owners can download everything under **Settings → Activity → Download backup**. Do this once a month.
 
 **Printing:** on any quote or invoice, click **Print / PDF**, then choose **Save as PDF** and attach the file to your email or text. These documents carry only the Garbage Gladiators logo and the details from **Settings → Company** (phone, email, website, terms). Customers never see Jobfather.

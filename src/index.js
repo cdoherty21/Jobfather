@@ -3,6 +3,7 @@ import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.j
 import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
+import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense} from './team.js';
 import {dataApi,headers} from './worker.js';
 import {audit,currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
 import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
@@ -79,6 +80,11 @@ async function route(request,env,ctx){
  if(!['GET','HEAD','POST','PATCH'].includes(method))return json({error:'Method not allowed'},405);
  if(method==='POST'||method==='PATCH'){if(!sameOrigin(request,url)||(path.startsWith('/api/')&&!jsonBody(request)))return json({error:'Invalid request origin or content type'},403);}
 
+ // Crew accounts: only their assigned jobs and their own time. Enforced here, not just hidden in the app.
+ if(levelOf(user)==='crew'){
+  if(path.startsWith('/api/')){if(!crewAllowed(path,method))return json({error:'Your crew account can’t open this. Ask an owner or office manager.'},403);}
+  else if(!['GET','HEAD'].includes(method)||/^\/(print|oauth)\//.test(path))return json({error:'Not available for crew accounts'},403);
+ }
  if(path==='/oauth/quickbooks/start'&&method==='GET')return redirect(await qbStart(env,origin));
  if(path==='/oauth/quickbooks/callback'&&method==='GET'){
   try{await qbCallback(env,origin,url,user);return redirect('/#/settings/integrations?qb=connected');}
@@ -132,6 +138,31 @@ async function route(request,env,ctx){
    const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;
    return json(r);
   }
+ }
+ // Team, assignments and timesheets
+ if(path==='/api/team/members'&&method==='GET')return json(await teamMembers(env,user));
+ if(path==='/api/time/status'&&method==='GET')return json(await timeStatus(env,user));
+ if(path==='/api/time/clock-in'&&method==='POST')return json(await clockIn(env,user,await request.json()));
+ if(path==='/api/time/clock-out'&&method==='POST')return json(await clockOut(env,user,await request.json()));
+ if(path==='/api/time/entries'&&method==='GET')return json(await listEntries(env,user,url));
+ if(path==='/api/time/entries'&&method==='POST')return json(await addEntry(env,user,await request.json()),201);
+ if(path==='/api/time/approve'&&method==='POST')return json(await approveEntries(env,user,await request.json()));
+ if(path==='/api/time/export'&&method==='GET')return exportEntries(env,user,url);
+ m=/^\/api\/time\/entries\/([0-9a-f-]{36})(\/delete)?$/.exec(path);
+ if(m&&method==='PATCH'&&!m[2])return json(await updateEntry(env,user,m[1],await request.json()));
+ if(m&&method==='POST'&&m[2]){await deleteEntry(env,user,m[1]);return json({ok:true});}
+ m=/^\/api\/jobs\/([^/]+)\/(crew|labor)$/.exec(path);
+ if(m){const jid=decodeURIComponent(m[1]);
+  if(m[2]==='crew'&&method==='GET')return json(await jobCrew(env,user,jid));
+  if(m[2]==='crew'&&method==='POST')return json(await setJobCrew(env,user,jid,await request.json()));
+  if(m[2]==='labor'&&method==='GET')return json(await jobLabor(env,user,jid));
+ }
+ if(path==='/api/crew/jobs'&&method==='GET')return json(await crewJobs(env,user));
+ m=/^\/api\/crew\/jobs\/([^/]+)(\/status|\/expenses)?$/.exec(path);
+ if(m){const jid=decodeURIComponent(m[1]);
+  if(!m[2]&&method==='GET')return json(await crewJob(env,user,jid));
+  if(m[2]==='/status'&&method==='POST'){const r=await crewJobStatus(env,user,jid,await request.json());const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+  if(m[2]==='/expenses'&&method==='POST')return json(await crewExpense(env,user,jid,await request.json()),201);
  }
  if(path.startsWith('/api/comms/'))return commsApi(request,env,ctx,user,url,origin);
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});

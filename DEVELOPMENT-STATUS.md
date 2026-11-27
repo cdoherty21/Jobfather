@@ -1,10 +1,10 @@
 # Development status (for whoever picks this up next)
 
-Last updated: 2026-11-26. Feature-by-feature status is in [FEATURE-PARITY.md](FEATURE-PARITY.md).
+Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FEATURE-PARITY.md).
 
 ## Where things run
 - **Live app:** https://jobfather.doherty-connor30.workers.dev (Cloudflare Workers, free plan)
-- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0010.
+- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0011.
 - **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync and phone/text jobs, in that order.
 - **Repo:** `main` is what's deployed.
 
@@ -31,6 +31,7 @@ Last updated: 2026-11-26. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Sign-in, sessions, users, two-step sign-in | `src/auth.js`, `src/mfa.js` |
 | Customer Hub (client links, approvals, signatures, deposits, quote sending) | `src/hub.js`, `public/hub.js` |
 | Notifications bell | `src/notify.js` |
+| Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
 | Email (Gmail send-only) | `src/email.js` |
 | Stripe | `src/stripe.js` |
 | QuickBooks | `src/quickbooks.js` |
@@ -52,12 +53,18 @@ Last updated: 2026-11-26. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - auto-create the job on approval
   - notifications bell
   - paying invoices and requesting work from the hub
+- **Phase 3 (team):**
+  - Owner / Office / Crew access, enforced in `src/index.js` with `crewAllowed`
+  - job crew assignments with notifications
+  - crew field view: assigned jobs, directions, call client, start/complete, log dump tickets, no prices
+  - timesheets: clock in/out, switch job, manual entries, overlap checks, approval, CSV export with formula escaping
+  - hourly rates and labor cost (owner only)
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
-   - split `public/app.js` (~1,400 lines) into modules
+   - keep splitting `public/app.js` into modules (`public/team.js` is the pattern: import shared helpers from `window.JF`)
    - custom fields and multi-tenant preparation in the database
-2. **Phase 3:** employees with granular roles and permissions, timesheets (clock in and out, per job), crews.
+2. **Phase 3 leftovers:** custom permission sets, optional GPS clock-in location (needs consent).
 3. **Phase 4:** scheduling and dispatch:
    - visits and recurring jobs
    - drag-and-drop calendar

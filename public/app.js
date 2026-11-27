@@ -38,6 +38,7 @@ const ICONS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   check: 'M5 12l5 5L20 7',
   chevron: 'M6 9l6 6 6-6',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
@@ -419,7 +420,7 @@ function clientPicker({allowNew = true} = {}) {
 const NAV = [
   ['', 'home', 'Home'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
   null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
-  'Operations', ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
+  'Operations', ['time', 'clock', 'Timesheets'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
 ];
 function buildNav() {
   const nav = $('#nav');
@@ -792,7 +793,7 @@ PAGES.jobs = async (root, id, params) => {
   if (id) return jobDetail(root, id);
   await listPage(root, params, {table: 'jobs', path: 'jobs', title: 'Jobs', newLabel: 'New job', tabs: ['unscheduled', 'scheduled', 'in_progress', 'completed'],
     emptyTitle: 'No jobs yet', emptyText: 'Convert an approved quote or create a job directly.', href: r => '#/jobs/' + enc(r.id),
-    cols: [{label: 'Job', render: r => two(r.title, '#' + shortId(r.id))}, {label: 'Client', render: r => two(r.customer_name, r.property_address)}, {label: 'Schedule', hideSm: true, render: r => jobWhen(r)}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : '—'}]});
+    cols: [{label: 'Job', render: r => two(r.title, '#' + shortId(r.id))}, {label: 'Client', render: r => two(r.customer_name, r.property_address)}, {label: 'Schedule', hideSm: true, render: r => jobWhen(r)}, {label: 'Crew', hideSm: true, render: r => r.crew_names || '—'}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : '—'}]});
 };
 async function jobDetail(root, id) {
   const [j, expenses, invoices] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5}))]);
@@ -817,6 +818,7 @@ async function jobDetail(root, id) {
     card('Profitability', h('div', {class: 'card-body'}, props([['Job value (quote)', j.quote_id ? h('a', {href: '#/quotes/' + enc(j.quote_id), text: money(revenue)}) : 'No linked quote'], ['Actual costs', money(cost)], ['Disposal weight', weight ? weight.toLocaleString() + ' lb' : '—'], ['Profit', h('strong', {class: 'mono ' + (profit >= 0 ? 'profit-pos' : 'profit-neg'), text: money(profit) + (revenue ? ' · ' + Math.round(profit / revenue * 100) + '%' : '')})]]))),
     card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(j.customer_id, j.customer_name)]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
+  if (window.JFTeam) await window.JFTeam.jobCards(j, main, side).catch(e => console.error(e));
 }
 
 PAGES.invoices = async (root, id, params) => {
@@ -1016,7 +1018,8 @@ function simpleForm(fields, submitLabel, onSubmit, cls = 'primary') {
 
 PAGES.settings = async (root, tab = 'account', params) => {
   if (!ME) await loadMe();
-  const tabs = [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  const crew = ME?.role !== 'owner' && ME?.access === 'crew';
+  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
   if (!tabs.some(([t]) => t === tab)) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
@@ -1101,21 +1104,37 @@ function disableMfa() {
 SETTINGS.team = async root => {
   const users = await api('users');
   const list = h('ul', {class: 'list-plain'}, ...users.map(u => h('li', null,
-    h('div', {class: 'person'}, initials(u.name || u.username), two((u.name || u.username) + (u.id === ME.id ? ' (you)' : ''), '@' + u.username + ' · ' + (u.role === 'owner' ? 'Owner' : 'Team member') + ' · added ' + fmtDate(u.created_at))),
+    h('div', {class: 'person'}, initials(u.name || u.username), two((u.name || u.username) + (u.id === ME.id ? ' (you)' : ''), '@' + u.username + ' · ' + LEVELS[levelOfUser(u)] + (u.hourly_rate_cents ? ' · ' + money(u.hourly_rate_cents) + '/hr' : '') + ' · added ' + fmtDate(u.created_at))),
     h('div', {class: 'actions'}, u.disabled ? h('span', {class: 'badge b-gray', text: 'Disabled'}) : null, u.mfa ? h('span', {class: 'badge b-green', text: '2-step on'}) : null,
       u.id !== ME.id && u.mfa ? btn('Reset 2-step', () => act(async () => { if (!confirm('Turn off two-step sign-in for ' + u.username + '? Use this if they lost their phone. They can turn it back on afterwards.')) return; await api('users/' + u.id + '/mfa-reset', 'POST', {}); toast('Two-step sign-in reset'); route(); }), 'sm ghost') : null,
       u.id === ME.id ? null : btn('Reset password', () => resetPassword(u), 'sm'),
       u.id === ME.id ? null : btn(u.disabled ? 'Enable' : 'Disable', () => act(async () => { await api('users/' + u.id, 'PATCH', {disabled: !u.disabled}); toast(u.disabled ? 'Account enabled' : 'Account disabled'); route(); }), 'sm' + (u.disabled ? '' : ' danger')),
-      u.id === ME.id ? null : btn(u.role === 'owner' ? 'Make member' : 'Make owner', () => act(async () => { await api('users/' + u.id, 'PATCH', {role: u.role === 'owner' ? 'member' : 'owner'}); toast('Role updated'); route(); }), 'sm ghost')))));
+      btn('Edit', () => editAccess(u), 'sm ghost')))));
   root.append(card('Team members', list, btn('Add team member', addUser, 'sm primary', 'plus')));
-  const note = h('div', {class: 'note', text: 'Owners can add people, reset passwords and see the activity log. Team members can use everything else, including connecting integrations.'}); note.style.marginTop = '18px'; root.append(note);
+  const note = h('div', {class: 'note', text: 'Owner: everything, including the team, pay rates and the activity log. Office: everything else (clients, quotes, jobs, invoices, integrations). Crew: only the jobs they’re assigned to (address, client phone, work list — no prices) and their own timesheet.'}); note.style.marginTop = '18px'; root.append(note);
 };
+const LEVELS = {owner: 'Owner', office: 'Office', crew: 'Crew'};
+const levelOfUser = u => u.role === 'owner' ? 'owner' : u.access === 'crew' ? 'crew' : 'office';
+const levelBody = lv => lv === 'owner' ? {role: 'owner'} : {role: 'member', access: lv};
+const levelSelect = v => select([['crew', 'Crew — assigned jobs and own time only'], ['office', 'Office — everything except team and pay'], ['owner', 'Owner — everything']], v, 'Access');
+function editAccess(u) {
+  openDrawer('Edit ' + (u.name || u.username), body => {
+    const lv = levelSelect(levelOfUser(u)), rate = h('input', {type: 'number', min: '0', step: '0.01', value: u.hourly_rate_cents ? (u.hourly_rate_cents / 100).toFixed(2) : ''});
+    if (u.id === ME.id) lv.disabled = true;
+    body.append(field('Access', lv, u.id === ME.id ? 'You can’t change your own access.' : 'Changing access signs them out so it applies right away.'), field('Hourly rate ($)', rate, 'Used for labor cost on jobs and timesheets. Only owners see it.'));
+    return async () => {
+      const b = {hourlyRateCents: Math.round(Number(rate.value || 0) * 100)};
+      if (u.id !== ME.id && lv.value !== levelOfUser(u)) Object.assign(b, levelBody(lv.value));
+      await api('users/' + u.id, 'PATCH', b); toast('Saved'); route();
+    };
+  }, 'Save');
+}
 function addUser() {
   openDrawer('Add team member', body => {
     const username = h('input', {required: true, maxLength: 64, autocapitalize: 'none', placeholder: 'e.g. mike'}), name = h('input', {maxLength: 100, placeholder: 'e.g. Mike Rivera'});
-    const pw = h('input', {type: 'text', required: true, minLength: 12, value: tempPassword()}), role = select([['member', 'Team member'], ['owner', 'Owner (can manage team)']], 'owner', 'Role');
-    body.append(field('Username', username, 'They sign in with this.'), field('Name (optional)', name), field('Temporary password', pw, 'Share this privately. They can change it under Settings → Account.'), field('Role', role));
-    return async () => { await api('users', 'POST', {username: username.value.trim(), name: name.value.trim(), password: pw.value, role: role.value}); toast('Team member added'); route(); };
+    const pw = h('input', {type: 'text', required: true, minLength: 12, value: tempPassword()}), role = levelSelect('crew');
+    body.append(field('Username', username, 'They sign in with this.'), field('Name (optional)', name), field('Temporary password', pw, 'Share this privately. They can change it under Settings → Account.'), field('Access', role));
+    return async () => { await api('users', 'POST', {username: username.value.trim(), name: name.value.trim(), password: pw.value, ...levelBody(role.value)}); toast('Team member added'); route(); };
   }, 'Add member');
 }
 function resetPassword(u) {
@@ -1281,10 +1300,13 @@ SETTINGS.integrations = async (root, params) => {
   root.append(stack);
 };
 // Shared helpers for feature modules loaded below (communications).
-window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, me: () => ME, loadMe: () => loadMe()};
+window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe()};
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
+const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
+await loadMe();
+// Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
+if (team && team.level(ME) === 'crew') team.setupCrew(NAV);
 buildNav();
-loadMe();
 addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0, 0); });
 addEventListener('online', () => { if (view.querySelector('.empty strong')?.textContent === 'No connection') { route(); if (!ME) loadMe(); } });
 route();

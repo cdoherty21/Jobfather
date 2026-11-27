@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-26, after the Customer Hub batch (migration 0010).
+Last updated: 2026-11-27, after the team & timesheets batch (migration 0011).
 
 ## Clients, requests and quotes
 
@@ -40,8 +40,8 @@ Last updated: 2026-11-26, after the Customer Hub batch (migration 0010).
 | [Jobs](https://www.getjobber.com/features/jobs/) | Jobs from approved quotes, statuses, all-day / multi-day, expenses, profit | Tested & working | ✅ | ✅ | ✅ | — | Free | No visits / recurring jobs yet (phase 4) |
 | [Scheduling](https://www.getjobber.com/features/scheduling/) | Week calendar, Google Calendar push, ICS subscribe link | Tested & working | ✅ | ✅ | ✅ | Google OAuth (optional) | Free | No drag-and-drop dispatch, map or routing yet |
 | [Work orders / forms](https://www.getjobber.com/features/work-order-management-software/) | — | Planned | — | — | — | Phase 5 | Free | |
-| [Team management](https://www.getjobber.com/features/team-management/) | Users, owner / member roles, phone access levels, activity log | ◐ In development | ✅ | ✅ | ✅ | — | Free | No granular permissions, crews or GPS |
-| [Automatic time tracking](https://www.getjobber.com/features/automatic-time-tracking-software/) | — | Planned | — | — | — | Phase 3 | Free | |
+| [Team management](https://www.getjobber.com/features/team-management/) | Owner / Office / Crew access (enforced on the server), job assignments with notifications, crew field view without prices, hourly rates, activity log | Tested & working | ✅ | ✅ | ✅ | — | Free | Three fixed levels (no custom permission sets yet); no GPS |
+| [Automatic time tracking](https://www.getjobber.com/features/automatic-time-tracking-software/) | Clock in/out (per job or general), switch job, manual corrections, approvals, CSV export, labor hours and cost per job | Tested & working | ✅ | ✅ | ✅ | — | Free | Manual clock (no automatic GPS-based start/stop); no payroll export formats beyond CSV |
 | On-my-way texts ([Jobs](https://www.getjobber.com/features/jobs/)) | "On my way" button and automation | Implemented, unverified | ✅ | ✅ | ✅ | Twilio | Twilio per text | |
 
 ## Invoicing and payments
@@ -51,7 +51,7 @@ Last updated: 2026-11-26, after the Customer Hub batch (migration 0010).
 | [Invoicing](https://www.getjobber.com/features/field-service-invoicing-software/) | Invoice from completed job, GG-branded print/PDF, payment ledger, statuses | Tested & working | ✅ | ✅ | ✅ | — | Free | No batch invoicing yet |
 | [Invoice reminders](https://www.getjobber.com/features/field-service-invoicing-software/#section_invoice-reminders) | Invoice delivery / reminder text automations | Implemented, unverified | ✅ | ✅ | ✅ | Twilio | Twilio per text | Email reminders not yet |
 | [Payments](https://www.getjobber.com/features/field-service-credit-card-processing/) | Stripe payment links, pay from client hub, signed webhooks, cash/check recording, deposits | Implemented, unverified | ✅ | ✅ | ✅ | Stripe key | Stripe fees | No tips, saved cards or refunds in-app |
-| [Job costing](https://www.getjobber.com/features/job-costing-software/) | Expenses per job (dump fees by weight etc.), estimated vs actual profit | Tested & working | ✅ | ✅ | ✅ | — | Free | |
+| [Job costing](https://www.getjobber.com/features/job-costing-software/) | Expenses per job (dump fees by weight etc., crew can log from the field), labor cost from timesheets, estimated vs actual profit | Tested & working | ✅ | ✅ | ✅ | — | Free | |
 | QuickBooks integration | Two-way clients; push invoices, payments, expenses | Implemented, unverified | ✅ | ✅ | ✅ | Intuit app keys | Free | |
 
 ## Client experience and communication
