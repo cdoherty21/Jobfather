@@ -5,6 +5,7 @@ import {audit} from './auth.js';
 import {notify} from './notify.js';
 
 const API='https://api.stripe.com/v1/';
+const WEBHOOK_EVENTS=['checkout.session.completed','checkout.session.async_payment_succeeded','charge.refunded'];
 // Customer-facing base URL (e.g. https://pay.garbagegladiators.com). Falls back to the app's own address.
 export function customerOrigin(env){try{return env.CUSTOMER_URL?new URL(env.CUSTOMER_URL).origin:null;}catch{return null;}}
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
@@ -40,9 +41,9 @@ export async function connectStripe(env,origin,user,secretKey){
  // Replace any webhook this app created before so there is exactly one.
  const existing=await stripe(secretKey,'GET','webhook_endpoints?limit=100');
  for(const w of existing.data||[])if(w.url===url||['jobfather','gg-billing'].includes(w.metadata?.app))await stripe(secretKey,'DELETE','webhook_endpoints/'+w.id).catch(()=>{});
- const hook=await stripe(secretKey,'POST','webhook_endpoints',{url,enabled_events:['checkout.session.completed','checkout.session.async_payment_succeeded'],description:'Invoice payments',metadata:{app:'gg-billing'}});
+ const hook=await stripe(secretKey,'POST','webhook_endpoints',{url,enabled_events:WEBHOOK_EVENTS,description:'Invoice payments',metadata:{app:'gg-billing'}});
  const name=account.settings?.dashboard?.display_name||account.business_profile?.name||account.email||account.id;
- await setSecret(env,KEY,{secretKey,webhookSecret:hook.secret,webhookId:hook.id,mode:secretKey.includes('_live_')?'live':'test',accountName:name,connectedAt:new Date().toISOString()});
+ await setSecret(env,KEY,{secretKey,webhookSecret:hook.secret,webhookId:hook.id,webhookVersion:2,mode:secretKey.includes('_live_')?'live':'test',accountName:name,connectedAt:new Date().toISOString()});
  await audit(env.DB,user.id,'integration.stripe.connected',name);
  return stripeStatus(env);
 }
@@ -157,9 +158,10 @@ export async function recordDeposit(env,quoteId,amount,externalId){
 }
 
 // Records a card payment exactly once (payment intent id is unique) and updates invoice status from the ledger.
-export async function recordStripePayment(db,invoiceId,amount,externalId){
+// tip is extra on top of the invoice; it's kept separately so the invoice balance stays right.
+export async function recordStripePayment(db,invoiceId,amount,externalId,tip=0){
  const [ins]=await db.batch([
-  db.prepare("INSERT OR IGNORE INTO payments(id,invoice_id,amount_cents,provider,external_id) SELECT ?,i.id,?,'stripe',? FROM invoices i WHERE i.id=?").bind('stripe:'+externalId,amount,externalId,invoiceId),
+  db.prepare("INSERT OR IGNORE INTO payments(id,invoice_id,amount_cents,tip_cents,provider,external_id) SELECT ?,i.id,?,?,'stripe',? FROM invoices i WHERE i.id=?").bind('stripe:'+externalId,amount,tip,externalId,invoiceId),
   db.prepare("UPDATE invoices SET status=CASE WHEN (SELECT sum(p.amount_cents) FROM payments p WHERE p.invoice_id=invoices.id)>=total_cents THEN 'paid' ELSE 'partial' END WHERE id=? AND status IN ('sent','partial','paid') AND EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id=invoices.id)").bind(invoiceId),
  ]);
  return ins.meta.changes>0;
@@ -184,8 +186,30 @@ export async function stripeWebhook(request,env){
   let invoiceId=obj.metadata?.invoice_id;
   if(!invoiceId&&obj.payment_link)invoiceId=(await env.DB.prepare('SELECT id FROM invoices WHERE stripe_link_id=?').bind(obj.payment_link).first())?.id;
   if(invoiceId&&Number.isSafeInteger(obj.amount_total)&&obj.amount_total>0){
-   if(await recordStripePayment(env.DB,invoiceId,obj.amount_total,ref))await audit(env.DB,null,'payment.stripe',invoiceId+' '+obj.amount_total);
+   const tip=Math.min(Math.max(0,parseInt(obj.metadata?.tip_cents||'0',10)||0),obj.amount_total-1);
+   if(await recordStripePayment(env.DB,invoiceId,obj.amount_total-tip,ref,tip)){
+    await audit(env.DB,null,'payment.stripe',invoiceId+' '+obj.amount_total+(tip?' incl. tip '+tip:''));
+    const c=await env.DB.prepare('SELECT c.name FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id WHERE i.id=?').bind(invoiceId).first();
+    await notify(env,{kind:'payment',title:(c?.name||'A client')+' paid '+money(obj.amount_total-tip)+' by card'+(tip?' + '+money(tip)+' tip':''),link:'#/invoices/'+encodeURIComponent(invoiceId),dedupeKey:'pay:'+ref});
+   }
+  }
+ }
+ // Refunds made in Stripe are recorded against the payment (the invoice itself isn't reopened).
+ if(event.type==='charge.refunded'&&obj.payment_intent&&Number.isSafeInteger(obj.amount_refunded)){
+  const p=await env.DB.prepare('SELECT id,invoice_id,amount_cents,tip_cents FROM payments WHERE external_id=?').bind(obj.payment_intent).first();
+  if(p){
+   const refunded=Math.min(obj.amount_refunded,p.amount_cents+p.tip_cents);
+   const r=await env.DB.prepare('UPDATE payments SET refunded_cents=? WHERE id=? AND refunded_cents<>?').bind(refunded,p.id,refunded).run();
+   if(r.meta.changes){await audit(env.DB,null,'payment.refunded',p.invoice_id+' '+refunded);await notify(env,{kind:'refund',title:'Refund of '+money(refunded)+' recorded from Stripe',link:'#/invoices/'+encodeURIComponent(p.invoice_id),dedupeKey:'refund:'+obj.id+':'+refunded});}
   }
  }
  return new Response(JSON.stringify({received:true}),{headers:{'Content-Type':'application/json'}});
+}
+
+// One-time upgrade for connections made before refunds were tracked: add the refund event to our webhook.
+export async function stripeMaintenance(env){
+ const s=await getSecret(env,KEY).catch(()=>null);
+ if(!s?.webhookId||s.webhookVersion>=2)return;
+ await stripe(s.secretKey,'POST','webhook_endpoints/'+s.webhookId,{enabled_events:WEBHOOK_EVENTS});
+ await setSecret(env,KEY,{...s,webhookVersion:2});
 }

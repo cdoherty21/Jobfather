@@ -711,3 +711,15 @@ body.crew-mode #create-btn,body.crew-mode #search{display:none}
 .q-row>input[placeholder^="Choices"]{grid-column:1/-1}
 .q-row .check{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
 @media (max-width:600px){.q-row{grid-template-columns:1fr auto}.q-row select{grid-column:1/-1;grid-row:2}}
+
+/* Invoicing */
+.tip-row{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.tip-opt{position:relative;font-weight:400!important}
+.tip-opt input{position:absolute;opacity:0;pointer-events:none}
+.tip-opt span{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;border:1px solid var(--border-strong);border-radius:8px;font-weight:700;cursor:pointer;background:#fff}
+.tip-opt small{font-weight:500;color:var(--muted);font-size:12px}
+.tip-opt input:checked+span{border-color:#c9a24a;background:#faf4e4;box-shadow:0 0 0 2px #c9a24a inset}
+.tip-opt input:focus-visible+span{outline:2px solid #141414;outline-offset:2px}
+.batch-row span{display:flex;flex-direction:column}
+.batch-send{display:flex;gap:18px;padding-left:28px}
+@media (max-width:600px){.tip-row{grid-template-columns:repeat(3,1fr)}}

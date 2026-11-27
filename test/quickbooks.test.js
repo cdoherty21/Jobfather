@@ -171,3 +171,19 @@ test('quickbooks keys and oauth state are validated',async()=>{
  const bad=await c.raw('/oauth/quickbooks/callback?state=wrong&code=x&realmId=123');
  assert.match(bad.headers.get('Location'),/qb_error=/);
 });
+
+test('invoice line items reach QuickBooks as separate lines that add up to the total',async()=>{
+ const {c,qb,syncAll}=await setup();
+ const cust=(await c.call('customers','POST',{name:'Line Items Client'})).body.id;
+ const job=(await c.call('jobs','POST',{customer_id:cust,title:'Basement cleanout'})).body.id;
+ await c.call('jobs/'+encodeURIComponent(job),'PATCH',{status:'completed'});
+ const inv=(await c.call('workflows/job-to-invoice','POST',{id:job})).body.id;
+ await c.call('invoice_line_items','POST',{invoice_id:inv,description:'Full truck load',quantity:1,unit_price_cents:55000,position:0});
+ await c.call('invoice_line_items','POST',{invoice_id:inv,description:'Mattress fee',quantity:2,unit_price_cents:2500,position:1});
+ await c.call('workflows/invoice-recalculate','POST',{id:inv});
+ await c.call('invoices/'+encodeURIComponent(inv),'PATCH',{status:'sent'});
+ await syncAll();
+ const q=[...qb.db.Invoice.values()][0];
+ assert.deepEqual(q.Line.map(l=>[l.Description,l.SalesItemLineDetail.Qty,l.SalesItemLineDetail.UnitPrice,l.Amount]),[['Full truck load',1,550,550],['Mattress fee',2,25,50]]);
+ assert.equal(q.Line.reduce((n,l)=>n+l.Amount,0),600);
+});

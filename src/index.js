@@ -3,12 +3,13 @@ import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.j
 import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
+import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
 import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense} from './team.js';
 import {dataApi,headers} from './worker.js';
 import {audit,currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
-import {retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
+import {stripeMaintenance,retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
 import {qbStatus,saveQbConfig,qbStart,qbCallback,qbDisconnect,qbItems,qbAccounts,saveQbOptions,qbSync,qbRetry,qbScheduled} from './quickbooks.js';
 import {calendarUrl,calendarFeed} from './calendar.js';
 import {googleStatus,saveGoogleConfig,saveGoogleOptions,googleStart,googleCallback,googleDisconnect,googleSync,googleRetry,googleScheduled,rememberOrigin} from './google.js';
@@ -176,6 +177,13 @@ async function route(request,env,ctx){
   if(m&&!m[2]&&method==='GET')return json(await getSeries(env,m[1]));
   if(m&&m[2]&&method==='POST'){const b=await request.json().catch(()=>({}));return json(await stopSeries(env,user,m[1],{removeFuture:b.removeFuture!==false}));}
  }
+ // Invoicing
+ m=/^\/api\/invoices\/([^/]+)\/send$/.exec(path);
+ if(m&&method==='POST'){const b=await request.json().catch(()=>({}));const r=await sendInvoice(env,user,origin,decodeURIComponent(m[1]),{sms:b.sms===true,email:b.email===true,message:b.message});const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+ if(path==='/api/billing/uninvoiced'&&method==='GET')return json(await uninvoicedJobs(env));
+ if(path==='/api/billing/batch'&&method==='POST'){const r=await batchInvoice(env,user,origin,await request.json());const comms=afterMutation(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+ m=/^\/api\/(invoice|quote)_line_items\/([^/]+)\/delete$/.exec(path);
+ if(m&&method==='POST')return json(await deleteLineItem(env,m[1],decodeURIComponent(m[2])));
  // Job forms / checklists and photos
  if(path==='/api/forms/templates'&&method==='GET')return json(await listTemplates(env));
  if(path==='/api/forms/templates'&&method==='POST')return json(await saveTemplate(env,user,null,await request.json()),201);
@@ -258,5 +266,5 @@ export default {
    return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
   }
  },
- async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));},
+ async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));ctx.waitUntil(stripeMaintenance(env).catch(e=>console.error('stripe',e)));},
 };

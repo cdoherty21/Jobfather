@@ -510,7 +510,7 @@ async function listPage(root, params, cfg) {
     cfg.tabs ? api('dashboard') : null,
   ]);
   const more = rows.length > size; rows.length = Math.min(rows.length, size);
-  root.append(pageHead(cfg.title, cfg.sub, cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
+  root.append(pageHead(cfg.title, cfg.sub, cfg.extra ? cfg.extra() : null, cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
   const card = h('div', {class: 'card'});
   const link = o => '#/' + cfg.path + (qs(o) ? '?' + qs(o) : '');
   if (cfg.tabs) {
@@ -738,23 +738,24 @@ async function quoteDetail(root, id) {
   if (a.events.length) side.append(card('History', h('ul', {class: 'list-plain timeline'}, ...a.events.map(e => h('li', null, two(LABEL[e.kind] || e.kind, [e.detail, e.actor === 'customer' ? 'by client' : e.user_name || e.username ? 'by ' + (e.user_name || e.username) : ''].filter(Boolean).join(' · ')), h('span', {class: 'cell-sub', text: fmtDateTime(e.created_at)}))))));
   if (a.revisions.length) side.append(card('Earlier versions', h('ul', {class: 'list-plain'}, ...a.revisions.map(r => h('li', null, two('Version ' + r.version + ' · ' + money(r.snapshot.total_cents), r.snapshot.items.map(i => i.description).join(', ').slice(0, 120) || 'Single total'), h('span', {class: 'cell-sub', text: fmtDate(r.created_at)}))))));
 }
-function sendQuoteDrawer(q) {
-  openDrawer((q.status === 'sent' ? 'Resend' : 'Send') + ' quote #' + shortId(q.id), async body => {
+function sendQuoteDrawer(q, kind = 'quote') {
+  const inv = kind === 'invoice';
+  openDrawer((q.status === 'draft' ? 'Send' : 'Resend') + ' ' + kind + ' #' + shortId(q.id), async body => {
     const [opts, c] = await Promise.all([api('hub/delivery-options'), api('customers/' + enc(q.customer_id))]);
     const sms = h('input', {type: 'checkbox', checked: opts.sms.ready && !!c.phone, disabled: !opts.sms.ready || !c.phone});
     const mail = h('input', {type: 'checkbox', checked: opts.email.ready && !!c.email, disabled: !opts.email.ready || !c.email});
     const msg = h('textarea', {maxLength: 1000, value: q.message || '', placeholder: 'Optional note, e.g. “Thanks for having us out today!”'});
     const why = (ready, reason, has, what) => !has ? 'No ' + what + ' on file for this client.' : ready ? null : reason;
-    body.append(h('p', {class: 'muted', text: 'The client gets a secure link to their client hub (Garbage Gladiators branding). They can choose add-ons, sign to approve' + (q.deposit_cents ? ', pay the ' + money(q.deposit_cents) + ' deposit' : '') + ' or ask for changes. You’ll get a notification when they respond.'}),
+    body.append(h('p', {class: 'muted', text: inv ? 'The client gets a secure link to their client hub (Garbage Gladiators branding) where they can see the invoice and pay by card' + (q.due_date ? '.' : '. The due date is set from your payment terms (Settings → Company).') + ' You’ll get a notification when they view or pay it.' : 'The client gets a secure link to their client hub (Garbage Gladiators branding). They can choose add-ons, sign to approve' + (q.deposit_cents ? ', pay the ' + money(q.deposit_cents) + ' deposit' : '') + ' or ask for changes. You’ll get a notification when they respond.'}),
       h('label', {class: 'field check'}, sms, h('span', {text: 'Text it to ' + (c.phone || 'the client')})), why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number') ? h('div', {class: 'hint', text: why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number')}) : '',
       h('label', {class: 'field check'}, mail, h('span', {text: 'Email it to ' + (c.email || 'the client') + (opts.email.from ? ' from ' + opts.email.from : '')})), why(opts.email.ready, opts.email.reason, !!c.email, 'email address') ? h('div', {class: 'hint', text: why(opts.email.ready, opts.email.reason, !!c.email, 'email address')}) : '',
       field('Message (optional)', msg),
       h('div', {class: 'note', text: 'Leave both boxes unticked to just get the link and send it yourself (for example from your own phone).'}));
     return async () => {
-      const r = await api('quotes/' + enc(q.id) + '/send', 'POST', {sms: sms.checked, email: mail.checked, message: msg.value.trim() || null});
+      const r = await api((inv ? 'invoices/' : 'quotes/') + enc(q.id) + '/send', 'POST', {sms: sms.checked, email: mail.checked, message: msg.value.trim() || null});
       const failed = Object.entries(r.results).filter(([, v]) => !v.ok);
       const okCh = Object.entries(r.results).filter(([, v]) => v.ok).map(([k]) => k === 'sms' ? 'text' : 'email');
-      setTimeout(() => showLinkDrawer('Quote link', r.url, okCh.length ? 'Sent by ' + okCh.join(' and ') + '.' : 'Quote marked as sent. Copy this link and send it to the client.', failed.map(([k, v]) => (k === 'sms' ? 'Text' : 'Email') + ' not sent: ' + v.reason)));
+      setTimeout(() => showLinkDrawer(inv ? 'Invoice link' : 'Quote link', r.url, okCh.length ? 'Sent by ' + okCh.join(' and ') + '.' : (inv ? 'Invoice' : 'Quote') + ' marked as sent. Copy this link and send it to the client.', failed.map(([k, v]) => (k === 'sms' ? 'Text' : 'Email') + ' not sent: ' + v.reason)));
     };
   }, 'Send');
 }
@@ -801,7 +802,7 @@ async function jobDetail(root, id) {
   if (j.status === 'unscheduled') actions.push(btn('Schedule', () => recordForm('jobs', j), 'primary', 'calendar'));
   if (j.status === 'scheduled') actions.push(btn('Start job', () => act(() => patch('jobs', j.id, {status: 'in_progress'}, 'Job started')), 'primary'));
   if (['scheduled', 'in_progress'].includes(j.status)) actions.push(btn('Mark complete', () => act(() => patch('jobs', j.id, {status: 'completed'}, 'Job completed')), j.status === 'in_progress' ? 'primary' : '', 'check'));
-  if (j.status === 'completed' && j.quote_id && !invoices.length) actions.push(btn('Create invoice', () => act(async () => { const r = await api('workflows/job-to-invoice', 'POST', {id: j.id}); toast('Draft invoice created'); go('invoices/' + enc(r.id)); }), 'gold', 'invoice'));
+  if (j.status === 'completed' && !invoices.length) actions.push(btn('Create invoice', () => act(async () => { const r = await api('workflows/job-to-invoice', 'POST', {id: j.id}); toast('Draft invoice created'); go('invoices/' + enc(r.id)); }), 'gold', 'invoice'));
   if (invoices.length) actions.push(h('a', {class: 'btn', href: '#/invoices/' + enc(invoices[0].id)}, icon('invoice'), h('span', {text: 'View invoice'})));
   if (window.JFComms) { const omw = window.JFComms.onMyWayButton(j); if (omw) actions.push(omw); }
   root.append(crumb('#/jobs', 'Jobs'));
@@ -825,9 +826,9 @@ async function jobDetail(root, id) {
 
 PAGES.invoices = async (root, id, params) => {
   if (id) return invoiceDetail(root, id);
-  await listPage(root, params, {table: 'invoices', path: 'invoices', title: 'Invoices', newLabel: 'New invoice', tabs: ['draft', 'sent', 'partial', 'paid'],
+  await listPage(root, params, {table: 'invoices', path: 'invoices', title: 'Invoices', newLabel: 'New invoice', tabs: ['draft', 'sent', 'partial', 'paid'], extra: () => btn('Invoice completed jobs', batchInvoiceDrawer, '', 'invoice'),
     emptyTitle: 'No invoices yet', emptyText: 'Create invoices from completed jobs.', href: r => '#/invoices/' + enc(r.id),
-    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + shortId(r.id)))}, {label: 'Job', hideSm: true, render: r => r.job_title}, {label: 'Status', render: r => badge('invoices', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}, {label: 'Balance', num: true, render: r => ['void', 'draft'].includes(r.status) ? '—' : money(r.total_cents - r.paid_cents)}]});
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + shortId(r.id)))}, {label: 'Job', hideSm: true, render: r => r.job_title}, {label: 'Status', render: r => r.due_date && ['sent', 'partial'].includes(r.status) && r.due_date < localYmd(new Date()) ? h('span', {class: 'badge b-red', text: 'Overdue'}) : badge('invoices', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}, {label: 'Balance', num: true, render: r => ['void', 'draft'].includes(r.status) ? '—' : money(r.total_cents - r.paid_cents)}]});
 };
 async function invoiceDetail(root, id) {
   const [inv, payments, ints] = await Promise.all([api('invoices/' + enc(id)), api('payments?' + qs({invoice_id: id, limit: 100})), api('integrations').catch(() => null)]);
@@ -835,7 +836,8 @@ async function invoiceDetail(root, id) {
   const balance = inv.total_cents - inv.paid_cents, locked = ['partial', 'paid'].includes(inv.status);
   const actions = [];
   if (!locked && inv.status !== 'void') actions.push(btn('Edit', () => recordForm('invoices', inv), '', 'edit'));
-  if (inv.status === 'draft') actions.push(btn('Mark as sent', () => act(() => patch('invoices', inv.id, {status: 'sent'}, 'Invoice marked as sent')), 'primary'));
+  if (inv.status === 'draft') actions.push(btn('Send to client', () => sendQuoteDrawer(inv, 'invoice'), 'primary', 'send'), dropdown('More', [['Mark as sent (I sent it myself)', () => act(() => patch('invoices', inv.id, {status: 'sent'}, 'Invoice marked as sent'))]]));
+  if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Resend', () => sendQuoteDrawer(inv, 'invoice'), '', 'send'));
   if (['sent', 'partial'].includes(inv.status) && stripeOn) actions.push(btn('Copy payment link', () => act(async () => { const r = await api('invoices/' + enc(inv.id) + '/pay-link', 'POST', {}); try { await navigator.clipboard.writeText(r.url); toast('Stripe payment link copied (' + money(r.amount) + ') — text or email it to the client'); } catch { prompt('Copy this payment link:', r.url); } }), '', 'card'));
   actions.push(h('a', {class: 'btn', href: '/print/invoice/' + enc(inv.id), target: '_blank', rel: 'noopener'}, icon('invoice'), h('span', {text: 'Print / PDF'})));
   if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Record payment', () => paymentForm(inv), 'gold', 'card'));
@@ -844,10 +846,11 @@ async function invoiceDetail(root, id) {
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Invoice #' + shortId(inv.id)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('invoices', inv.status), h('span', {text: 'for '}), clientLink(inv.customer_id, inv.customer_name)))), h('div', {class: 'actions'}, ...actions)));
   const pct = inv.total_cents ? Math.min(100, Math.round(inv.paid_cents / inv.total_cents * 100)) : 0;
   const bar = h('div', {class: 'progress'}, h('span')); bar.firstChild.style.width = pct + '%';
-  const payList = payments.length ? h('ul', {class: 'list-plain'}, ...payments.map(p => h('li', null, two(money(p.amount_cents) + ' · ' + p.provider[0].toUpperCase() + p.provider.slice(1), [fmtDate(p.created_at), p.reference ? 'Ref ' + p.reference : ''].filter(Boolean).join(' · ')), h('span', {class: 'badge b-green', text: 'Received'}))))
+  const payList = payments.length ? h('ul', {class: 'list-plain'}, ...payments.map(p => h('li', null, two(money(p.amount_cents) + ' · ' + p.provider[0].toUpperCase() + p.provider.slice(1) + (p.tip_cents ? ' + ' + money(p.tip_cents) + ' tip' : ''), [fmtDate(p.created_at), p.reference ? 'Ref ' + p.reference : ''].filter(Boolean).join(' · ')), p.refunded_cents ? h('span', {class: 'badge b-red', text: 'Refunded ' + money(p.refunded_cents)}) : h('span', {class: 'badge b-green', text: 'Received'}))))
     : emptyState('No payments yet', inv.status === 'draft' ? 'Mark the invoice as sent to start collecting.' : 'Record cash or check payments as they come in.');
   const main = h('div', {class: 'stack'},
-    h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Summary'})), h('div', {class: 'card-body'}, props([['Job', h('a', {href: '#/jobs/' + enc(inv.job_id), text: inv.job_title || 'View job'})], ['Issued', fmtDate(inv.created_at)]])),
+    await invoiceLines(inv),
+    h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Summary'})), h('div', {class: 'card-body'}, props([['Job', h('a', {href: '#/jobs/' + enc(inv.job_id), text: inv.job_title || 'View job'})], ['Issued', fmtDate(inv.created_at)], inv.sent_at ? ['Sent', fmtDateTime(inv.sent_at)] : null, inv.viewed_at ? ['Viewed by client', fmtDateTime(inv.viewed_at)] : inv.sent_at ? ['Viewed by client', 'Not yet'] : null, inv.due_date ? ['Due', h('span', {class: balance > 0 && inv.due_date < localYmd(new Date()) && inv.status !== 'void' ? 'profit-neg' : '', text: fmtDay(inv.due_date) + (balance > 0 && inv.due_date < localYmd(new Date()) && inv.status !== 'void' ? ' · overdue' : '')})] : null])),
       h('div', {class: 'totals'}, h('div', null, h('span', {class: 'muted', text: 'Total'}), h('span', {class: 'mono', text: money(inv.total_cents)})), h('div', null, h('span', {class: 'muted', text: 'Payments'}), h('span', {class: 'mono', text: '−' + money(inv.paid_cents)})), h('div', {class: 'grand'}, h('span', {text: 'Balance due'}), h('span', {class: 'mono', text: money(inv.status === 'void' ? 0 : balance)})))),
     card('Payments', payList));
   const side = h('div', {class: 'stack'}, card('Collection', h('div', {class: 'card-body'}, h('div', {class: 'kpi', style: null}, h('span', {text: pct + '% collected'}), h('strong', {class: 'mono', text: money(inv.paid_cents)}), h('small', {text: 'of ' + money(inv.total_cents)})), bar)),
@@ -855,6 +858,47 @@ async function invoiceDetail(root, id) {
     card('Accounting', h('div', {class: 'card-body'}, props([['QuickBooks', !qbOn ? h('a', {href: '#/settings/integrations', text: 'Not connected'}) : inv.qb_id ? h('span', {class: 'badge b-green', text: 'Synced'}) : inv.qb_error ? h('span', {class: 'profit-neg', text: inv.qb_error}) : ['draft', 'void'].includes(inv.status) ? 'Syncs once sent' : 'Waiting for next sync'], ['Card payments', stripeOn ? 'Stripe connected' : h('a', {href: '#/settings/integrations', text: 'Connect Stripe'})]]))));
   side.querySelector('.kpi').style.padding = '0';
   root.append(h('div', {class: 'grid detail'}, main, side));
+}
+async function invoiceLines(inv) {
+  const items = await api('invoice_line_items?' + qs({invoice_id: inv.id, limit: 100}));
+  const draft = inv.status === 'draft', lt = i => Math.round(i.quantity * i.unit_price_cents);
+  const sum = items.reduce((n, i) => n + lt(i), 0);
+  const tbody = h('tbody', null, ...items.map(it => h('tr', null, h('td', {class: 'cell-main', text: it.description}), h('td', {class: 'num', text: String(it.quantity)}), h('td', {class: 'num', text: money(it.unit_price_cents)}), h('td', {class: 'num', text: money(lt(it))}),
+    h('td', {class: 'num'}, draft ? h('div', {class: 'actions'}, btn('Edit', () => invoiceItemForm(inv, it, items.length), 'sm ghost'), btn('Remove', () => act(async () => { await api('invoice_line_items/' + enc(it.id) + '/delete', 'POST', {}); toast('Line removed'); route(); }), 'sm ghost')) : null))));
+  const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
+    : emptyState('No line items', draft ? 'Add what you did: truck loads, item fees, labor.' : 'This invoice was billed as a single total.');
+  const note = draft && items.length && sum !== inv.total_cents ? h('div', {class: 'totals'}, btn('Update total to ' + money(sum), () => act(async () => { await api('workflows/invoice-recalculate', 'POST', {id: inv.id}); toast('Invoice total updated'); route(); }), 'sm gold')) : null;
+  return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? btn('Add line item', () => invoiceItemForm(inv, null, items.length), 'sm', 'plus') : null), table, note);
+}
+function invoiceItemForm(inv, it, count) {
+  openDrawer(it ? 'Edit line item' : 'Add line item', body => {
+    const desc = h('textarea', {required: true, value: it?.description || '', maxLength: 4000, placeholder: 'e.g. Full truck load'});
+    const qty = h('input', {type: 'number', min: '0.01', step: 'any', required: true, value: it?.quantity ?? 1});
+    const price = h('input', {type: 'number', min: '0', step: '0.01', required: true, value: it ? (it.unit_price_cents / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, price);
+    body.append(field('Description', desc), h('div', {class: 'row2'}, field('Quantity', qty), field('Unit price', price)));
+    return async () => {
+      const data = {description: desc.value.trim(), quantity: Number(qty.value), unit_price_cents: Math.round(Number(price.value) * 100)};
+      if (it) await api('invoice_line_items/' + enc(it.id), 'PATCH', data); else await api('invoice_line_items', 'POST', {...data, invoice_id: inv.id, position: count});
+      await api('workflows/invoice-recalculate', 'POST', {id: inv.id}); toast(it ? 'Line item updated' : 'Line item added'); route();
+    };
+  }, it ? 'Save' : 'Add item');
+}
+function batchInvoiceDrawer() {
+  openDrawer('Invoice completed jobs', async body => {
+    const [jobs, opts] = await Promise.all([api('billing/uninvoiced'), api('hub/delivery-options').catch(() => ({sms: {}, email: {}}))]);
+    if (!jobs.length) { body.append(emptyState('All caught up', 'Every completed job already has an invoice.')); return async () => {}; }
+    const boxes = jobs.map(j => { const c = h('input', {type: 'checkbox', value: j.id, checked: j.ready, disabled: !j.ready}); return [c, h('label', {class: 'field check batch-row'}, c, h('span', null, h('span', {class: 'cell-main', text: j.title + ' — ' + j.customer_name}), h('span', {class: 'cell-sub', text: (j.scheduled_start ? fmtDate(j.scheduled_start) + ' · ' : '') + (!j.ready ? 'Quote not approved yet' : j.quote_total_cents != null ? money(j.quote_total_cents) : 'No quote — add line items after')})))]; });
+    const send = h('input', {type: 'checkbox'}), sms = h('input', {type: 'checkbox', disabled: !opts.sms.ready}), email = h('input', {type: 'checkbox', disabled: !opts.email.ready});
+    const sendOpts = h('div', {class: 'batch-send', hidden: true}, h('label', {class: 'field check'}, sms, h('span', {text: 'by text' + (opts.sms.ready ? '' : ' (not set up)')})), h('label', {class: 'field check'}, email, h('span', {text: 'by email' + (opts.email.ready ? '' : ' (not set up)')})));
+    send.onchange = () => { sendOpts.hidden = !send.checked; };
+    body.append(h('p', {class: 'muted', text: jobs.length + ' completed job' + (jobs.length === 1 ? '' : 's') + ' without an invoice. Each gets a draft invoice with the quote’s line items.'}), ...boxes.map(b => b[1]),
+      h('label', {class: 'field check'}, send, h('span', {text: 'Send them to clients right away (jobs without a price stay as drafts)'})), sendOpts);
+    return async () => {
+      const r = await api('billing/batch', 'POST', {jobIds: boxes.filter(b => b[0].checked).map(b => b[0].value), send: send.checked, sms: sms.checked, email: email.checked});
+      toast(r.created.length + ' invoice' + (r.created.length === 1 ? '' : 's') + ' created' + (r.sent.length ? ', ' + r.sent.length + ' sent' : '') + (r.skipped.length ? ' · ' + r.skipped.length + ' skipped' : ''));
+      route();
+    };
+  }, 'Create invoices');
 }
 function paymentForm(inv) {
   const balance = inv.total_cents - inv.paid_cents, key = crypto.randomUUID();
@@ -1040,6 +1084,7 @@ SETTINGS.company = async root => {
     h('div', {class: 'row2'}, field('Website', inp('website')), field('Business address', inp('address', {max: 300}))),
     field('Quote terms', inp('quoteTerms', {area: true, max: 1500}), 'Printed at the bottom of every quote.'),
     field('Invoice terms', inp('invoiceTerms', {area: true, max: 1500}), 'Printed at the bottom of every invoice.'),
+    field('Payment due', (f.paymentTermsDays = select([['0', 'On receipt'], ['7', '7 days after sending'], ['15', '15 days after sending'], ['30', '30 days after sending']], co.paymentTermsDays || '0', 'Payment due')), 'Sets the due date when you send an invoice. Overdue invoices are flagged.'),
   ], 'Save company details', async () => { await api('company', 'POST', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); toast('Company details saved'); route(); });
   root.append(card('Company details on quotes & invoices', h('div', {class: 'card-body'}, h('div', {class: 'note', text: 'Customers see these details and the Garbage Gladiators logo on printed quotes and invoices — never the Jobfather name.'}), form)));
   root.lastChild.querySelector('.note').style.marginBottom = '16px';
@@ -1048,7 +1093,8 @@ SETTINGS.company = async root => {
   const hub = card('Client hub', h('div', {class: 'card-body stack'},
     h('p', {class: 'muted', text: 'Each client gets a private Garbage Gladiators page (sent with quotes, or from their client page) to approve and sign quotes, pay deposits and invoices, see upcoming appointments and request new work.'}),
     toggle('autoCreateJob', 'Create a job automatically when a client approves a quote', 'The job is created unscheduled, ready for you to book.'),
-    toggle('allowRequests', 'Let clients request new work from their hub')));
+    toggle('allowRequests', 'Let clients request new work from their hub'),
+    toggle('allowTips', 'Offer a tip (10%, 15%, 20% or custom) when clients pay online', 'Tips are recorded separately from the invoice and aren’t sent to QuickBooks.')));
   hub.style.marginTop = '18px'; root.append(hub);
 };
 SETTINGS.account = async root => {

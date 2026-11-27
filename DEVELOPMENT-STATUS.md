@@ -4,8 +4,8 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 
 ## Where things run
 - **Live app:** https://jobfather.doherty-connor30.workers.dev (Cloudflare Workers, free plan)
-- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0013.
-- **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync, phone/text jobs, then recurring-visit generation.
+- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0014.
+- **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync, phone/text jobs, recurring-visit generation, then a one-time Stripe webhook upgrade (adds the refund event).
 - **Repo:** `main` is what's deployed.
 
 ## How to work on it
@@ -32,6 +32,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Customer Hub (client links, approvals, signatures, deposits, quote sending) | `src/hub.js`, `public/hub.js` |
 | Notifications bell | `src/notify.js` |
 | Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
+| Invoice sending, batch invoicing, line-item deletes | `src/billing.js` (hub invoice page + tips in `src/hub.js`) |
 | Checklists (job forms) and job photos | `src/forms.js`, `public/forms.js` |
 | Recurring series, day routes, reschedule notices | `src/schedule.js`, `public/schedule.js` (Leaflet in `public/leaflet.*`) |
 | Email (Gmail send-only) | `src/email.js` |
@@ -71,6 +72,13 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - required checklists block "complete" (office PATCH and crew button)
   - before/after photos resized in the browser and stored in D1, or R2 when a `PHOTOS` bucket binding exists
   - photos are excluded from backup files
+- **Phase 6 (invoicing & payments):**
+  - invoice line items: database trigger copies the approved quote's chosen items; editable on drafts; pushed to QuickBooks line by line
+  - jobs without a quote can be invoiced
+  - send by text/Gmail via the hub, due dates from payment terms, overdue flags, view tracking
+  - batch invoicing
+  - hub invoice page with tips via Stripe Checkout (tip kept in `payments.tip_cents`)
+  - `charge.refunded` webhook records `payments.refunded_cents`
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
@@ -79,12 +87,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 2. **Phase 3 leftovers:** custom permission sets, optional GPS clock-in location (needs consent).
 3. **Phase 4 leftovers:** custom recurrence rules, a time-grid day view with drag to change time, live-traffic routing (would need a paid maps API, so not without approval).
 4. **Phase 5 leftovers:** signature question type, conditional questions, sharing photos in the client hub. To move photos to R2: the owner enables R2 in the Cloudflare dashboard (needs a payment method; 10 GB free), creates a bucket and adds a `PHOTOS` binding in `wrangler.toml`. New photos then go to R2 automatically.
-5. **Phase 6:**
-   - invoice line items
-   - batch invoicing
-   - an email invoice button
-   - tips
-   - refunds recorded from Stripe
+5. **Phase 6 leftovers:** saved cards / autopay, late fees, in-app refunds, invoice reminder emails (with the automation engine).
 6. **Phase 7:** a general automation engine (trigger → conditions → actions), with default workflows A–J from the owner's brief.
 7. **Phase 8:** products & services catalog, custom fields.
 8. **Phase 9:** reports (revenue, A/R aging, profit by job and service, lead sources), intelligent dashboard and daily briefing (deterministic, no AI).

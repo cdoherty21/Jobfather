@@ -14,8 +14,9 @@ export async function workflow(db,action,input){
  }
  if(action==='job-to-invoice'){
  const id='job-invoice:'+sourceId;
- const result=await db.prepare("INSERT INTO invoices(id,job_id,total_cents,status) SELECT ?,j.id,q.total_cents,'draft' FROM jobs j JOIN quotes q ON q.id=j.quote_id AND q.customer_id=j.customer_id WHERE j.id=? AND j.status='completed' AND q.status='approved' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id=j.id)").bind(id,sourceId).run();
- if(!result.meta.changes)return {status:409,body:{error:'Job must be completed, linked to an approved quote and not already invoiced'}};
+ // Jobs without a quote get a $0 draft to add line items to; quoted jobs start from the approved quote total.
+ const result=await db.prepare("INSERT INTO invoices(id,job_id,total_cents,status) SELECT ?,j.id,coalesce(q.total_cents,0),'draft' FROM jobs j LEFT JOIN quotes q ON q.id=j.quote_id AND q.customer_id=j.customer_id WHERE j.id=? AND j.status='completed' AND (j.quote_id IS NULL OR q.status='approved') AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id=j.id)").bind(id,sourceId).run();
+ if(!result.meta.changes)return {status:409,body:{error:'Job must be completed, its quote (if any) approved, and not already invoiced'}};
  return {status:201,body:{id}};
  }
  if(action==='quote-recalculate'){
@@ -24,6 +25,14 @@ export async function workflow(db,action,input){
  const result=await db.prepare("UPDATE quotes SET total_cents="+sum+" WHERE id=? AND status='draft' AND EXISTS (SELECT 1 FROM quote_line_items li WHERE li.quote_id=quotes.id)").bind(sourceId).run();
  if(!result.meta.changes)return {status:409,body:{error:'Quote must be a draft with at least one line item'}};
  const row=await db.prepare('SELECT total_cents FROM quotes WHERE id=?').bind(sourceId).first();
+ return {status:200,body:{id:sourceId,total_cents:row?.total_cents??null}};
+ }
+ if(action==='invoice-recalculate'){
+ // Draft invoices only: total = sum of line items.
+ const sum="(SELECT coalesce(sum(CAST(round(li.quantity*li.unit_price_cents) AS INTEGER)),0) FROM invoice_line_items li WHERE li.invoice_id=invoices.id)";
+ const result=await db.prepare("UPDATE invoices SET total_cents="+sum+" WHERE id=? AND status='draft'").bind(sourceId).run();
+ if(!result.meta.changes)return {status:409,body:{error:'Only draft invoices can be changed'}};
+ const row=await db.prepare('SELECT total_cents FROM invoices WHERE id=?').bind(sourceId).first();
  return {status:200,body:{id:sourceId,total_cents:row?.total_cents??null}};
  }
  if(action==='record-payment'){

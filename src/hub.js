@@ -5,7 +5,7 @@
 import {randomToken,sha256,escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
 import {getCompany} from './documents.js';
-import {customerOrigin,stripeConnected,createCheckout,payLink} from './stripe.js';
+import {customerOrigin,stripeConnected,createCheckout} from './stripe.js';
 import {notify} from './notify.js';
 import {getPlain,setPlain} from './settings.js';
 import {sendEmail,emailStatus,documentEmail,validEmail} from './email.js';
@@ -22,7 +22,7 @@ const enc=encodeURIComponent;
 export const hubOrigin=(env,origin)=>customerOrigin(env)||origin;
 
 // ---------- Settings ----------
-const HUB_DEFAULTS={autoCreateJob:true,requireSignature:true,allowRequests:true};
+const HUB_DEFAULTS={autoCreateJob:true,requireSignature:true,allowRequests:true,allowTips:true};
 export async function getHubSettings(env){return {...HUB_DEFAULTS,...(await getPlain(env,'hub')||{})};}
 export async function saveHubSettings(env,user,body){
  const cur=await getHubSettings(env),out={...cur};
@@ -167,11 +167,11 @@ export async function hubRequest(request,env,url){
   if(method==='POST'&&action==='changes')return respond(env,link,token,q,form,'changes');
   if(method==='POST'&&action==='deposit')return depositCheckout(env,link,token,q,url);
  }
- if(section==='invoices'&&id&&action==='pay'&&method==='POST'){
-  const inv=await env.DB.prepare("SELECT i.id FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE i.id=? AND j.customer_id=? AND i.status IN ('sent','partial')").bind(id,link.customer_id).first();
+ if(section==='invoices'&&id){
+  const inv=await env.DB.prepare("SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title job_title,j.scheduled_start,p.address FROM invoices i JOIN jobs j ON j.id=i.job_id LEFT JOIN properties p ON p.id=j.property_id WHERE i.id=? AND j.customer_id=? AND i.status IN ('sent','partial','paid')").bind(id,link.customer_id).first();
   if(!inv)return invalid(env);
-  try{const r=await payLink(env,url.origin,inv.id);return Response.redirect(r.url,303);}
-  catch{return Response.redirect(url.origin+'/hub/'+token+'?pay=unavailable#invoices',303);}
+  if(!action&&method==='GET')return invoicePage(env,link,token,inv,url);
+  if(action==='pay'&&method==='POST')return invoiceCheckout(env,link,token,inv,form,url);
  }
  if(section==='request'&&method==='POST')return newRequest(env,link,token,form,url);
  return invalid(env);
@@ -192,7 +192,7 @@ async function overview(env,link,token,url){
  body+=`<section class="hub-card"><h2>Upcoming appointments</h2>${visits.results.length?`<ul class="hub-list">${visits.results.map(v=>`<li><div><strong>${e(fmtVisit(v))}</strong><small>${e(v.title)}${v.address?' · '+e(v.address):''}</small></div></li>`).join('')}</ul>`:'<p class="muted">No upcoming appointments.</p>'}</section>`;
  body+=`<section class="hub-card" id="quotes"><h2>Quotes</h2>${quotes.results.length?`<ul class="hub-list">${quotes.results.map(q=>`<li><a href="/hub/${e(token)}/quotes/${enc(q.id)}"><div><strong>Quote #${e(num(q.id))}</strong><small>${e(fmtDate(q.sent_at||q.created_at))}</small></div><div class="hub-right"><span class="mono">${money(q.total_cents)}</span>${pill(expired(q)?statusLabel.expired:statusLabel[q.status]||[q.status,'gray'])}</div></a></li>`).join('')}</ul>`:'<p class="muted">No quotes yet.</p>'}</section>`;
  const payable=await stripeConnected(env);
- body+=`<section class="hub-card" id="invoices"><h2>Invoices</h2>${invoices.results.length?`<ul class="hub-list">${invoices.results.map(i=>{const bal=i.total_cents-i.paid_cents;return `<li><div><strong>Invoice #${e(num(i.id))}</strong><small>${e(i.title)} · ${e(fmtDate(i.created_at))}</small></div><div class="hub-right"><span class="mono">${money(bal>0?bal:i.total_cents)}</span>${pill(invLabel[i.status]||[i.status,'gray'])}${bal>0&&payable?`<form method="post" action="/hub/${e(token)}/invoices/${enc(i.id)}/pay"><button class="btn primary sm" type="submit">Pay ${money(bal)}</button></form>`:''}</div></li>`;}).join('')}</ul>`:'<p class="muted">No invoices yet.</p>'}${invoices.results.some(i=>i.total_cents>i.paid_cents)&&!payable?'<p class="muted small">To pay, please contact us.</p>':''}</section>`;
+ body+=`<section class="hub-card" id="invoices"><h2>Invoices</h2>${invoices.results.length?`<ul class="hub-list">${invoices.results.map(i=>{const bal=i.total_cents-i.paid_cents;return `<li><a href="/hub/${e(token)}/invoices/${enc(i.id)}"><div><strong>Invoice #${e(num(i.id))}</strong><small>${e(i.title)} · ${e(fmtDate(i.created_at))}</small></div><div class="hub-right"><span class="mono">${money(bal>0?bal:i.total_cents)}</span>${pill(invLabel[i.status]||[i.status,'gray'])}${bal>0&&payable?'<span class="btn primary sm">Pay</span>':''}</div></a></li>`;}).join('')}</ul>`:'<p class="muted">No invoices yet.</p>'}${invoices.results.some(i=>i.total_cents>i.paid_cents)&&!payable?'<p class="muted small">To pay, please contact us.</p>':''}</section>`;
  if(settings.allowRequests)body+=`<section class="hub-card" id="request"><h2>Request more work</h2><form method="post" action="/hub/${e(token)}/request" class="hub-form"><label for="desc">What do you need removed?</label><textarea id="desc" name="description" required maxlength="2000" rows="4" placeholder="Items, rough volume, stairs or access notes, preferred dates…"></textarea><button class="btn primary" type="submit">Send request</button></form></section>`;
  return page(co,'Your account',body,{token});
 }
@@ -320,4 +320,49 @@ async function newRequest(env,link,token,form,url){
  await env.DB.prepare("INSERT INTO requests(id,customer_id,description,status,source) VALUES (?,?,?,'new','hub')").bind(id,link.customer_id,desc.slice(0,2000)).run();
  await notify(env,{kind:'request',title:'New request from '+link.name,body:desc.slice(0,200),link:'#/requests/'+enc(id)});
  return Response.redirect(url.origin+'/hub/'+token+'?sent=1',303);
+}
+
+// ---------- Invoices in the hub ----------
+async function invoicePage(env,link,token,inv,url){
+ const co=await getCompany(env),settings=await getHubSettings(env);
+ if(!inv.viewed_at){
+  const r=await env.DB.prepare("UPDATE invoices SET viewed_at=datetime('now') WHERE id=? AND viewed_at IS NULL").bind(inv.id).run();
+  if(r.meta.changes)await notify(env,{kind:'invoice_viewed',title:link.name+' viewed invoice #'+num(inv.id),link:'#/invoices/'+enc(inv.id),dedupeKey:'inv-viewed:'+inv.id});
+ }
+ const items=(await env.DB.prepare('SELECT * FROM invoice_line_items WHERE invoice_id=? ORDER BY position,created_at,id').bind(inv.id).all()).results;
+ const pays=(await env.DB.prepare('SELECT amount_cents,tip_cents,provider,created_at FROM payments WHERE invoice_id=? ORDER BY created_at').bind(inv.id).all()).results;
+ const balance=Math.max(0,inv.total_cents-inv.paid_cents),payable=balance>0&&await stripeConnected(env);
+ const overdue=balance>0&&inv.due_date&&inv.due_date<new Date().toISOString().slice(0,10);
+ const flash=url.searchParams.get('paid')==='1'?notice('ok','Thank you! Your payment is processing and will show here shortly.'):url.searchParams.get('pay')==='unavailable'?notice('warn','Online payment isn’t available right now. Please contact us to pay.'):'';
+ const rows=(items.length?items:[{description:inv.job_title,quantity:1,unit_price_cents:inv.total_cents}]).map(i=>`<tr><td>${e(i.description)}</td><td class="num">${e(String(i.quantity))}</td><td class="num">${money(i.unit_price_cents)}</td><td class="num">${money(lineTotal(i))}</td></tr>`).join('');
+ let body=`${flash}<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><div class="hub-title"><div><h1>Invoice #${e(num(inv.id))}</h1><p class="muted">${e(inv.job_title)}${inv.address?' · '+e(inv.address):''}</p></div>${pill(balance===0?['Paid','green']:overdue?['Overdue','red']:invLabel[inv.status]||[inv.status,'gray'])}</div>`;
+ if(inv.message)body+=`<p class="hub-message">${e(inv.message)}</p>`;
+ body+=`<div class="table-wrap"><table class="hub-table"><thead><tr><th>Service</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+ body+=`<dl class="pay-lines"><div><dt>Total</dt><dd class="mono">${money(inv.total_cents)}</dd></div>${pays.map(p=>`<div><dt>Paid ${e(fmtDate(p.created_at))}</dt><dd class="mono">−${money(p.amount_cents)}</dd></div>`).join('')}<div class="grand"><dt>Balance due</dt><dd class="mono">${money(balance)}</dd></div></dl>`;
+ if(inv.due_date&&balance>0)body+=`<p class="muted small">${overdue?'Was due':'Due'} ${e(fmtDate(inv.due_date+' 12:00:00'))}.</p>`;
+ body+='</section>';
+ if(payable){
+  const tips=settings.allowTips?[0,10,15,20].map(p=>{const amt=Math.round(balance*p/100);return `<label class="tip-opt"><input type="radio" name="tip" value="${p}"${p===0?' checked':''}><span>${p?p+'%<small>'+money(amt)+'</small>':'No tip'}</span></label>`;}).join(''):'';
+  body+=`<section class="hub-card"><h2>Pay online</h2><form method="post" action="/hub/${e(token)}/invoices/${enc(inv.id)}/pay" class="hub-form" id="pay-form" data-balance="${balance}">
+${tips?`<label>Add a tip for the crew?</label><div class="tip-row">${tips}<label class="tip-opt"><input type="radio" name="tip" value="custom"><span>Other</span></label></div><input type="number" name="tip_custom" min="0" step="1" inputmode="numeric" placeholder="Tip amount in dollars" class="tip-custom" hidden>`:''}
+<button class="btn primary pay-btn" type="submit" id="pay-btn">Pay ${money(balance)} by card</button><p class="muted small">Secure payment by Stripe.${tips?' Tips go to the crew.':''}</p></form></section>`;
+ }else if(balance>0)body+=`<section class="hub-card"><p class="muted">To pay, please contact us${co.phone?' at '+e(co.phone):''}.</p></section>`;
+ return page(co,'Invoice #'+num(inv.id),body,{token});
+}
+async function invoiceCheckout(env,link,token,inv,form,url){
+ const back=url.origin+'/hub/'+token+'/invoices/'+enc(inv.id);
+ const balance=inv.total_cents-inv.paid_cents;
+ if(!['sent','partial'].includes(inv.status)||balance<=0)return Response.redirect(back,303);
+ const settings=await getHubSettings(env);
+ let tip=0;const t=String(form.get('tip')||'0');
+ if(settings.allowTips){
+  if(t==='custom'){const d=Number(form.get('tip_custom'));if(Number.isFinite(d)&&d>0)tip=Math.round(d*100);}
+  else if(['10','15','20'].includes(t))tip=Math.round(balance*Number(t)/100);
+  tip=Math.min(tip,Math.max(balance,10000));
+ }
+ try{
+  const co=await getCompany(env);
+  const to=await createCheckout(env,{amount:balance+tip,name:co.name+' invoice #'+num(inv.id)+(tip?' (incl. '+money(tip)+' tip)':''),metadata:{invoice_id:inv.id,tip_cents:String(tip)},successUrl:back+'?paid=1',cancelUrl:back,email:link.email});
+  return Response.redirect(to,303);
+ }catch{return Response.redirect(back+'?pay=unavailable',303);}
 }

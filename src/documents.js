@@ -6,8 +6,8 @@ import {escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
-const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:''};
-const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300};
+const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',paymentTermsDays:'0'};
+const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,paymentTermsDays:3};
 
 export async function getCompany(env){return {...COMPANY_DEFAULTS,...(await getPlain(env,'company')||{})};}
 export async function saveCompany(env,user,body){
@@ -17,6 +17,7 @@ export async function saveCompany(env,user,body){
   out[k]=(body[k]||'').trim();
  }
  if(!out.name)throw httpError(400,'Company name is required');
+ if(!/^\d{1,3}$/.test(out.paymentTermsDays||'0')||Number(out.paymentTermsDays)>120)throw httpError(400,'Payment terms must be 0–120 days');
  await setPlain(env,'company',out);
  await audit(env.DB,user.id,'company.updated',Object.keys(body).join(','));
  return out;
@@ -94,14 +95,16 @@ export async function invoiceDocument(env,id){
  const inv=await env.DB.prepare("SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title job_title,j.quote_id,j.scheduled_start,c.name,c.email,c.phone,p.address FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE i.id=?").bind(id).first();
  if(!inv)throw httpError(404,'Invoice not found');
  const co=await getCompany(env);
- let rows=[];
- if(inv.quote_id){
+ // The invoice's own line items; older invoices fall back to the quote's items when they match the total.
+ let rows=(await env.DB.prepare('SELECT * FROM invoice_line_items WHERE invoice_id=? ORDER BY position,created_at,id').bind(id).all()).results;
+ if(rows.reduce((n,i)=>n+lineTotal(i),0)!==inv.total_cents)rows=[];
+ if(!rows.length&&inv.quote_id){
   const items=(await env.DB.prepare('SELECT * FROM quote_line_items WHERE quote_id=? AND (optional=0 OR selected=1) ORDER BY position,created_at,id').bind(inv.quote_id).all()).results;
   if(items.length&&items.reduce((n,i)=>n+lineTotal(i),0)===inv.total_cents)rows=items;
  }
  if(!rows.length)rows=[{description:inv.job_title,quantity:1,unit_price_cents:inv.total_cents}];
  const balance=inv.status==='void'?0:inv.total_cents-inv.paid_cents;
  const body=itemsTable(rows)+totals([['Total',money(inv.total_cents)],...(inv.paid_cents?[['Paid',money(inv.paid_cents)]]:[]),[inv.status==='void'?'Void':'Balance due',money(balance),'grand']]);
- const meta=[['Date',date(inv.created_at)],...(inv.scheduled_start?[['Service date',date(inv.scheduled_start)]]:[]),['Status',inv.status==='paid'?'Paid':inv.status==='void'?'Void':'Due on receipt']];
+ const meta=[['Date',date(inv.created_at)],...(inv.scheduled_start?[['Service date',date(inv.scheduled_start)]]:[]),['Status',inv.status==='paid'?'Paid':inv.status==='void'?'Void':inv.due_date&&inv.due_date>String(inv.created_at).slice(0,10)?'Due '+date(inv.due_date+' 12:00:00'):'Due on receipt']];
  return shell('Invoice '+num(inv.id)+' — '+inv.name,co,'Invoice',num(inv.id),meta,partyHtml('Bill to',inv,inv.address),body,co.invoiceTerms);
 }

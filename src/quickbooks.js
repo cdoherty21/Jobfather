@@ -182,7 +182,15 @@ async function pullCustomers(env,result){
  return list.length===40;
 }
 
-function invoiceLines(inv,itemId){const amt=dollars(inv.total_cents);return [{Amount:amt,DetailType:'SalesItemLineDetail',Description:inv.job_title.slice(0,4000),SalesItemLineDetail:{ItemRef:{value:itemId},Qty:1,UnitPrice:amt}}];}
+// Invoice lines go to QuickBooks one by one (same product/service) when they add up to the total; otherwise one line.
+async function invoiceLines(env,inv,itemId){
+ const items=(await env.DB.prepare('SELECT description,quantity,unit_price_cents FROM invoice_line_items WHERE invoice_id=? ORDER BY position,created_at,id').bind(inv.id).all()).results;
+ const lineCents=i=>Math.round(i.quantity*i.unit_price_cents);
+ if(items.length&&items.reduce((n,i)=>n+lineCents(i),0)===inv.total_cents)
+  return items.map(i=>({Amount:dollars(lineCents(i)),DetailType:'SalesItemLineDetail',Description:i.description.slice(0,4000),SalesItemLineDetail:{ItemRef:{value:itemId},Qty:i.quantity,UnitPrice:dollars(i.unit_price_cents)}}));
+ const amt=dollars(inv.total_cents);
+ return [{Amount:amt,DetailType:'SalesItemLineDetail',Description:inv.job_title.slice(0,4000),SalesItemLineDetail:{ItemRef:{value:itemId},Qty:1,UnitPrice:amt}}];
+}
 
 async function step(env,result,kind,table,row,fn){
  try{await fn();result[kind]++;}
@@ -207,14 +215,14 @@ export async function qbSync(env){
   for(const inv of (await DB.prepare(invSel+"WHERE i.qb_id IS NULL AND i.qb_error IS NULL AND i.status IN ('sent','partial','paid') ORDER BY i.created_at LIMIT 10").all()).results)
    await step(env,result,'invoices','invoices',inv,async()=>{
     const cust=await ensureCustomer(env,inv.cid);
-    const id=(await qbApi(env,'POST','invoice',{CustomerRef:{value:cust},DocNumber:shortId(inv.id),TxnDate:day(inv.created_at),PrivateNote:'Ref '+inv.id,Line:invoiceLines(inv,opts.itemId),...(inv.email?{BillEmail:{Address:inv.email}}:{})})).Invoice.Id;
+    const id=(await qbApi(env,'POST','invoice',{CustomerRef:{value:cust},DocNumber:shortId(inv.id),TxnDate:day(inv.created_at),PrivateNote:'Ref '+inv.id,Line:await invoiceLines(env,inv,opts.itemId),...(inv.email?{BillEmail:{Address:inv.email}}:{})})).Invoice.Id;
     await DB.prepare('UPDATE invoices SET qb_id=?,qb_error=NULL,qb_sync_needed=0 WHERE id=?').bind(id,inv.id).run();
    });
   for(const inv of (await DB.prepare(invSel+'WHERE i.qb_id IS NOT NULL AND i.qb_sync_needed=1 AND i.qb_error IS NULL LIMIT 10').all()).results)
    await step(env,result,'invoices','invoices',inv,async()=>{
     const token=await syncToken(env,'invoice',inv.qb_id);
     if(inv.status==='void')await qbApi(env,'POST','invoice?operation=void',{Id:inv.qb_id,SyncToken:token});
-    else await qbApi(env,'POST','invoice',{Id:inv.qb_id,SyncToken:token,sparse:true,Line:invoiceLines(inv,opts.itemId)});
+    else await qbApi(env,'POST','invoice',{Id:inv.qb_id,SyncToken:token,sparse:true,Line:await invoiceLines(env,inv,opts.itemId)});
     await DB.prepare('UPDATE invoices SET qb_sync_needed=0,qb_error=NULL WHERE id=?').bind(inv.id).run();
    });
 

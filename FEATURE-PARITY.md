@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the job forms & photos batch (migration 0013).
+Last updated: 2026-11-27, after the invoicing & payments batch (migration 0014).
 
 ## Clients, requests and quotes
 
@@ -49,11 +49,12 @@ Last updated: 2026-11-27, after the job forms & photos batch (migration 0013).
 
 | Jobber feature | Jobfather equivalent | Status | Back | Front | Tests | Depends on | Cost | Limitations |
 |---|---|---|---|---|---|---|---|---|
-| [Invoicing](https://www.getjobber.com/features/field-service-invoicing-software/) | Invoice from completed job, GG-branded print/PDF, payment ledger, statuses | Tested & working | ✅ | ✅ | ✅ | — | Free | No batch invoicing yet |
+| [Invoicing](https://www.getjobber.com/features/field-service-invoicing-software/) | Invoices with line items (copied from the approved quote, editable on drafts), jobs without a quote, due dates from payment terms + overdue flags, send by text / Gmail via the client hub, view tracking, GG-branded print/PDF, payment ledger | Tested & working | ✅ | ✅ | ✅ | — | Free | No recurring/auto-billing; no late fees |
+| [Batch invoicing](https://www.getjobber.com/features/field-service-invoicing-software/#section_batch-invoicing) | Invoice all completed jobs at once, optionally sending them (unpriced ones stay as drafts) | Tested & working | ✅ | ✅ | ✅ | — | Free | |
 | [Invoice reminders](https://www.getjobber.com/features/field-service-invoicing-software/#section_invoice-reminders) | Invoice delivery / reminder text automations | Implemented, unverified | ✅ | ✅ | ✅ | Twilio | Twilio per text | Email reminders not yet |
-| [Payments](https://www.getjobber.com/features/field-service-credit-card-processing/) | Stripe payment links, pay from client hub, signed webhooks, cash/check recording, deposits | Implemented, unverified | ✅ | ✅ | ✅ | Stripe key | Stripe fees | No tips, saved cards or refunds in-app |
+| [Payments](https://www.getjobber.com/features/field-service-credit-card-processing/) | Pay from the client hub (Stripe Checkout) with optional tips, payment links, signed webhooks, cash/check recording, deposits, refunds made in Stripe recorded automatically, payment notifications | Implemented, unverified | ✅ | ✅ | ✅ | Stripe key | Stripe fees (2.9% + 30¢) | No saved cards/autopay; refunds are issued in Stripe, not in-app; tips not sent to QuickBooks |
 | [Job costing](https://www.getjobber.com/features/job-costing-software/) | Expenses per job (dump fees by weight etc., crew can log from the field), labor cost from timesheets, estimated vs actual profit | Tested & working | ✅ | ✅ | ✅ | — | Free | |
-| QuickBooks integration | Two-way clients; push invoices, payments, expenses | Implemented, unverified | ✅ | ✅ | ✅ | Intuit app keys | Free | |
+| QuickBooks integration | Two-way clients; push invoices (line by line), payments, expenses | Implemented, unverified | ✅ | ✅ | ✅ | Intuit app keys | Free | |
 
 ## Client experience and communication
 

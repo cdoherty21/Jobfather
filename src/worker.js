@@ -6,8 +6,9 @@ const specs={
  requests:{fields:['customer_id','description','status'],required:['customer_id','description'],status:['new','reviewing','quoted','closed']},
  quotes:{fields:['customer_id','property_id','status','total_cents','estimated_cost_cents','deposit_cents','message'],required:['customer_id','total_cents'],status:['draft','sent','approved','declined','expired']},
  jobs:{fields:['customer_id','quote_id','property_id','title','scheduled_start','scheduled_end','all_day','status'],required:['customer_id','title'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
- invoices:{fields:['job_id','total_cents','status'],required:['job_id','total_cents'],status:['draft','sent','void']},
+ invoices:{fields:['job_id','total_cents','status','due_date','message'],required:['job_id','total_cents'],status:['draft','sent','void']},
  expenses:{fields:['job_id','category','amount_cents','weight_lb'],required:['job_id','category','amount_cents'],filters:['job_id']},
+ invoice_line_items:{fields:['invoice_id','description','quantity','unit_price_cents','position'],required:['invoice_id','description','quantity','unit_price_cents'],filters:['invoice_id'],order:'invoice_id,position,created_at,id'},
  quote_line_items:{fields:['quote_id','description','quantity','unit_price_cents','optional','selected','position'],required:['quote_id','description','quantity','unit_price_cents'],filters:['quote_id'],order:'quote_id,position,created_at,id'}
 };
 // Read-only through the generic API; payments are written only by the record-payment workflow.
@@ -28,7 +29,7 @@ const selects={
 };
 readOnly.payments.order='created_at DESC,id';
 // Re-checked inside the UPDATE so a concurrent payment or quote status change cannot slip through.
-const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND q.status='draft')"};
+const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND q.status='draft')",invoice_line_items:" AND EXISTS (SELECT 1 FROM invoices i WHERE i.id=invoice_line_items.invoice_id AND i.status='draft')"};
 const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position','all_day'].includes(k);
 export const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
 const json=(body,status=200)=>Response.json(body,{status,headers});
@@ -44,6 +45,7 @@ export function validate(table,body,partial=false){
  else if(key==='weight_lb'){if(!Number.isFinite(value)||value<0)throw new Error('Invalid weight');}
  else if(typeof value!=='string'||value.length>4000||!value.trim())throw new Error('Invalid '+key);
  if(key==='status'&&!spec.status.includes(value))throw new Error('Invalid status');
+ if(key==='due_date'&&!/^\d{4}-\d\d-\d\d$/.test(value))throw new Error('Invalid due date');
  if(key.startsWith('scheduled_')&&(!Number.isFinite(Date.parse(value))||!value.endsWith('Z')))throw new Error('Use UTC ISO date');
  out[key]=value;
  }
@@ -51,6 +53,7 @@ export function validate(table,body,partial=false){
  if(!Object.keys(out).length)throw new Error('Empty record');return out;
 }
 async function checkLinks(db,table,row){
+ if(table==='invoice_line_items'){const i=await db.prepare('SELECT status FROM invoices WHERE id=?').bind(row.invoice_id).first();if(!i||i.status!=='draft')throw new Error('Line items can only change on draft invoices');}
  if(table==='quote_line_items'){const q=await db.prepare('SELECT status FROM quotes WHERE id=?').bind(row.quote_id).first();if(!q||q.status!=='draft')throw new Error('Line items can only change on draft quotes');}
  if(row.property_id){const p=await db.prepare('SELECT customer_id FROM properties WHERE id=?').bind(row.property_id).first();if(!p||p.customer_id!==row.customer_id)throw new Error('Property belongs to another customer');}
  if(table==='jobs'&&row.quote_id){const q=await db.prepare('SELECT customer_id,property_id FROM quotes WHERE id=?').bind(row.quote_id).first();if(!q||q.customer_id!==row.customer_id||(q.property_id&&q.property_id!==row.property_id))throw new Error('Quote belongs to another customer or property');}
