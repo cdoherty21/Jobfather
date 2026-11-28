@@ -5,9 +5,22 @@ const when = v => v ? new Date(/Z$/.test(v) ? v : v.replace(' ', 'T') + 'Z').toL
 const OPS = [['equals', 'is'], ['not_equals', 'is not'], ['gt', 'more than'], ['lt', 'less than'], ['is_true', 'is yes'], ['is_false', 'is no'], ['contains', 'contains']];
 const NOVALUE = new Set(['is_true', 'is_false']);
 const RUN = {scheduled: ['Scheduled', 'blue'], waiting_approval: ['Needs approval', 'amber'], running: ['Running', 'purple'], done: ['Done', 'green'], skipped: ['Skipped', 'gray'], failed: ['Failed', 'red']};
-const ENTITY_LINK = {quote: 'quotes', job: 'jobs', invoice: 'invoices', request: 'requests', customer: 'clients'};
+const ENTITY_LINK = {quote: 'quotes', job: 'jobs', invoice: 'invoices', request: 'requests', customer: 'clients', vehicle: 'fleet'};
+// Money conditions are stored in cents but entered and shown in dollars.
+const isCents = f => /_cents$/.test(f);
+const fieldLabel = l => l.replace(' (cents)', ' ($)');
+const OP_TEXT = Object.fromEntries(OPS);
+// One plain-English sentence describing a workflow, e.g. "When a quote is sent, wait 3 days; if Quote status is sent: email the client and notify the team."
+function sentence(r, data) {
+  const t = data.triggers[r.trigger], fields = data.fields[t?.entity] || {};
+  const cond = c => fieldLabel(fields[c.field] || c.field) + ' ' + OP_TEXT[c.op] + (NOVALUE.has(c.op) ? '' : ' ' + (isCents(c.field) ? '$' + (Number(c.value) / 100).toLocaleString() : c.value));
+  const acts = r.actions.map(a => (data.actions[a.type] || a.type).replace(/^./, x => x.toLowerCase()));
+  const list = acts.length > 1 ? acts.slice(0, -1).join(', ') + ' and ' + acts.at(-1) : acts[0] || 'do nothing';
+  return 'When: ' + (t?.label || r.trigger).replace(/^./, x => x.toLowerCase()) + (r.delay_minutes ? ', wait ' + delayText(r.delay_minutes).replace(' later', '') : '') + (r.business_hours ? ' (business hours)' : '') +
+    (r.conditions.length ? '; if ' + r.conditions.map(cond).join(' and ') : '') + ' → ' + list + (r.require_approval ? ' (asks you first)' : '') + '.';
+}
 const delayText = m => !m ? 'right away' : m % 1440 === 0 ? (m / 1440) + ' day' + (m === 1440 ? '' : 's') + ' later' : m % 60 === 0 ? (m / 60) + ' hour' + (m === 60 ? '' : 's') + ' later' : m + ' minutes later';
-const PLACEHOLDERS = '{{first_name}} {{customer_name}} {{company}} {{company_phone}} {{quote_number}} {{quote_total}} {{quote_link}} {{invoice_number}} {{invoice_balance}} {{invoice_link}} {{due_date}} {{job_title}} {{job_date}} {{job_time}} {{address}} {{crew_names}} {{payment_amount}} {{review_link}}';
+const PLACEHOLDERS = '{{first_name}} {{customer_name}} {{company}} {{company_phone}} {{quote_number}} {{quote_total}} {{quote_link}} {{invoice_number}} {{invoice_balance}} {{invoice_link}} {{due_date}} {{job_title}} {{job_date}} {{job_time}} {{address}} {{crew_names}} {{payment_amount}} {{review_link}} {{vehicle_name}} {{summary_text}}';
 
 PAGES.automations = async (root, id, params) => {
   const tab = params.get('tab') || 'workflows';
@@ -37,7 +50,7 @@ PAGES.automations = async (root, id, params) => {
     const sw = h('input', {type: 'checkbox', class: 'switch', checked: !!r.enabled, 'aria-label': 'Turn ' + r.name + (r.enabled ? ' off' : ' on'), onchange: () => act(async () => { await api('automations/' + r.id, 'PATCH', {enabled: sw.checked}); toast(r.name + (sw.checked ? ' is on' : ' is off')); })});
     const tags = [r.test_mode ? ['Test mode', 'purple'] : null, r.require_approval ? ['Asks first', 'amber'] : null, r.failed ? [r.failed + ' failed', 'red'] : null].filter(Boolean);
     return h('li', null, h('label', {class: 'switch-wrap'}, sw),
-      h('div', {class: 'grow'}, h('div', {class: 'cell-main', text: r.name}), h('div', {class: 'cell-sub', text: (r.description ? r.description + ' ' : '') + '— When: ' + (data.triggers[r.trigger]?.label || r.trigger) + ', ' + delayText(r.delay_minutes) + (r.business_hours ? ' (business hours)' : '') + '.'}),
+      h('div', {class: 'grow'}, h('div', {class: 'cell-main', text: r.name}), r.description ? h('div', {class: 'cell-sub', text: r.description}) : null, h('div', {class: 'cell-sub rule-sentence', text: sentence(r, data)}),
         tags.length ? h('div', {class: 'tag-row'}, ...tags.map(([t, c]) => h('span', {class: 'badge b-' + c, text: t}))) : null),
       h('div', {class: 'actions'}, r.runs30 ? h('span', {class: 'cell-sub', text: r.runs30 + ' runs / 30 days'}) : null, btn('Edit', () => ruleForm(r, data), 'sm ghost')));
   })));
@@ -46,15 +59,16 @@ PAGES.automations = async (root, id, params) => {
 function entityLink(r, data) {
   const ent = data.triggers[r.trigger]?.entity, base = ENTITY_LINK[ent];
   const label = (data.triggers[r.trigger]?.label || r.trigger);
-  return base ? h('a', {href: '#/' + base + '/' + enc(r.entity_id), text: label}) : h('span', {text: label});
+  return base ? h('a', {href: '#/' + base + (ent === 'vehicle' ? '' : '/' + enc(r.entity_id)), text: label}) : h('span', {text: label});
 }
 
 /* ---------- Rule editor ---------- */
 function condRow(fields, c, list) {
-  const f = select(Object.entries(fields), c?.field || Object.keys(fields)[0], 'Field'), op = select(OPS, c?.op || 'equals', 'Test'), v = h('input', {value: c?.value ?? '', placeholder: 'Value'});
+  const f = select(Object.entries(fields).map(([k, l]) => [k, fieldLabel(l)]), c?.field || Object.keys(fields)[0], 'Field'), op = select(OPS, c?.op || 'equals', 'Test');
+  const v = h('input', {value: c?.value != null && c.value !== '' && isCents(c.field) ? String(Number(c.value) / 100) : c?.value ?? '', placeholder: 'Value'});
   const sync = () => { v.hidden = NOVALUE.has(op.value); }; op.onchange = sync; sync();
   const row = h('div', {class: 'cond-row'}, f, op, v, h('button', {class: 'icon-btn', type: 'button', 'aria-label': 'Remove condition', onclick: () => row.remove()}, icon('x')));
-  row._get = () => ({field: f.value, op: op.value, value: NOVALUE.has(op.value) ? null : v.value.trim()});
+  row._get = () => ({field: f.value, op: op.value, value: NOVALUE.has(op.value) ? null : isCents(f.value) && v.value.trim() !== '' ? String(Math.round(Number(v.value) * 100)) : v.value.trim()});
   list.append(row);
 }
 const PARAMS = {
@@ -62,6 +76,7 @@ const PARAMS = {
   create_task: [['title', 'Task', 'input'], ['due_hours', 'Due in (hours)', 'number'], ['assign', 'Assign to', [['', 'Nobody (team list)'], ['owner', 'Owner']]]],
   escalate: [['title', 'What to tell the owner', 'input']],
   send_email: [['subject', 'Subject', 'input'], ['body', 'Message', 'textarea']],
+  email_owner: [['subject', 'Subject', 'input'], ['body', 'Message', 'textarea']],
   send_sms: [['body', 'Text message', 'textarea'], ['category', 'Type', [['transactional', 'Service message'], ['marketing', 'Marketing (needs consent)']]]],
   request_review: [['body', 'Text message', 'textarea']],
   send_invoice: [['email', 'Send by email', 'checkbox'], ['sms', 'Send by text', 'checkbox']],

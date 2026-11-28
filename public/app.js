@@ -1442,6 +1442,7 @@ await import('/admin.js').catch(e => console.error('Settings module failed to lo
 await import('/billing.js').catch(e => console.error('Billing module failed to load', e));
 await import('/records.js').catch(e => console.error('Records module failed to load', e));
 await import('/inbox.js').catch(e => console.error('Inbox module failed to load', e));
+await import('/mobile.js').catch(e => console.error('Mobile module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);
@@ -1451,7 +1452,8 @@ const hiddenNav = new Set((ME?.featuresOff || []).flatMap(k => OFF_NAV[k] || [])
 for (let i = NAV.length - 1; i >= 0; i--) if (Array.isArray(NAV[i]) && hiddenNav.has(NAV[i][0])) NAV.splice(i, 1);
 if (ME?.companyName) { const sm = document.querySelector('.brand-text small'); if (sm) sm.textContent = ME.companyName; document.title = 'Jobfather · ' + ME.companyName; }
 buildNav();
-addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0, 0); });
+window.JFMobile?.init();
+addEventListener('hashchange', () => { closeDrawer(); $('#sidebar').classList.remove('open'); $('#scrim').hidden = true; route(); window.scrollTo(0, 0); });
 addEventListener('online', () => { if (view.querySelector('.empty strong')?.textContent === 'No connection') { route(); if (!ME) loadMe(); } });
 route();
 

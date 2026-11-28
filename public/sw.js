@@ -1,8 +1,8 @@
 // Jobfather service worker: keeps the app shell (HTML, CSS, JS, icons) on the device so the app opens
 // without a blank screen on a weak connection. Data is never cached: /api and every other dynamic
 // route always go straight to the network.
-const VERSION = 'jf-shell-v29';
-const SHELL = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/dispatch.js', '/forms.js', '/automations.js', '/catalog.js', '/insights.js', '/marketing.js', '/junk.js', '/admin.js', '/billing.js', '/records.js', '/inbox.js', '/style.css', '/login', '/login.js', '/manifest.webmanifest', '/mark.webp', '/logo.webp', '/icon-192.png', '/apple-touch-icon.png', '/favicon.ico'];
+const VERSION = 'jf-shell-v30';
+const SHELL = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/dispatch.js', '/forms.js', '/automations.js', '/catalog.js', '/insights.js', '/marketing.js', '/junk.js', '/admin.js', '/billing.js', '/records.js', '/inbox.js', '/mobile.js', '/style.css', '/login', '/login.js', '/manifest.webmanifest', '/mark.webp', '/logo.webp', '/icon-192.png', '/apple-touch-icon.png', '/favicon.ico'];
 const NEVER = /^\/(api|intake|webhooks|pay|print|oauth|calendar|twilio|hub|u|brand)(\/|$)/;
 const NETWORK_TIMEOUT = 3000;
 
@@ -51,7 +51,7 @@ async function staleWhileRevalidate(request) {
 
 // The app asks "is there a newer version?" when it returns to the foreground. Compare the live app files with
 // the saved copies; refresh the saved copies and answer whether anything changed.
-const WATCH = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/dispatch.js', '/forms.js', '/automations.js', '/catalog.js', '/insights.js', '/marketing.js', '/junk.js', '/admin.js', '/billing.js', '/records.js', '/inbox.js', '/style.css'];
+const WATCH = ['/', '/app.js', '/comms.js', '/team.js', '/schedule.js', '/dispatch.js', '/forms.js', '/automations.js', '/catalog.js', '/insights.js', '/marketing.js', '/junk.js', '/admin.js', '/billing.js', '/records.js', '/inbox.js', '/mobile.js', '/style.css'];
 self.addEventListener('message', event => {
   if (event.data?.type !== 'check-update' || !event.ports?.[0]) return;
   event.waitUntil((async () => {
@@ -82,4 +82,21 @@ self.addEventListener('fetch', event => {
   }
   if (/\.(png|webp|ico|webmanifest)$/.test(url.pathname)) { event.respondWith(staleWhileRevalidate(request)); return; }
   if (/\.(js|css)$/.test(url.pathname)) event.respondWith(networkFirst(request, url.pathname));
+});
+
+// Phone/desktop alerts (Web Push). The payload is encrypted by the server for this device only.
+self.addEventListener('push', event => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch { d = {title: event.data?.text() || 'Jobfather'}; }
+  event.waitUntil(self.registration.showNotification(d.title || 'Jobfather', {body: d.body || '', tag: d.tag || undefined, icon: '/icon-192.png', badge: '/icon-192.png', data: {link: d.link || ''}}));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const link = String(event.notification.data?.link || '');
+  const target = '/' + (link.startsWith('#/') ? link : '#/');
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    for (const w of wins) if (new URL(w.url).origin === self.location.origin) { await w.focus(); return w.navigate(target).catch(() => w.postMessage({type: 'go', link})); }
+    return self.clients.openWindow(target);
+  })());
 });

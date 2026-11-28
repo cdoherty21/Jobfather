@@ -45,7 +45,7 @@ export async function timeStatus(env,user){
  const open=await openEntry(env,user.id);
  const now=new Date(),day=new Date(now.getTime()-86400000).toISOString(),week=new Date(now.getTime()-7*86400000).toISOString();
  const rows=(await env.DB.prepare('SELECT started_at,ended_at FROM time_entries WHERE user_id=? AND started_at>=?').bind(user.id,week).all()).results;
- return {open:open?{...open,minutes:minutes(open.started_at)}:null,last24hMinutes:rows.filter(r=>r.started_at>=day).reduce((n,r)=>n+minutes(r.started_at,r.ended_at),0),last7dMinutes:rows.reduce((n,r)=>n+minutes(r.started_at,r.ended_at),0)};
+ return {open:open?{...open,minutes:minutes(open.started_at)}:null,last24hMinutes:rows.filter(r=>r.started_at>=day).reduce((n,r)=>n+minutes(r.started_at,r.ended_at),0),last7dMinutes:rows.reduce((n,r)=>n+minutes(r.started_at,r.ended_at),0),locationConsent:await consented(env,user)};
 }
 async function checkJob(env,user,jobId){
  if(jobId==null||jobId==='')return null;
@@ -55,10 +55,24 @@ async function checkJob(env,user,jobId){
  if(!isManager(user)&&!await assigned(env,jobId,user.id))throw httpError(403,'You’re not assigned to that job');
  return jobId;
 }
+// Location at clock in/out: recorded only if the employee turned it on for themselves, and only at that moment
+// (never tracked in between). The phone sends it; anything malformed is ignored.
+async function consented(env,user){return !!(await env.DB.prepare('SELECT location_consent_at FROM users WHERE id=?').bind(user.id).first())?.location_consent_at;}
+function cleanLocation(l){
+ const lat=Number(l?.lat),lng=Number(l?.lng),acc=Number(l?.accuracy);
+ if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180)return [null,null,null];
+ return [Math.round(lat*1e5)/1e5,Math.round(lng*1e5)/1e5,Number.isFinite(acc)&&acc>=0?Math.min(Math.round(acc),100000):null];
+}
+export async function setLocationConsent(env,user,b){
+ await env.DB.prepare("UPDATE users SET location_consent_at=CASE WHEN ? THEN coalesce(location_consent_at,datetime('now')) ELSE NULL END WHERE id=?").bind(b?.on?1:0,user.id).run();
+ const {audit}=await import('./auth.js');await audit(env.DB,user.id,'time.location_consent.'+(b?.on?'on':'off'),'');
+ return timeStatus(env,user);
+}
 export async function clockIn(env,user,body){
  const jobId=await checkJob(env,user,body?.jobId);
  const id=crypto.randomUUID(),now=new Date().toISOString();
- try{await env.DB.prepare("INSERT INTO time_entries(id,user_id,job_id,started_at,source,created_by) VALUES (?,?,?,?,'clock',?)").bind(id,user.id,jobId,now,user.id).run();}
+ const [lat,lng,acc]=await consented(env,user)?cleanLocation(body?.location):[null,null,null];
+ try{await env.DB.prepare("INSERT INTO time_entries(id,user_id,job_id,started_at,source,created_by,start_lat,start_lng,start_accuracy_m) VALUES (?,?,?,?,'clock',?,?,?,?)").bind(id,user.id,jobId,now,user.id,lat,lng,acc).run();}
  catch(e){if(/UNIQUE/i.test(e.message))throw httpError(409,'You’re already clocked in. Clock out first.');throw e;}
  return timeStatus(env,user);
 }
@@ -66,9 +80,10 @@ export async function clockOut(env,user,body){
  const open=await openEntry(env,user.id);
  if(!open)throw httpError(409,'You’re not clocked in');
  let now=new Date().toISOString();if(now<=open.started_at)now=new Date(Date.parse(open.started_at)+1000).toISOString();
- await env.DB.prepare("UPDATE time_entries SET ended_at=?,note=coalesce(?,note),updated_at=datetime('now') WHERE id=? AND ended_at IS NULL").bind(now,cleanNote(body?.note),open.id).run();
+ const [lat,lng,acc]=await consented(env,user)?cleanLocation(body?.location):[null,null,null];
+ await env.DB.prepare("UPDATE time_entries SET ended_at=?,note=coalesce(?,note),end_lat=?,end_lng=?,end_accuracy_m=?,updated_at=datetime('now') WHERE id=? AND ended_at IS NULL").bind(now,cleanNote(body?.note),lat,lng,acc,open.id).run();
  // Switching jobs: clock straight into the next one.
- if(body?.nextJobId)return clockIn(env,user,{jobId:body.nextJobId});
+ if(body?.nextJobId)return clockIn(env,user,{jobId:body.nextJobId,location:body.location});
  return timeStatus(env,user);
 }
 export async function listEntries(env,user,url){
@@ -199,5 +214,5 @@ export function crewAllowed(path,method){
  if(path==='/api/forms/templates')return method==='GET';
  if(path==='/api/junk/settings'||path==='/api/junk/items')return method==='GET';
  if(/^\/api\/jobs\/[^/]+\/junk$/.test(path))return method==='GET';
- return /^\/api\/(search|auth\/(me|logout)|account(\/.*)?|notifications(\/read)?|time\/.*|time-off(\/[0-9a-f-]{36}\/delete)?|crew\/.*|jobs\/[^/]+\/(crew|labor|forms|photos)|inventory\/job\/[^/]+|expenses\/[^/]+\/receipt|job-forms\/[^/]+|tasks(\/[0-9a-f-]{36})?|custom-values\/job\/[^/]+|photos\/[^/]+(\/delete)?|comms\/.*)$/.test(path);
+ return /^\/api\/(search|auth\/(me|logout)|account(\/.*)?|notifications(\/read)?|push\/(key|status|subscribe|unsubscribe|test)|time\/.*|time-off(\/[0-9a-f-]{36}\/delete)?|crew\/.*|jobs\/[^/]+\/(crew|labor|forms|photos)|inventory\/job\/[^/]+|expenses\/[^/]+\/receipt|job-forms\/[^/]+|tasks(\/[0-9a-f-]{36})?|custom-values\/job\/[^/]+|photos\/[^/]+(\/delete)?|comms\/.*)$/.test(path);
 }

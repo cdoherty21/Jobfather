@@ -323,3 +323,31 @@ export async function briefing(env,user,url){
  if(weak&&weak.s>0&&(weak.s-weak.k)/weak.s<0.3)lines.push(`“${weak.name}” has your thinnest margin over the last 90 days (${Math.round((weak.s-weak.k)/weak.s*100)}%). Worth checking its price.`);
  return {date:localYmd(new Date(),tz),lines,actions:d.actions};
 }
+
+// ---------- Owner emails (daily briefing / weekly summary) ----------
+// Plain-text lines for the "Daily owner briefing" and "Weekly summary" automations. Only recorded data.
+export async function businessSummary(env,kind){
+ const tz=validTz((await (await import('./comms/core.js')).getConfig(env).catch(()=>null))?.hours?.tz||'America/New_York');
+ const owner={id:null,role:'owner',access:'office',comm_access:'manager',name:'Automation'};
+ const url=new URL('https://x/?'+new URLSearchParams({tz}));
+ const today=localYmd(new Date(),tz),nice=new Date(today+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:'UTC'});
+ if(kind!=='week'){
+  const b=await briefing(env,owner,url);
+  return {title:'Your day — '+nice,lines:b.lines};
+ }
+ const P=periods(tz),from=P.prev.week,to=P.week,D=env.DB;
+ const inv=await invoiced(env,from,to),col=await collected(env,from,to);
+ const jobs=(await D.prepare("SELECT count(*) n FROM jobs WHERE status='completed' AND coalesce(scheduled_end,scheduled_start)>=? AND coalesce(scheduled_end,scheduled_start)<?").bind(iso(from),iso(to)).first()).n;
+ const reqs=(await D.prepare('SELECT count(*) n FROM requests WHERE created_at>=? AND created_at<?').bind(sql(from),sql(to)).first()).n;
+ const won=(await D.prepare("SELECT count(*) n,coalesce(sum(total_cents),0) c FROM quotes WHERE status IN ('approved','converted') AND responded_at>=? AND responded_at<?").bind(sql(from),sql(to)).first());
+ const prevInv=await invoiced(env,P.prev.week.getTime()-7*DAY,from);
+ const lines=[
+  `Invoiced ${$(inv.n)} across ${inv.c} invoice${inv.c===1?'':'s'}${prevInv.n?` (${inv.n>=prevInv.n?'up':'down'} from ${$(prevInv.n)} the week before)`:''}.`,
+  `Collected ${$(col.n-col.refunds)} from ${col.c} payment${col.c===1?'':'s'}.`,
+  `${jobs} job${jobs===1?'':'s'} completed, ${reqs} new request${reqs===1?'':'s'}, ${won.n} quote${won.n===1?'':'s'} won (${$(won.c)}).`,
+ ];
+ const d=await dashboard(env,owner,url);
+ if(d.overdue.count)lines.push(`${d.overdue.count} overdue invoice${d.overdue.count===1?'':'s'} totaling ${$(d.overdue.cents)}.`);
+ if(d.pendingQuotes.count)lines.push(`${d.pendingQuotes.count} quote${d.pendingQuotes.count===1?'':'s'} still waiting on clients (${$(d.pendingQuotes.cents)}).`);
+ return {title:'Your week — '+new Date(iso(from)).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:tz})+' to '+new Date(iso(to-1)).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:tz}),lines};
+}

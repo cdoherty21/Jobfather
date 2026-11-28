@@ -40,6 +40,9 @@ export const TRIGGERS={
  'customer.inactive':{label:'Client inactive for a year',entity:'customer'},
  'timesheet.submitted':{label:'Employee clocked out (timesheet entry)',entity:'time'},
  'integration.sync_failed':{label:'QuickBooks or Google sync failed',entity:'integration'},
+ 'vehicle.maintenance_due':{label:'Vehicle maintenance due within 7 days',entity:'vehicle'},
+ 'briefing.daily':{label:'Every morning at 6 AM',entity:'business'},
+ 'summary.weekly':{label:'Every Monday at 7 AM',entity:'business'},
 };
 // Fields usable in conditions, per entity.
 export const FIELDS={
@@ -52,12 +55,14 @@ export const FIELDS={
  payment:{amount_cents:'Amount (cents)',provider:'Method (stripe, cash, check, other)',paid_in_full:'Invoice now paid in full',has_email:'Client has email',has_phone:'Client has phone'},
  time:{minutes:'Minutes worked'},
  integration:{service:'Service (QuickBooks, Google Calendar)'},
+ vehicle:{days_until:'Days until due',vehicle_kind:'Vehicle type (truck, trailer, dump_truck, other)'},
+ business:{},
 };
 export const ACTIONS={
  notify:'Notify the team (in-app)',create_task:'Create a task / follow-up',send_email:'Email the client',send_sms:'Text the client',
  create_job:'Create a job from the approved quote',create_invoice:'Create a draft invoice for the job',send_invoice:'Send the invoice to the client',
  update_status:'Update a status',assign_employee:'Assign an employee to the job',request_review:'Ask the client for a review (text)',
- sync_quickbooks:'Sync QuickBooks now',escalate:'Escalate to the owner',
+ sync_quickbooks:'Sync QuickBooks now',escalate:'Escalate to the owner',email_owner:'Email me (the company email)',
 };
 const REPEATABLE=new Set(['payment.failed','job.rescheduled','invoice.sent','quote.sent','employee.assigned','integration.sync_failed']);
 
@@ -116,6 +121,16 @@ export async function buildContext(env,trigger,entityId,data={}){
   const m=e.ended_at?Math.round((Date.parse(e.ended_at)-Date.parse(e.started_at))/60000):0;
   return {...base,time:e,minutes:m,employee_name:e.user_name,job_title:e.job_title||'general time',link:'#/time'};
  }
+ if(t.entity==='vehicle'){
+  const m=await D.prepare('SELECT m.*,v.name vehicle_name,v.kind FROM vehicle_maintenance m JOIN vehicles v ON v.id=m.vehicle_id WHERE m.id=?').bind(entityId).first();if(!m)return null;
+  const days=Math.round((Date.parse(m.next_due_date)-Date.parse(new Date().toISOString().slice(0,10)))/86400000);
+  return {...base,maintenance:m,vehicle_name:m.vehicle_name,vehicle_kind:m.kind,last_service:m.description,due_date:m.next_due_date,days_until:days,link:'#/fleet'};
+ }
+ if(t.entity==='business'){
+  const {businessSummary}=await import('./reports.js');
+  const s=await businessSummary(env,trigger==='summary.weekly'?'week':'day');
+  return {...base,summary_text:s.lines.join('\n'),summary_title:s.title,link:'#/'};
+ }
  if(t.entity==='integration')return {...base,service:data.service||'',record:data.record||'',error:data.error||'',link:'#/settings/integrations'};
  return base;
 }
@@ -138,7 +153,7 @@ function cleanRule(b){
   if(!ACTIONS[a?.type])throw httpError(400,'Invalid action');
   const p=a.params&&typeof a.params==='object'?a.params:{};const params={};
   for(const [k,v] of Object.entries(p))if(/^[a-z_]{1,30}$/.test(k)&&(typeof v==='string'||typeof v==='number'||typeof v==='boolean'))params[k]=typeof v==='string'?v.slice(0,1500):v;
-  if(['send_email'].includes(a.type)&&(!params.subject||!params.body))throw httpError(400,'Email needs a subject and message');
+  if(['send_email','email_owner'].includes(a.type)&&(!params.subject||!params.body))throw httpError(400,'Email needs a subject and message');
   if(['send_sms','request_review'].includes(a.type)&&!params.body)throw httpError(400,'Text needs a message');
   if(['create_task','notify','escalate'].includes(a.type)&&!params.title)throw httpError(400,'Give it a title');
   return {type:a.type,params,when:cleanConds(a.when)};
@@ -188,6 +203,14 @@ export const DEFAULTS=[
   {type:'create_task',params:{title:'Approve this week’s timesheets',weekly:true,due_hours:72}}]},
  {key:'J',name:'J · Recurring visit billing',description:'Recurring visit completed → create the invoice → send it (after your approval).',trigger:'job.completed',require_approval:1,conditions:[{field:'recurring',op:'is_true'},{field:'has_invoice',op:'is_false'}],actions:[
   {type:'create_invoice',params:{}},{type:'send_invoice',params:{email:true,sms:false}}]},
+ {key:'L',name:'L · Repeat customer check-in',description:'A client hasn’t booked in a year → a task to reach out personally (nothing is sent automatically).',trigger:'customer.inactive',conditions:[{field:'jobs_completed',op:'gt',value:'0'}],actions:[
+  {type:'create_task',params:{title:'Check in with {{customer_name}} — no jobs in a year',due_hours:72}}]},
+ {key:'M',name:'M · Vehicle maintenance',description:'A truck or trailer’s next service is due within 7 days → alert the team and add a task.',trigger:'vehicle.maintenance_due',actions:[
+  {type:'notify',params:{title:'{{vehicle_name}} service due {{due_date}}'}},{type:'create_task',params:{title:'Book service for {{vehicle_name}} (due {{due_date}})',assign:'owner'}}]},
+ {key:'N',name:'N · Daily owner briefing',description:'Every morning: today’s jobs, yesterday’s payments, overdue invoices and quotes waiting — emailed to you.',trigger:'briefing.daily',actions:[
+  {type:'email_owner',params:{subject:'{{summary_title}}',body:'{{summary_text}}'}}]},
+ {key:'O',name:'O · Weekly summary',description:'Monday morning: last week’s revenue, payments, jobs, new requests and quotes won — emailed to you.',trigger:'summary.weekly',actions:[
+  {type:'email_owner',params:{subject:'{{summary_title}}',body:'{{summary_text}}'}}]},
  {key:'SYNC',name:'Sync problem alert',description:'QuickBooks or Google sync fails → alert the owner.',trigger:'integration.sync_failed',actions:[{type:'escalate',params:{title:'{{service}} sync failed: {{error}}'}}]},
 ];
 export async function ensureDefaults(env){
@@ -352,6 +375,16 @@ async function runAction(env,rule,run,ctx,a,say,test){
    if(!u){say('That employee is no longer active');return;}
    if(!test)await D.prepare('INSERT OR IGNORE INTO job_assignments(job_id,user_id) VALUES (?,?)').bind(ctx.job.id,p.user_id).run();
    say('Assign '+u.n+' to '+ctx.job_title);
+  }else if(a.type==='email_owner'){
+   const co=await getCompany(env),to=String(co.email||'').trim();
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)){say('No company email in Settings → Company — email not sent');return;}
+   if(!test){
+    const {sendEmail,documentEmail}=await import('./email.js');
+    const origin=(await (await import('./comms/core.js')).getConfig(env)).origin||'';
+    const msg=documentEmail({company:co.name,logoUrl:null,heading:text(p.subject),intro:text(p.body),buttonLabel:origin?'Open Jobfather':null,url:origin?origin+'/'+(ctx.link||''):null,footer:null});
+    await sendEmail(env,{to,subject:text(p.subject),fromName:co.name,...msg,log:{customerId:null,kind:'automation'}});
+   }
+   say('Email '+to+': '+text(p.subject));
   }else if(a.type==='sync_quickbooks'){
    const {getSecret}=await import('./settings.js');
    if(!(await getSecret(env,'quickbooks').catch(()=>null))?.tokens){say('QuickBooks not connected — skipped');return;}
@@ -402,6 +435,19 @@ export async function sweep(env,now=Date.now()){
  for(const i of (await D.prepare("SELECT i.id,i.due_date FROM invoices i WHERE i.status IN ('sent','partial') AND i.due_date IS NOT NULL AND i.due_date<=? AND i.total_cents>(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) LIMIT 200").bind(today).all()).results)
   await add(i.due_date===today?'invoice.due':'invoice.overdue',i.id,(i.due_date===today?'due:':'overdue:')+i.id+':'+i.due_date);
  for(const q of (await D.prepare("SELECT id,version FROM quotes WHERE status='sent' AND responded_at IS NULL AND sent_at<=? LIMIT 100").bind(sqlTime(now-7*86400000)).all()).results)await add('quote.unanswered',q.id,'unanswered:'+q.id+':v'+q.version);
+ // Vehicle service coming up (the latest maintenance record per vehicle says when the next one is due).
+ const soon=new Date(now+7*86400000).toISOString().slice(0,10),past=new Date(now-30*86400000).toISOString().slice(0,10);
+ for(const m of (await D.prepare("SELECT m.id,m.next_due_date FROM vehicle_maintenance m JOIN vehicles v ON v.id=m.vehicle_id WHERE m.next_due_date IS NOT NULL AND m.next_due_date<=? AND m.next_due_date>=? AND NOT EXISTS (SELECT 1 FROM vehicle_maintenance x WHERE x.vehicle_id=m.vehicle_id AND (x.date>m.date OR (x.date=m.date AND x.created_at>m.created_at))) LIMIT 50").bind(soon,past).all()).results)
+  await add('vehicle.maintenance_due',m.id,'maint:'+m.id+':'+m.next_due_date);
+ // Owner emails: once a local day / week, only when such an automation is on (keeps the event table small).
+ const wanted=new Set((await D.prepare("SELECT DISTINCT trigger FROM automation_rules WHERE enabled=1 AND trigger IN ('briefing.daily','summary.weekly')").all()).results.map(r=>r.trigger));
+ if(wanted.size){
+  const tz=(await (await import('./comms/core.js')).getConfig(env).catch(()=>null))?.hours?.tz||'America/New_York';
+  const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',weekday:'short'}).formatToParts(new Date(now)).map(x=>[x.type,x.value]));
+  const date=p.year+'-'+p.month+'-'+p.day,hour=Number(p.hour);
+  if(wanted.has('briefing.daily')&&hour>=6)await add('briefing.daily','business','briefing:'+date);
+  if(wanted.has('summary.weekly')&&p.weekday==='Mon'&&hour>=7)await add('summary.weekly','business','weekly:'+date);
+ }
  const year=new Date(now).getUTCFullYear();
  for(const c of (await D.prepare("SELECT customer_id id FROM jobs WHERE status='completed' GROUP BY customer_id HAVING max(coalesce(scheduled_end,scheduled_start,'')) < ? LIMIT 100").bind(iso(now-365*86400000)).all()).results)await add('customer.inactive',c.id,'inactive:'+c.id+':'+year);
 }

@@ -218,18 +218,24 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
   - **Online booking** (`src/booking.js`, off by default): Settings → Company → Online booking (owner only) sets bookable services, each "Book instantly" or "Estimate visit first", slot spacing, minimum notice, days ahead and how many jobs can run at once. Slots come from the business hours in the phone settings and skip times already at capacity. Booking re-checks the slot (a taken slot is refused), creates a request plus a scheduled job marked booked online, and notifies the team.
   - **Shared photos:** job photos are private until "Share all with client" on the job page; the hub shows shared photos only to that job's client (`/hub/:token/photos/:id`).
   - Receipts, autopay, quote approval with optional items and deposits in the hub came from U2 and earlier phases.
+- **U7 (done):** migration 0027.
+  - **New workflows** (all off by default): L repeat-customer check-in (a task only, nothing sent), M vehicle maintenance due (from the fleet's next-service dates), N daily owner briefing email (6 AM) and O weekly summary email (Monday 7 AM), both sent to the company email in Settings → Company via the new "Email me" action. Briefing/summary events are only created while such an automation is on, once per local day. Existing A–K already cover missed calls, new requests, quote reminders, confirmations/reminders, completion → invoice, overdue, payment failure and review requests; on-my-way texts are under Settings → Phone → Automations.
+  - **Easier to read:** every workflow shows a plain-English sentence ("When … wait … if … → …"); money conditions are entered in dollars.
+  - **Phone/desktop alerts** (`src/webpush.js`): standard Web Push, free, no account. The server key pair is generated on first use and stored encrypted; payloads are encrypted per device (RFC 8291). Alerts follow the bell's rules (crew get only their own; switched-off groups are skipped); only notifications from the last hour are pushed; dead devices are removed. Turn on in Settings → Account → Alerts on this device. iPhone needs the app added to the Home Screen first (iOS 16.4+).
+  - **Clock-in location:** off unless the employee turns it on for themselves (Settings → Account). Taken only at the moment of clock in/out, never in between; shown on timesheets with an OpenStreetMap link.
+  - **Mobile:** bottom tab bar on phones (Home, Schedule, Jobs, Inbox, More; crew get their own pages), 44px touch targets, offline/weak-connection banner, the menu closes on navigation.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
    - keep splitting `public/app.js` into modules (`public/team.js` is the pattern: import shared helpers from `window.JF`)
    - custom fields and multi-tenant preparation in the database
-2. **Phase 3 leftovers:** custom permission sets, optional GPS clock-in location (needs consent).
+2. **Phase 3 leftovers:** custom permission sets.
 3. **Phase 4 leftovers:** custom recurrence rules, a time-grid day view with drag to change time, live-traffic routing (would need a paid maps API, so not without approval).
 4. **Phase 5 leftovers:** signature question type, conditional questions. To move photos to R2: the owner enables R2 in the Cloudflare dashboard (needs a payment method; 10 GB free), creates a bucket and adds a `PHOTOS` binding in `wrangler.toml`. New photos then go to R2 automatically.
 5. **Phase 6 leftovers:** saved cards / autopay, late fees, in-app refunds, invoice reminder emails (with the automation engine).
 6. **Phase 7 leftovers:** "employee running late" (needs GPS/arrival data), "payment failed" (Stripe `payment_intent.payment_failed`), email review requests with unsubscribe (Phase 10).
 7. **Phase 8 leftovers:** sales tax on quotes/invoices (with QuickBooks tax codes), custom fields on printed documents and in search, mapping catalog items to separate QuickBooks products.
-8. **Phase 9 leftovers:** saved / emailed reports, emailing the daily briefing, sales tax report (after tax support), employee time off / availability calendar.
+8. **Phase 9 leftovers:** saved / emailed reports, sales tax report (after tax support), employee time off / availability calendar.
 9. **Phase 10 leftovers:** receiving email replies in Jobfather, referral rewards, open/click tracking (would need a tracking domain), collecting email consent on the website form.
 10. **Phase 11 leftovers:** photo-based volume guesses (would need an AI service, so only with approval and spending limits), per-dump-site rates, fuel log from receipts, separate truck/trailer combinations on one job.
 11. **Phase 12 leftovers:** actual multi-company hosting (see docs/MULTI-TENANT.md), sales tax settings. Billing must stay off unless the owner approves.

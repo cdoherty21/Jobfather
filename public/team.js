@@ -22,9 +22,11 @@ async function clockableJobs() {
 }
 
 /* ---------- Clock card ---------- */
+const locate = () => window.JFMobile?.locate() ?? Promise.resolve(undefined);
 export async function clockCard(onChange = () => route(), presetJob) {
   if ((window.JF.me()?.featuresOff || []).includes('timesheets')) return '';
   const s = await api('time/status');
+  window.JFMobile?.setLocationOn(s.locationConsent);
   const body = h('div', {class: 'card-body clock'});
   const wrap = card('Time clock', body);
   if (s.open) {
@@ -36,7 +38,7 @@ export async function clockCard(onChange = () => route(), presetJob) {
     const jobs = presetJob ? [presetJob] : await clockableJobs().catch(() => []);
     const sel = select(jobs.map(j => [j.id, j.title + (j.customer_name ? ' — ' + j.customer_name : '')]), presetJob?.id || null, 'General time (no job)');
     body.append(h('div', {class: 'clock-state'}, h('span', {class: 'dot b-gray'}), h('div', null, h('div', {text: 'Not clocked in'}), h('div', {class: 'cell-sub', text: 'Last 7 days: ' + hrs(s.last7dMinutes)}))),
-      h('div', {class: 'clock-in-row'}, presetJob ? null : sel, btn('Clock in', () => act(async () => { await api('time/clock-in', 'POST', {jobId: sel.value || null}); toast('Clocked in'); onChange(); }), 'primary', 'clock')));
+      h('div', {class: 'clock-in-row'}, presetJob ? null : sel, btn('Clock in', () => act(async () => { await api('time/clock-in', 'POST', {jobId: sel.value || null, location: await locate()}); toast('Clocked in'); onChange(); }), 'primary', 'clock')));
   }
   return wrap;
 }
@@ -44,7 +46,7 @@ function clockOutDrawer(onChange) {
   openDrawer('Clock out', body => {
     const note = h('textarea', {maxLength: 500, placeholder: 'Optional, e.g. “2 loads, 1 dump run”'});
     body.append(field('Note', note));
-    return async () => { await api('time/clock-out', 'POST', {note: note.value.trim() || null}); toast('Clocked out'); onChange(); };
+    return async () => { await api('time/clock-out', 'POST', {note: note.value.trim() || null, location: await locate()}); toast('Clocked out'); onChange(); };
   }, 'Clock out');
 }
 function switchJob(onChange) {
@@ -52,11 +54,17 @@ function switchJob(onChange) {
     const jobs = await clockableJobs();
     const sel = select(jobs.map(j => [j.id, j.title + (j.customer_name ? ' — ' + j.customer_name : '')]), null, 'General time (no job)');
     body.append(h('p', {class: 'muted', text: 'Clocks you out of the current job and straight into the next one.'}), field('Next job', sel));
-    return async () => { await api('time/clock-out', 'POST', {nextJobId: sel.value || null}); toast('Switched'); onChange(); };
+    return async () => { await api('time/clock-out', 'POST', {nextJobId: sel.value || null, location: await locate()}); toast('Switched'); onChange(); };
   }, 'Switch');
 }
 
 /* ---------- Timesheets page ---------- */
+// Where someone clocked in/out (only recorded with their consent). Opens OpenStreetMap — free, no key.
+const osm = (lat, lng) => 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lng + '#map=17/' + lat + '/' + lng;
+function placeLinks(e) {
+  const parts = [[e.start_lat, e.start_lng, 'In'], [e.end_lat, e.end_lng, 'Out']].filter(([lat]) => lat != null);
+  return parts.length ? h('div', {class: 'cell-sub'}, ...parts.map(([lat, lng, l], i) => h('span', null, i ? ' · ' : '📍 ', h('a', {href: osm(lat, lng), target: '_blank', rel: 'noopener', text: 'Clock ' + l.toLowerCase() + ' location'})))) : null;
+}
 PAGES.time = async (root, id, params) => {
   const manager = isManager(), owner = me()?.role === 'owner';
   const start = params.get('week') ? new Date(params.get('week') + 'T00:00') : weekStart(new Date());
@@ -88,7 +96,7 @@ PAGES.time = async (root, id, params) => {
       if (manager) tbody.append(h('tr', {class: 'group-row'}, h('td', {colspan: 4}, h('strong', {text: p.name})), h('td', {class: 'num'}, h('strong', {class: 'mono', text: hrs(total)})), h('td', {class: 'num hide-sm', text: owner ? money(cost) : ''}), h('td')));
       for (const e of p.rows) tbody.append(h('tr', null,
         h('td', {text: day(e.started_at)}),
-        h('td', null, e.job_id ? h('a', {href: '#/jobs/' + enc(e.job_id), text: e.job_title}) : h('span', {class: 'cell-sub', text: 'General'}), e.note ? h('div', {class: 'cell-sub', text: e.note}) : null),
+        h('td', null, e.job_id ? h('a', {href: '#/jobs/' + enc(e.job_id), text: e.job_title}) : h('span', {class: 'cell-sub', text: 'General'}), e.note ? h('div', {class: 'cell-sub', text: e.note}) : null, placeLinks(e)),
         h('td', {class: 'mono', text: time(e.started_at)}), h('td', {class: 'mono', text: e.running ? 'now' : time(e.ended_at)}),
         h('td', {class: 'num mono', text: hrs(e.minutes)}),
         h('td', {class: 'num hide-sm'}, e.running ? h('span', {class: 'badge b-blue', text: 'Clocked in'}) : e.approved_at ? h('span', {class: 'badge b-green', text: 'Approved'}) : h('span', {class: 'badge b-amber', text: e.source === 'manual' ? 'Added by hand' : 'Pending'})),

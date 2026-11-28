@@ -22,7 +22,8 @@ import {listSites,saveSite,junkSettings,saveJunkSettings,listVehicles,saveVehicl
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
-import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense} from './team.js';
+import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense,setLocationConsent} from './team.js';
+import {pushKey,subscribe as pushSubscribe,unsubscribe as pushUnsubscribe,status as pushStatus,testPush,pushPending} from './webpush.js';
 import {dataApi,headers} from './worker.js';
 import {audit,currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
 import {stripeMaintenance,retirePayLink,customerOrigin,stripeStatus,connectStripe,disconnectStripe,payLink,payPage,payCheckout,stripeWebhook} from './stripe.js';
@@ -58,6 +59,7 @@ async function integrations(env,origin){
 async function afterAll(env){
  await afterMutation(env).catch(e=>console.error('comms',e));
  await automationsTick(env).catch(e=>console.error('automations',e));
+ await pushPending(env).catch(e=>console.error('push',e));
 }
 const background=(ctx,p)=>{if(ctx?.waitUntil)ctx.waitUntil(p);else return p;};
 
@@ -180,6 +182,12 @@ async function route(request,env,ctx){
  if(path==='/api/time/status'&&method==='GET')return json(await timeStatus(env,user));
  if(path==='/api/time/clock-in'&&method==='POST')return json(await clockIn(env,user,await request.json()));
  if(path==='/api/time/clock-out'&&method==='POST')return json(await clockOut(env,user,await request.json()));
+ if(path==='/api/time/location-consent'&&method==='POST')return json(await setLocationConsent(env,user,await request.json()));
+ if(path==='/api/push/key'&&method==='GET')return json(await pushKey(env,origin));
+ if(path==='/api/push/status'&&method==='GET')return json(await pushStatus(env,user));
+ if(path==='/api/push/subscribe'&&method==='POST')return json(await pushSubscribe(env,user,await request.json(),origin,request.headers.get('User-Agent')));
+ if(path==='/api/push/unsubscribe'&&method==='POST')return json(await pushUnsubscribe(env,user,await request.json()));
+ if(path==='/api/push/test'&&method==='POST')return json(await testPush(env,user));
  if(path==='/api/time/entries'&&method==='GET')return json(await listEntries(env,user,url));
  if(path==='/api/time/entries'&&method==='POST')return json(await addEntry(env,user,await request.json()),201);
  if(path==='/api/time/approve'&&method==='POST')return json(await approveEntries(env,user,await request.json()));
@@ -455,5 +463,5 @@ export default {
   }
  },
  // Every 10 minutes. Each task's result is recorded for Settings → Usage & health; old logs are cleaned up daily.
- async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env)}));},
+ async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env),Alerts:()=>pushPending(env,{limit:50})}));},
 };
