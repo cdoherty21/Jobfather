@@ -3,7 +3,7 @@
 // For point-in-time restores, Cloudflare D1 Time Travel keeps 7 days of history on the free plan (see docs/BACKUPS.md).
 import {audit} from './auth.js';
 
-const SKIP=new Set(['sessions','login_attempts','login_challenges','settings','comm_media','d1_migrations','_cf_KV','sqlite_sequence']);
+const SKIP=new Set(['sessions','login_attempts','login_challenges','settings','comm_media','brand_assets','d1_migrations','_cf_KV','sqlite_sequence']);
 const SAFE_SETTINGS=['company','junk'];
 const USER_COLUMNS='id,username,name,role,disabled,created_at';
 

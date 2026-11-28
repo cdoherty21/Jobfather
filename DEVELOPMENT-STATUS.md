@@ -1,6 +1,6 @@
 # Development status (for whoever picks this up next)
 
-Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FEATURE-PARITY.md).
+Last updated: 2026-11-28 (Phases 1–12 done; production migrations through 0021). Feature-by-feature status is in [FEATURE-PARITY.md](FEATURE-PARITY.md).
 
 ## Where things run
 - **Live app:** https://jobfather.doherty-connor30.workers.dev (Cloudflare Workers, free plan)
@@ -139,6 +139,11 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - industry presets (service name + junk module), billing shown as off
   - `docs/MULTI-TENANT.md`: database-per-company plan, what's ready, what's left
   - regression test: crew still blocked from `/print` and `/oauth`
+- **Phase 12D (security & final testing):**
+  - `test/lifecycle.test.js`: website request → quote → hub approval and signature → deposit (Stripe webhook) → auto-created job → schedule → crew (start, clock, dump fee, complete) → invoice with the deposit applied → email → card payment → receipt automation → QuickBooks (customer, invoice #1001, payments, expense) → profit report. All outside services are faked, and any other network call fails the test.
+  - `test/restore.test.js` with `scripts/restore-from-export.mjs`: a backup restores into a fresh database row for row. Triggers are paused while loading, no automation events fire, numbering continues, and a tampered file can't inject SQL. Restored accounts get the password `!restored`; an owner reclaims theirs with `DEV_PASSWORD` (`src/auth.js`).
+  - `test/security-audit.test.js` collects every route from the router: signed-out requests get 401, crew get 403 outside `crewAllowed`, cross-site and non-JSON writes get 403, and security headers are checked on the app, API and hub.
+  - The service worker's never-cache list now also covers `/u/` and `/brand/`. The QuickBooks fake moved to `test/qb-helpers.js`.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

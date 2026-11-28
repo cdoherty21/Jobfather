@@ -71,6 +71,20 @@ To assign people, open a job and use **Crew → Assign crew**; they get a notifi
 ## 4. Everyday flow
 New client (type the address and pick it from the list; job notes become a request) → **Request → Quote** (add line items) **→ Mark sent → Mark approved → Convert to job → Schedule → Start → Complete → Create invoice → Mark sent → Copy payment link** (send it to the client) or **Record payment** (cash/check).
 
+## New in Phase 12
+- **Search anything:** the search box at the top (press **/**) finds clients, addresses, requests, quotes and
+  invoices by number, jobs, payments (check numbers too), team members, texts, checklists and price-list items.
+  Use ↑/↓ and Enter.
+- **Quote and invoice numbers** count up from 1001. To carry on from your Jobber numbers, set the next number in
+  Settings → Company → Quote & invoice numbers.
+- **Service area:** list your towns or ZIP codes in Settings → Company. Requests from anywhere else show a warning.
+- **My notifications:** each person can choose what appears under the bell (Settings → Account).
+- **Usage & health** (Settings): how close you are to the free limits, what you're spending on Twilio and Stripe
+  fees, whether background tasks (syncs, reminders, automations) are running, and an error log. Old log data is
+  cleaned up daily. Clients, jobs and money records are never deleted.
+- **Features** (Settings, owner): turn off parts you don't use. Nothing is deleted.
+- **Branding** (Settings → Company): upload a logo and pick a color for what customers see.
+
 ## Good to know
 - **Card payments:** recorded automatically. Refunds are done in Stripe and are not yet reflected here.
 - **Sync problems:** QuickBooks errors (e.g. a duplicate invoice number) appear on the QuickBooks card under **Needs attention**. Fix the cause, then click **Retry failed items**. Editing the record also retries it.

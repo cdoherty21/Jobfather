@@ -18,5 +18,24 @@ Jobfather keeps its data in a Cloudflare D1 database. There are two layers of pr
 - Each download is recorded in the activity log.
 - Suggested habit: download one at the start of each month and keep it with your business records. The file contains customer contact details, so store it privately.
 
+## 3. Restoring from a backup file (tested)
+Use this when Time Travel's 7-day window has passed, or to check that a backup is good. It builds a **new**
+database; your live one isn't touched until you decide to switch.
+```
+node scripts/restore-from-export.mjs jobfather-export-2026-11-28.json > restore.sql
+npx wrangler d1 create jobfather-restore
+npx wrangler d1 migrations apply jobfather-restore --remote
+npx wrangler d1 execute jobfather-restore --remote --file restore.sql
+```
+- Every client, property, request, quote, job, invoice, payment, expense, message, setting for company details,
+  and the quote/invoice numbering come back exactly. Automated tests (`test/restore.test.js`) check this row by row.
+- Automations don't fire during a restore, and invoice lines aren't duplicated: database triggers are paused while
+  rows load, then put back.
+- Not in backups by design: passwords, two-step secrets, integration keys and photo/ticket/logo files. After
+  restoring, the **owner** signs in with their usual username and the `DEV_PASSWORD` secret, then sets a new
+  password. Team members get a reset from Settings → Team. Reconnect Stripe, QuickBooks, Google and Twilio.
+- To make the restored database the live one, point `database_id` in `wrangler.toml` at it and deploy. Do this only
+  after checking it.
+
 ## What is not backed up here
 - Files and history held by other services stay there: Stripe payments, QuickBooks books, Google Calendar and Twilio recordings. QuickBooks remains the accounting system of record.

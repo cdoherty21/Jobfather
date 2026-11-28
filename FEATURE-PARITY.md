@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the communications & marketing batch (migration 0017).
+Last updated: 2026-11-28, after Phase 12 (search, numbering, usage & health, features, branding, final testing; migrations up to 0021).
 
 ## Clients, requests and quotes
 
@@ -90,5 +90,5 @@ Last updated: 2026-11-27, after the communications & marketing batch (migration 
 | Branding | Logo upload and brand color on the client hub, quotes, invoices, emails and payment pages | Tested & working | ✅ | ✅ | ✅ | — | Free | |
 | Feature access & industries (exceeds Jobber) | Turn modules on/off (enforced on the server), industry presets; prepared for multiple companies (docs/MULTI-TENANT.md) | Tested & working | ✅ | ✅ | ✅ | — | Free | Multi-company hosting not built; billing off |
 | Two-step sign-in | Authenticator app codes, recovery codes, owner reset | Tested & working | ✅ | ✅ | ✅ | — | Free | |
-| Backups | Owner JSON export (no secrets) + D1 Time Travel (7 days on free plan) | Tested & working | ✅ | ✅ | ✅ | — | Free | See docs/BACKUPS.md |
+| Backups & restore | Owner JSON export (no secrets) + D1 Time Travel (7 days on free plan) + tested restore into a new database (scripts/restore-from-export.mjs) | Tested & working | ✅ | ✅ | ✅ | — | Free | Photos/logos not in backup files; see docs/BACKUPS.md |
 | Installable mobile app (PWA) | Home-screen app with offline shell | Tested & working | ✅ | ✅ | ✅ | — | Free | No background push |

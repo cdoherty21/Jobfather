@@ -48,6 +48,13 @@ export async function login(request,env){
    await audit(db,user.id,'account.bootstrap','Owner account created on first sign-in');
   }
  }
+ // After restoring from a backup file (passwords are never in backups), an owner account is reclaimed with the
+ // same DEV_PASSWORD deployment secret used for the very first sign-in. Other accounts wait for an owner reset.
+ if(user&&user.password_hash==='!restored'&&user.role==='owner'&&!user.disabled&&env.DEV_PASSWORD&&env.DEV_PASSWORD.length>=24&&safeEqual(password,env.DEV_PASSWORD)){
+  await db.prepare("UPDATE users SET password_hash=?,password_changed_at=datetime('now') WHERE id=? AND password_hash='!restored'").bind(await hashPassword(password),user.id).run();
+  user=await db.prepare('SELECT * FROM users WHERE id=?').bind(user.id).first();
+  await audit(db,user.id,'account.restored','Owner account reclaimed after a restore');
+ }
  const ok=user&&!user.disabled&&await verifyPassword(password,user.password_hash);
  if(!ok){await fail(db,ukey);await fail(db,ikey);await audit(db,user?.id,'login.failed',username);throw httpError(401,'Incorrect username or password');}
  await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(ukey).run();
