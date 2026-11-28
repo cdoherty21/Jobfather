@@ -12,7 +12,7 @@ const num=(v,name,{min=0,max=1e9,int=false,optional=false}={})=>{if(v==null||v==
 const str=(v,max,name,req)=>{if(v==null||v===''){if(req)throw httpError(400,name+' is required');return null;}if(typeof v!=='string'||v.trim().length>max)throw httpError(400,'Invalid '+name.toLowerCase());return v.trim()||null;};
 
 // ---------- Settings ----------
-export const DEFAULTS={enabled:true,disposalCentsPerTon:8500,minDumpFeeCents:3500,fuelCentsPerMile:65,wageCents:2000,defaultCrew:2,overheadCentsPerJob:2500,equipmentCentsPerJob:0,targetMarginPct:50,minMarginPct:20,milesToDump:10};
+export const DEFAULTS={equipment:[],enabled:true,disposalCentsPerTon:8500,minDumpFeeCents:3500,fuelCentsPerMile:65,wageCents:2000,defaultCrew:2,overheadCentsPerJob:2500,equipmentCentsPerJob:0,targetMarginPct:50,minMarginPct:20,milesToDump:10};
 export async function junkSettings(env){return {...DEFAULTS,...(await getPlain(env,'junk')||{})};}
 export async function saveJunkSettings(env,user,b){
  if(user.role!=='owner')throw httpError(403,'Only an owner can change rates');
@@ -21,6 +21,10 @@ export async function saveJunkSettings(env,user,b){
  for(const k of ['disposalCentsPerTon','minDumpFeeCents','fuelCentsPerMile','wageCents','overheadCentsPerJob','equipmentCentsPerJob'])if(k in b)out[k]=num(b[k],k,{max:1e8,int:true});
  for(const [k,max] of [['defaultCrew',20],['milesToDump',500]])if(k in b)out[k]=num(b[k],k,{max});
  for(const k of ['targetMarginPct','minMarginPct'])if(k in b)out[k]=num(b[k],'margin',{max:90});
+ if('equipment' in b){
+  if(!Array.isArray(b.equipment)||b.equipment.length>30)throw httpError(400,'Invalid equipment list');
+  out.equipment=b.equipment.map(e=>({name:str(e?.name,60,'Equipment name',true),costCents:num(e.costCents??0,'Equipment cost',{max:1e6,int:true})}));
+ }
  if(out.minMarginPct>out.targetMarginPct)throw httpError(400,'Minimum margin can’t be above the target margin');
  await setPlain(env,'junk',out);(await import('./features.js')).resetFeatureCache();await audit(env.DB,user.id,'junk.settings','');
  return out;
@@ -108,23 +112,36 @@ export function calculate(i){
 async function history(env,volume){
  const rows=(await env.DB.prepare(`SELECT q.estimate,j.id,(SELECT coalesce(sum(weight_lb),0) FROM expenses e WHERE e.job_id=j.id) actual_lb,
    (SELECT coalesce(sum(i.total_cents),0) FROM invoices i WHERE i.job_id=j.id AND i.status IN ('sent','partial','paid')) invoiced
-  FROM jobs j JOIN quotes q ON q.id=j.quote_id WHERE j.status='completed' AND q.estimate IS NOT NULL ORDER BY j.scheduled_start DESC LIMIT 300`).all()).results
-  .map(r=>{let e={};try{e=JSON.parse(r.estimate);}catch{}return {vol:e.result?.volume_cu_yd||0,estLb:e.result?.weight_lb||0,actualLb:r.actual_lb,invoiced:r.invoiced};}).filter(r=>r.vol>0);
+  ,j.title,j.scheduled_start FROM jobs j JOIN quotes q ON q.id=j.quote_id WHERE j.status='completed' AND q.estimate IS NOT NULL ORDER BY j.scheduled_start DESC LIMIT 300`).all()).results
+  .map(r=>{let e={};try{e=JSON.parse(r.estimate);}catch{}return {id:r.id,title:r.title,date:r.scheduled_start,vol:e.result?.volume_cu_yd||0,estLb:e.result?.weight_lb||0,actualLb:r.actual_lb,invoiced:r.invoiced};}).filter(r=>r.vol>0);
  const weighed=rows.filter(r=>r.actualLb>0);
  const density=weighed.length>=3?Math.round(weighed.reduce((n,r)=>n+r.actualLb,0)/weighed.reduce((n,r)=>n+r.vol,0)):null;
  const similar=volume>0?rows.filter(r=>r.invoiced>0&&r.vol>=volume*0.65&&r.vol<=volume*1.35):[];
  const weightBias=weighed.length>=3?Math.round((weighed.reduce((n,r)=>n+r.actualLb,0)/Math.max(1,weighed.reduce((n,r)=>n+r.estLb,0))-1)*100):null;
- return {jobs:rows.length,weighedJobs:weighed.length,actualLbPerCuYd:density,estimateWeightBiasPct:weightBias,
+ // The five past jobs closest in size, for a side-by-side look.
+ const comparables=volume>0?rows.filter(r=>r.invoiced>0).sort((a,b)=>Math.abs(a.vol-volume)-Math.abs(b.vol-volume)).slice(0,5).map(r=>({id:r.id,title:r.title,date:r.date,volume_cu_yd:r.vol,actual_lb:r.actualLb||null,invoiced_cents:r.invoiced,per_yd_cents:Math.round(r.invoiced/r.vol)})):[];
+ return {jobs:rows.length,weighedJobs:weighed.length,actualLbPerCuYd:density,estimateWeightBiasPct:weightBias,comparables,
   similar:similar.length?{count:similar.length,avgInvoicedCents:Math.round(similar.reduce((n,r)=>n+r.invoiced,0)/similar.length),minCents:Math.min(...similar.map(r=>r.invoiced)),maxCents:Math.max(...similar.map(r=>r.invoiced))}:null};
 }
 export async function estimateJob(env,user,b){
  requireManager(user);
  const s=await junkSettings(env);
- const vehicle=b?.vehicleId?await env.DB.prepare('SELECT * FROM vehicles WHERE id=?').bind(b.vehicleId).first():null;
+ // A truck plus a trailer: capacities and per-mile costs add up.
+ const ids=[...new Set((Array.isArray(b?.vehicleIds)?b.vehicleIds:b?.vehicleId?[b.vehicleId]:[]).filter(x=>typeof x==='string'))].slice(0,3);
+ const vs=ids.length?(await env.DB.prepare(`SELECT * FROM vehicles WHERE id IN (${ids.map(()=>'?').join(',')})`).bind(...ids).all()).results.sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id)):[];
+ if(vs.length!==ids.length)throw httpError(400,'Unknown truck or trailer');
+ const sum=k=>vs.some(v=>v[k])?vs.reduce((n,v)=>n+(v[k]||0),0):null;
+ const vehicle=vs.length?{id:vs[0].id,name:vs.map(v=>v.name).join(' + '),capacity_cu_yd:sum('capacity_cu_yd'),capacity_lb:sum('capacity_lb'),cost_per_mile_cents:sum('cost_per_mile_cents')}:null;
+ // Disposal facility rates override the default rates.
+ const site=b?.siteId?await env.DB.prepare('SELECT * FROM disposal_sites WHERE id=?').bind(b.siteId).first():(await env.DB.prepare('SELECT * FROM disposal_sites WHERE is_default=1 AND active=1').first());
+ if(b?.siteId&&!site)throw httpError(400,'Unknown disposal site');
+ const chosen=(s.equipment||[]).filter(e=>(Array.isArray(b?.equipment)?b.equipment:[]).includes(e.name));
+ const equipCents=chosen.reduce((n,e)=>n+e.costCents,0)+num(b?.equipmentCents??(chosen.length?0:s.equipmentCentsPerJob),'Equipment',{max:1e7,int:true});
  const input={crew:num(b?.crew??s.defaultCrew,'Crew size',{min:0,max:20}),hours:num(b?.hours??0,'Hours',{max:200}),wageCents:num(b?.wageCents??s.wageCents,'Wage',{max:100000,int:true}),
   items:Array.isArray(b?.items)?b.items.slice(0,200):[],extraVolume:num(b?.extraVolume??0,'Volume',{max:1000}),extraWeight:num(b?.extraWeight??0,'Weight',{max:500000}),
-  milesToJob:num(b?.milesToJob??0,'Miles',{max:1000}),milesToDump:num(b?.milesToDump??s.milesToDump,'Miles to dump',{max:1000}),
-  disposalCentsPerTon:s.disposalCentsPerTon,minDumpFeeCents:s.minDumpFeeCents,fuelCentsPerMile:s.fuelCentsPerMile,overheadCentsPerJob:s.overheadCentsPerJob,equipmentCentsPerJob:num(b?.equipmentCents??s.equipmentCentsPerJob,'Equipment',{max:1e7,int:true}),
+  milesToJob:num(b?.milesToJob??0,'Miles',{max:1000}),milesToDump:num(b?.milesToDump??site?.miles_from_shop??s.milesToDump,'Miles to dump',{max:1000}),
+  disposalCentsPerTon:site?site.rate_per_ton_cents:s.disposalCentsPerTon,minDumpFeeCents:site?site.min_fee_cents:s.minDumpFeeCents,fuelCentsPerMile:s.fuelCentsPerMile,overheadCentsPerJob:s.overheadCentsPerJob,equipmentCentsPerJob:equipCents,
+  equipmentItems:chosen.map(e=>e.name),site:site?{id:site.id,name:site.name}:null,vehicles:vs.map(v=>({id:v.id,name:v.name,kind:v.kind})),
   targetMarginPct:num(b?.targetMarginPct??s.targetMarginPct,'Margin',{max:90}),minMarginPct:s.minMarginPct,
   vehicle:vehicle?{id:vehicle.id,name:vehicle.name,capacity_cu_yd:vehicle.capacity_cu_yd,capacity_lb:vehicle.capacity_lb,cost_per_mile_cents:vehicle.cost_per_mile_cents}:null};
  const result=calculate(input);
@@ -167,7 +184,7 @@ export async function saveInventory(env,user,type,id,b){
 
 // ---------- Job: vehicle and estimated vs actual ----------
 export async function jobJunk(env,user,jobId){
- const j=await env.DB.prepare('SELECT j.id,j.vehicle_id,j.quote_id,q.estimate,v.name vehicle_name FROM jobs j LEFT JOIN quotes q ON q.id=j.quote_id LEFT JOIN vehicles v ON v.id=j.vehicle_id WHERE j.id=?').bind(jobId).first();
+ const j=await env.DB.prepare('SELECT j.id,j.vehicle_id,j.trailer_id,j.disposal_site_id,j.quote_id,q.estimate,v.name vehicle_name,t.name trailer_name,d.name site_name FROM jobs j LEFT JOIN quotes q ON q.id=j.quote_id LEFT JOIN vehicles v ON v.id=j.vehicle_id LEFT JOIN vehicles t ON t.id=j.trailer_id LEFT JOIN disposal_sites d ON d.id=j.disposal_site_id WHERE j.id=?').bind(jobId).first();
  if(!j)throw httpError(404,'Job not found');
  if(levelOf(user)==='crew'&&!await env.DB.prepare('SELECT 1 FROM job_assignments WHERE job_id=? AND user_id=?').bind(jobId,user.id).first())throw httpError(404,'Job not found');
  let est=null;try{est=j.estimate?JSON.parse(j.estimate):null;}catch{}
@@ -177,16 +194,34 @@ export async function jobJunk(env,user,jobId){
  const manager=levelOf(user)!=='crew';
  const tickets=(await env.DB.prepare(`SELECT e.id,e.category,e.amount_cents,e.weight_lb,e.created_at,(r.expense_id IS NOT NULL) has_photo FROM expenses e LEFT JOIN expense_receipts r ON r.expense_id=e.id WHERE e.job_id=? AND ${DUMP} ORDER BY e.created_at`).bind(jobId).all()).results
   .map(t=>({id:t.id,weight_lb:t.weight_lb,created_at:t.created_at,has_photo:!!t.has_photo,...(manager?{amount_cents:t.amount_cents}:{})}));
- return {vehicleId:j.vehicle_id,vehicleName:j.vehicle_name,hasEstimate:!!r,tickets,
+ return {vehicleId:j.vehicle_id,vehicleName:j.vehicle_name,trailerId:j.trailer_id,trailerName:j.trailer_name,siteId:j.disposal_site_id,siteName:j.site_name,hasEstimate:!!r,tickets,
   estimated:r?{weight_lb:r.weight_lb,volume_cu_yd:r.volume_cu_yd,trips:r.trips,crewHours:Math.round((inp.crew||0)*(inp.hours||0)*10)/10,...(manager?{disposalCents:r.disposalCents,costCents:r.costCents}:{})}:null,
   actual:{weight_lb:exp.lb||null,dumpTickets:exp.tickets,ticketPhotos:exp.photos,crewHours:hrs?Math.round(hrs*10)/10:null,...(manager?{disposalCents:exp.disposal||null}:{})}};
 }
 export async function setJobVehicle(env,user,jobId,b){
  requireManager(user);
- const v=b?.vehicleId||null;
- if(v&&!await env.DB.prepare('SELECT 1 FROM vehicles WHERE id=?').bind(v).first())throw httpError(400,'Unknown vehicle');
- const r=await env.DB.prepare('UPDATE jobs SET vehicle_id=? WHERE id=?').bind(v,jobId).run();if(!r.meta.changes)throw httpError(404,'Job not found');
+ const sets=[],vals=[];
+ for(const [k,col,table] of [['vehicleId','vehicle_id','vehicles'],['trailerId','trailer_id','vehicles'],['siteId','disposal_site_id','disposal_sites']]){
+  if(!(k in (b||{})))continue;
+  const v=b[k]||null;
+  if(v&&!await env.DB.prepare(`SELECT 1 FROM ${table} WHERE id=?`).bind(v).first())throw httpError(400,table==='vehicles'?'Unknown vehicle':'Unknown disposal site');
+  sets.push(col+'=?');vals.push(v);
+ }
+ if(!sets.length)throw httpError(400,'Nothing to change');
+ const r=await env.DB.prepare(`UPDATE jobs SET ${sets.join(',')} WHERE id=?`).bind(...vals,jobId).run();if(!r.meta.changes)throw httpError(404,'Job not found');
  return {ok:true};
+}
+
+// ---------- Disposal facilities ----------
+export async function listSites(env,user){requireManager(user);return (await env.DB.prepare('SELECT * FROM disposal_sites ORDER BY active DESC,is_default DESC,name COLLATE NOCASE').all()).results;}
+export async function saveSite(env,user,id,b){
+ requireManager(user);
+ const vals=[str(b?.name,80,'Name',true),str(b.address,300,'Address'),num(b.rate_per_ton_cents??0,'Rate per ton',{max:1e7,int:true}),num(b.min_fee_cents??0,'Minimum fee',{max:1e7,int:true}),num(b.miles_from_shop,'Miles',{max:1000,optional:true}),str(b.accepts,300,'Accepts'),b.is_default?1:0,b.active===false?0:1];
+ if(vals[6])await env.DB.prepare('UPDATE disposal_sites SET is_default=0').run();
+ if(id){const r=await env.DB.prepare('UPDATE disposal_sites SET name=?,address=?,rate_per_ton_cents=?,min_fee_cents=?,miles_from_shop=?,accepts=?,is_default=?,active=? WHERE id=?').bind(...vals,id).run();if(!r.meta.changes)throw httpError(404,'Site not found');}
+ else{id=crypto.randomUUID();await env.DB.prepare('INSERT INTO disposal_sites(name,address,rate_per_ton_cents,min_fee_cents,miles_from_shop,accepts,is_default,active,id) VALUES (?,?,?,?,?,?,?,?,?)').bind(...vals,id).run();}
+ await audit(env.DB,user.id,'disposal_site.saved',vals[0]);
+ return {id};
 }
 
 // ---------- Dump-ticket / receipt photos ----------
@@ -228,9 +263,11 @@ export async function junkVehicleReport(env,from,to){
  const vs=(await env.DB.prepare('SELECT id,name,monthly_fixed_cents FROM vehicles').all()).results;
  const out=[];
  for(const v of vs){
-  const j=await env.DB.prepare(`SELECT count(*) jobs,coalesce(sum((SELECT coalesce(sum(i.total_cents),0) FROM invoices i WHERE i.job_id=j.id AND i.status IN ('sent','partial','paid'))),0) revenue,
-    coalesce(sum((SELECT coalesce(sum(e.amount_cents),0) FROM expenses e WHERE e.job_id=j.id AND lower(e.category)<>'labor')),0) direct FROM jobs j WHERE j.vehicle_id=? AND j.status='completed' AND j.scheduled_start>=? AND j.scheduled_start<?`).bind(v.id,from,to).first();
+  // A job done with a truck and a trailer counts for both; its revenue and costs are split between them.
+  const j=await env.DB.prepare(`SELECT count(*) jobs,coalesce(sum((SELECT coalesce(sum(i.total_cents),0) FROM invoices i WHERE i.job_id=j.id AND i.status IN ('sent','partial','paid'))*1.0/(CASE WHEN j.vehicle_id IS NOT NULL AND j.trailer_id IS NOT NULL THEN 2 ELSE 1 END)),0) revenue,
+    coalesce(sum((SELECT coalesce(sum(e.amount_cents),0) FROM expenses e WHERE e.job_id=j.id AND lower(e.category)<>'labor')*1.0/(CASE WHEN j.vehicle_id IS NOT NULL AND j.trailer_id IS NOT NULL THEN 2 ELSE 1 END)),0) direct FROM jobs j WHERE (j.vehicle_id=?1 OR j.trailer_id=?1) AND j.status='completed' AND j.scheduled_start>=?2 AND j.scheduled_start<?3`).bind(v.id,from,to).first();
   const m=(await env.DB.prepare('SELECT coalesce(sum(cost_cents),0) c FROM vehicle_maintenance WHERE vehicle_id=? AND date>=? AND date<?').bind(v.id,from.slice(0,10),to.slice(0,10)).first()).c;
+  j.revenue=Math.round(j.revenue);j.direct=Math.round(j.direct);
   const fixed=Math.round(v.monthly_fixed_cents*months),profit=j.revenue-j.direct-m-fixed;
   out.push({vehicle:v.name,jobs:j.jobs,revenue:j.revenue,direct:j.direct,maintenance:m,fixed,profit,margin:j.revenue?Math.round(profit/j.revenue*1000)/10:null});
  }

@@ -888,3 +888,6 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .crew-dot{width:14px;height:14px;border-radius:50%;background:var(--crew);flex:none}
 @media (max-width:600px){.dispatch-job select{max-width:none;width:100%}}
 .dispatch-job select{min-height:40px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:0 10px;background:var(--surface);font:inherit;color:var(--text)}
+.photo-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:14px 18px}.photo-strip img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid var(--border)}
+.comparables{margin:4px 0}.comparables summary{cursor:pointer;font-weight:600;font-size:13.5px}
+.card-body textarea{width:100%;min-height:76px;box-sizing:border-box}

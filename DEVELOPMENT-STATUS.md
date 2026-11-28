@@ -190,6 +190,17 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
     - crew colours and conflict flags on the week view
     - a job page "Crew & availability" card
     - crew members request time off from their timesheet page
+- **U4 (done):** migration 0024.
+  - **Database:** `disposal_sites`, `jobs.trailer_id`/`disposal_site_id`/`instructions`, `customers.notes`.
+  - **Estimator:**
+    - `vehicleIds` (a truck plus a trailer: capacities and per-mile costs add up, in the order chosen)
+    - `siteId` (the site's rate and minimum override the defaults; the default site's distance pre-fills miles to the dump)
+    - an equipment list from setting `junk.equipment`
+    - the 5 closest comparable past jobs
+  - **Quotes:** "Estimate with items" on draft quotes opens `#/estimator?quote=ID` → "Apply to quote" adds a line, the internal cost and the saved estimate. The quotes list has "Estimate a job".
+  - **Jobs:** truck, trailer and disposal site on each job; the truck report splits a shared job between truck and trailer. Instructions for the crew are editable on the job page and shown on the crew's phone.
+  - **Clients** (`src/records.js`, `public/records.js`): `/api/customers/:id/summary` (lifetime revenue, paid, balance, jobs, average, first/last job, referrals, payments, photos across jobs) and internal notes.
+  - **Privacy:** costs stay staff-only, since crew can't open quotes, summaries or sites.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

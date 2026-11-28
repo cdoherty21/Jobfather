@@ -682,6 +682,7 @@ async function clientDetail(root, id) {
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('customer', c.id, side);
   if (window.JFMarketing) await window.JFMarketing.clientCards(c, main, side).catch(e => console.error(e));
   if (window.JFBilling) await window.JFBilling.clientCards(c, main, side).catch(e => console.error(e));
+  if (window.JFRecords) await window.JFRecords.clientCards(c, main, side).catch(e => console.error(e));
   if (window.JFComms) await window.JFComms.clientTimeline(main, c);
 }
 function hubCard(c) {
@@ -887,6 +888,7 @@ async function jobDetail(root, id) {
   if (window.JFJunk) await window.JFJunk.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFBilling) await window.JFBilling.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFDispatch) await window.JFDispatch.jobCards(j, main, side).catch(e => console.error(e));
+  if (window.JFRecords) await window.JFRecords.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, side).catch(e => console.error(e));
 }
 
@@ -1438,6 +1440,7 @@ await import('/marketing.js').catch(e => console.error('Marketing module failed 
 await import('/junk.js').catch(e => console.error('Junk removal module failed to load', e));
 await import('/admin.js').catch(e => console.error('Settings module failed to load', e));
 await import('/billing.js').catch(e => console.error('Billing module failed to load', e));
+await import('/records.js').catch(e => console.error('Records module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

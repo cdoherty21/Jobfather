@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {clientSummary,saveClientNotes} from './records.js';
 import {listCrews,saveCrew,assignCrew,listTimeOff,addTimeOff,decideTimeOff,deleteTimeOff,jobConflicts,rangeConflicts,availability} from './dispatch.js';
 import {taxSettings,saveTaxSettings,setAutopay,chargeSavedCard,refundPayment,reconcile,receiptDocument} from './payments.js';
 import {businessInsights} from './business.js';
@@ -15,7 +16,7 @@ import {getFeatures,saveFeatures,moduleBlocked,disabledModules} from './features
 import {runScheduled,logError,usage,listErrors,clearErrors,retention,saveRetention} from './ops.js';
 import {getNumbering,saveNumbering} from './numbers.js';
 import {notificationPrefs,saveNotificationPrefs} from './notify.js';
-import {junkSettings,saveJunkSettings,listVehicles,saveVehicle,listMaintenance,addMaintenance,listItems,saveItem,addStarterItems,estimateJob,attachEstimate,getInventory,saveInventory,jobJunk,setJobVehicle,setReceipt,getReceipt} from './junk.js';
+import {listSites,saveSite,junkSettings,saveJunkSettings,listVehicles,saveVehicle,listMaintenance,addMaintenance,listItems,saveItem,addStarterItems,estimateJob,attachEstimate,getInventory,saveInventory,jobJunk,setJobVehicle,setReceipt,getReceipt} from './junk.js';
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
@@ -316,6 +317,14 @@ async function route(request,env,ctx){
  if(path==='/api/numbering'&&method==='POST')return json(await saveNumbering(env,user,await request.json()));
  if(path==='/api/account/notifications'&&method==='GET')return json(await notificationPrefs(env,user));
  if(path==='/api/account/notifications'&&method==='POST')return json(await saveNotificationPrefs(env,user,await request.json()));
+ // Client record & disposal sites
+ m=/^\/api\/customers\/([^/]+)\/(summary|notes)$/.exec(path);
+ if(m&&m[2]==='summary'&&method==='GET')return json(await clientSummary(env,user,decodeURIComponent(m[1])));
+ if(m&&m[2]==='notes'&&method==='POST')return json(await saveClientNotes(env,user,decodeURIComponent(m[1]),await request.json()));
+ if(path==='/api/junk/sites'&&method==='GET')return json(await listSites(env,user));
+ if(path==='/api/junk/sites'&&method==='POST')return json(await saveSite(env,user,null,await request.json()),201);
+ m=/^\/api\/junk\/sites\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveSite(env,user,m[1],await request.json()));
  // Junk removal module
  if(path==='/api/junk/settings'&&method==='GET'){const s=await junkSettings(env);return json(levelOf(user)==='crew'?{enabled:s.enabled}:s);}
  if(path==='/api/junk/settings'&&method==='POST')return json(await saveJunkSettings(env,user,await request.json()));

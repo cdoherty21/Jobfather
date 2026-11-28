@@ -155,7 +155,7 @@ export async function jobLabor(env,user,jobId){
 }
 
 // ---------- Crew view: their jobs only, without prices ----------
-const CREW_JOB=`SELECT j.id,j.title,j.status,j.scheduled_start,j.scheduled_end,j.all_day,c.name customer_name,c.phone customer_phone,p.address property_address,
+const CREW_JOB=`SELECT j.id,j.title,j.status,j.scheduled_start,j.scheduled_end,j.all_day,j.instructions,c.name customer_name,c.phone customer_phone,p.address property_address,
  (SELECT group_concat(${'coalesce(u.name,u.username)'},', ') FROM job_assignments a2 JOIN users u ON u.id=a2.user_id WHERE a2.job_id=j.id) crew_names
  FROM job_assignments a JOIN jobs j ON j.id=a.job_id JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE a.user_id=?`;
 export async function crewJobs(env,user){

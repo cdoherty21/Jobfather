@@ -175,6 +175,7 @@ async function crewJobPage(root, id) {
   const tel = j.customer_phone ? h('a', {class: 'btn', href: 'tel:' + j.customer_phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call ' + j.customer_name.split(' ')[0]})) : null;
   const where = j.property_address ? h('a', {class: 'btn', href: mapsLink(j.property_address), target: '_blank', rel: 'noopener'}, icon('pin'), h('span', {text: 'Directions'})) : null;
   const main = h('div', {class: 'stack'},
+    j.instructions ? card('Instructions', h('div', {class: 'card-body'}, h('p', {class: 'request-text', text: j.instructions}))) : '',
     card('Where & who', h('div', {class: 'card-body'}, props([['Address', j.property_address || '—'], ['Client', j.customer_name], ['Phone', j.customer_phone || '—'], ['Crew', j.crew_names || '—']]), h('div', {class: 'actions', style: 'margin-top:12px'}, where, tel))),
     card('Work to do', h('div', {class: 'card-body'}, j.workItems.length ? h('ul', {class: 'list-plain compact'}, ...j.workItems.map(i => h('li', {text: (i.quantity !== 1 ? i.quantity + ' × ' : '') + i.description}))) : h('p', {class: 'cell-sub', text: 'No item list on this job.'}), j.clientNotes ? h('p', {class: 'request-text', text: 'Client said: ' + j.clientNotes}) : null)));
   const side = h('div', {class: 'stack'}, await clockCard(() => route(), j.status !== 'completed' ? j : null),
