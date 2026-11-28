@@ -16,7 +16,7 @@ function sentence(r, data) {
   const cond = c => fieldLabel(fields[c.field] || c.field) + ' ' + OP_TEXT[c.op] + (NOVALUE.has(c.op) ? '' : ' ' + (isCents(c.field) ? '$' + (Number(c.value) / 100).toLocaleString() : c.value));
   const acts = r.actions.map(a => (data.actions[a.type] || a.type).replace(/^./, x => x.toLowerCase()));
   const list = acts.length > 1 ? acts.slice(0, -1).join(', ') + ' and ' + acts.at(-1) : acts[0] || 'do nothing';
-  return 'When: ' + (t?.label || r.trigger).replace(/^./, x => x.toLowerCase()) + (r.delay_minutes ? ', wait ' + delayText(r.delay_minutes).replace(' later', '') : '') + (r.business_hours ? ' (business hours)' : '') +
+  return 'When: ' + (t?.label || r.trigger).replace(/^[A-Z](?![A-Z])(?!uick)/, x => x.toLowerCase()) + (r.delay_minutes ? ', wait ' + delayText(r.delay_minutes).replace(' later', '') : '') + (r.business_hours ? ' (business hours)' : '') +
     (r.conditions.length ? '; if ' + r.conditions.map(cond).join(' and ') : '') + ' → ' + list + (r.require_approval ? ' (asks you first)' : '') + '.';
 }
 const delayText = m => !m ? 'right away' : m % 1440 === 0 ? (m / 1440) + ' day' + (m === 1440 ? '' : 's') + ' later' : m % 60 === 0 ? (m / 60) + ' hour' + (m === 60 ? '' : 's') + ' later' : m + ' minutes later';

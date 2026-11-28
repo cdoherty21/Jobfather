@@ -88,8 +88,22 @@ New client (type the address and pick it from the list; job notes become a reque
 ## Email replies (optional)
 Communications → Email → **Turn on email replies**. Google asks to let Jobfather read your email. Only replies from your clients are kept; everything else stays in Gmail. Replies appear within about 10 minutes, and you answer from Jobfather in the same Gmail conversation. Use the same address for Settings → Company → Email as your connected Gmail. If your Google account is Google Workspace (garbagegladiators.org mail), set the Google Cloud OAuth app's user type to **Internal**, so Google doesn't sign you out every 7 days.
 
+## New in the big upgrade — things to switch on yourself
+Everything below is built and tested but **off until you turn it on**, so nothing reaches customers by surprise.
+1. **Sales tax** — Settings → Company → Sales tax: turn on, enter your combined rate (ask your accountant), and the QuickBooks tax code if you use one. Mark tax-exempt clients on their client page.
+2. **Online booking** — Settings → Company → Online booking: add the services clients may book. Use “Estimate visit first” for anything you need to see before pricing. Check your business hours in Settings → Phone first.
+3. **Automations** — Settings → Automations. Turn each one on in **test mode** first (the History tab shows what it would have done), then turn test mode off. New ones: repeat-customer check-ins (a task for you, nothing sent), vehicle maintenance reminders (fill in “next due” when you log service in Business → Fleet), and the **daily briefing** / **weekly summary** emails to the email in Settings → Company.
+4. **Phone alerts** — on each phone: add Jobfather to the Home Screen, open it from there, Settings → Account → **Turn on alerts**, then **Send a test alert**. Free.
+5. **Clock-in location** — each crew member decides for themselves in Settings → Account. Only taken at the moment of clock in/out.
+6. **Gmail replies, Twilio texting/calls, Stripe, QuickBooks** — as described above and in docs/PHONE-SETUP.md. The AI receptionist stays off.
+
+## What costs money (nothing new was purchased)
+- **Free:** Cloudflare (free plan), phone alerts, maps (OpenStreetMap), online booking, automations, emails through your Gmail.
+- **Only if you use them:** Stripe card fees per payment; Twilio per text/minute plus a phone number once you set it up. Usage & health (Settings) shows both.
+- **Not done because it would cost money or needs your OK:** Tap to Pay on a phone (needs a native app and Stripe Terminal — use the “Collect on site” QR code instead), live-traffic routing, AI photo estimates, the AI receptionist, paid Google review for permanent Gmail-reading access with a personal Gmail.
+
 ## Good to know
-- **Card payments:** recorded automatically. Refunds are done in Stripe and are not yet reflected here.
+- **Card payments:** recorded automatically. Owners can refund from the invoice's Payments card; the refund goes through Stripe and is recorded here.
 - **Sync problems:** QuickBooks errors (e.g. a duplicate invoice number) appear on the QuickBooks card under **Needs attention**. Fix the cause, then click **Retry failed items**. Editing the record also retries it.
 - **Which side wins:** a change made in Jobfather that hasn't synced yet wins over a change to the same client in QuickBooks.
 - **Not synced back from QuickBooks:** invoices, payments and expenses entered directly in QuickBooks do not appear in Jobfather.
