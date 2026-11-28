@@ -4,7 +4,7 @@
 import {audit} from './auth.js';
 
 const SKIP=new Set(['sessions','login_attempts','login_challenges','settings','comm_media','d1_migrations','_cf_KV','sqlite_sequence']);
-const SAFE_SETTINGS=['company'];
+const SAFE_SETTINGS=['company','junk'];
 const USER_COLUMNS='id,username,name,role,disabled,created_at';
 
 export async function exportData(env,user){
@@ -13,7 +13,7 @@ export async function exportData(env,user){
  const out={format:'jobfather-export',version:1,exportedAt:new Date().toISOString(),tables:{}};
  for(const t of tables){
   // Photo files are left out (they'd make the file huge); their details are kept.
-  const cols=t==='users'?USER_COLUMNS:t==='job_photos'?'id,job_id,kind,caption,content_type,size,width,height,storage,uploaded_by,created_at':t==='catalog_items'?'id,kind,name,description,category,unit,price_cents,cost_cents,taxable,addon,active,package_items,image_type,position,created_at,updated_at':'*';
+  const cols=t==='users'?USER_COLUMNS:t==='job_photos'?'id,job_id,kind,caption,content_type,size,width,height,storage,uploaded_by,created_at':t==='expense_receipts'?'expense_id,content_type,size,uploaded_by,created_at':t==='catalog_items'?'id,kind,name,description,category,unit,price_cents,cost_cents,taxable,addon,active,package_items,image_type,position,created_at,updated_at':'*';
   out.tables[t]=(await env.DB.prepare(`SELECT ${cols} FROM "${t.replace(/"/g,'')}" LIMIT 100000`).all()).results;
  }
  const settings=(await env.DB.prepare(`SELECT key,value FROM settings WHERE key IN (${SAFE_SETTINGS.map(()=>'?').join(',')})`).bind(...SAFE_SETTINGS).all()).results;

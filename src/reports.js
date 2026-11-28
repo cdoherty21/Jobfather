@@ -1,6 +1,7 @@
 // Reports, the Home dashboard and the daily briefing. Every number comes from recorded data; when data is
 // missing (e.g. no costs on a job) results say so instead of guessing. Revenue = invoiced (sent invoices);
 // cash = payments received (net of refunds, tips shown separately). Gross profit only counts jobs with costs.
+import {junkAccuracy,junkVehicleReport} from './junk.js';
 import {zonedToUtc} from './schedule.js';
 import {getPlain,setPlain} from './settings.js';
 import {levelOf} from './team.js';
@@ -141,6 +142,7 @@ const money=c=>c==null?null:Math.round(c)/100;
 export const REPORTS={
  revenue:'Revenue vs cash collected',profit:'Job profitability',services:'Sales by service',clients:'Sales by client',employees:'Sales by employee',sources:'Lead sources',
  quotes:'Quote conversion',requests:'Request conversion',aging:'Accounts receivable aging',payments:'Payments & fees',expenses:'Expenses',labor:'Labor',retention:'Client retention & lifetime value',recurring:'Recurring revenue',
+ accuracy:'Estimate accuracy (junk removal)',vehicles:'Truck & trailer profitability',
 };
 function monthKey(d,tz){return localYmd(d,tz).slice(0,7);}
 export async function runReport(env,user,name,url){
@@ -257,6 +259,16 @@ export async function runReport(env,user,name,url){
    {metric:'Repeat clients (more than one job)',value:repeat.length+(paying.length?' ('+pct(repeat.length,paying.length)+'%)':'')},
    {metric:'Average lifetime value per paying client',value:paying.length?'$'+(paying.reduce((n,x)=>n+x.sales,0)/paying.length/100).toFixed(2):'—'}];
   columns=[['metric','Measure'],['value','Value']];
+ }else if(name==='accuracy'){
+  const r=await junkAccuracy(env,iso(from),iso(to));rows=r.rows.map(x=>({...x,est_disposal:money(x.est_disposal),act_disposal:money(x.act_disposal),est_price:money(x.est_price),invoiced:money(x.invoiced)}));
+  columns=[['date','Date'],['job','Job'],['est_lb','Est. weight (lb)'],['act_lb','Actual weight (lb)'],['weight_diff','Weight diff %','pct'],['est_disposal','Est. disposal','money'],['act_disposal','Actual disposal','money'],['est_hours','Est. crew hours'],['act_hours','Actual crew hours'],['est_price','Estimated price','money'],['invoiced','Invoiced','money']];
+  totals=sumRows(rows,['est_lb','act_lb','est_disposal','act_disposal','est_hours','act_hours','est_price','invoiced']);
+  notes.push('Completed jobs whose quote came from the job estimator. Actual weight and disposal come from dump-fee expenses recorded on the job; actual hours from timesheets. Blank means nothing was recorded.');
+ }else if(name==='vehicles'){
+  rows=(await junkVehicleReport(env,iso(from),iso(to))).map(x=>({...x,revenue:money(x.revenue),direct:money(x.direct),maintenance:money(x.maintenance),fixed:money(x.fixed),profit:money(x.profit)}));
+  columns=[['vehicle','Truck / trailer'],['jobs','Jobs'],['revenue','Invoiced','money'],['direct','Job expenses','money'],['maintenance','Maintenance','money'],['fixed','Fixed costs','money'],['profit','Contribution','money'],['margin','Margin %','pct']];
+  totals=sumRows(rows,['jobs','revenue','direct','maintenance','fixed','profit']);
+  notes.push('Jobs count toward the truck chosen on the job. Fixed costs are the monthly cost you entered for the truck × months in the range. Labor isn’t included, so this is a contribution figure, not net profit.');
  }else if(name==='recurring'){
   rows=(await D.prepare(`SELECT s.title,c.name client,s.frequency,s.active,count(DISTINCT i.id) invoices,coalesce(sum(i.total_cents),0) sales FROM job_series s JOIN customers c ON c.id=s.customer_id LEFT JOIN jobs j ON j.series_id=s.id
    LEFT JOIN invoices i ON i.job_id=j.id AND i.status IN ('sent','partial','paid') AND coalesce(i.sent_at,i.created_at)>=? AND coalesce(i.sent_at,i.created_at)<? GROUP BY s.id ORDER BY sales DESC`).bind(F,T).all()).results

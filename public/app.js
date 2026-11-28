@@ -731,6 +731,7 @@ async function quoteDetail(root, id) {
     card('Profitability', h('div', {class: 'card-body'}, props([['Estimated cost', money(q.estimated_cost_cents)], ['Estimated profit', h('strong', {class: 'mono ' + (q.total_cents >= q.estimated_cost_cents ? 'profit-pos' : 'profit-neg'), text: money(q.total_cents - q.estimated_cost_cents) + (q.total_cents ? ' · ' + margin + '%' : '')})]]), h('a', {class: 'btn sm', href: '#/estimator', text: 'Open job costing calculator'}))));
   side.lastChild.querySelector('.btn').style.marginTop = '14px';
   if (window.JFCatalog) { const row = await window.JFCatalog.quoteCostRow(q).catch(() => null); if (row) side.lastChild.querySelector('.card-body').append(row); await window.JFCatalog.fieldsCard('quote', q.id, side); }
+  if (window.JFJunk) await window.JFJunk.quoteCard(q, side).catch(e => console.error(e));
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (q.changes_requested && q.status === 'sent') main.prepend(h('div', {class: 'note warn', text: 'The client asked for changes: “' + (q.client_note || '') + '”. Click Revise, update the quote, then send the new version.'}));
   else if (q.status === 'declined' && q.client_note) main.prepend(h('div', {class: 'note', text: 'Client’s reason for declining: “' + q.client_note + '”'}));
@@ -829,6 +830,7 @@ async function jobDetail(root, id) {
   if (window.JFTeam) await window.JFTeam.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFSchedule) await window.JFSchedule.seriesCard(j, side).catch(e => console.error(e));
   if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
+  if (window.JFJunk) await window.JFJunk.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, side).catch(e => console.error(e));
 }
 
@@ -967,6 +969,11 @@ PAGES.schedule = async (root, id, params) => {
 function quoteFromEstimate(input, d) {
   const hours = input.hours * input.days;
   const summary = 'Junk removal — ' + input.workers + '-person crew, about ' + (Math.round(hours * 10) / 10) + ' hour' + (hours === 1 ? '' : 's') + (input.weightLb ? ', est. ' + Number(input.weightLb).toLocaleString() + ' lb hauled and disposed' : '');
+  quoteDrawer({summary, priceCents: d.quoteCents, costCents: d.costCents});
+}
+// Creates a one-line quote from a price worked out elsewhere (job costing). after(quoteId) runs before opening it.
+function quoteDrawer({summary, priceCents, costCents, after}) {
+  const d = {quoteCents: priceCents, costCents};
   let created = null;
   openDrawer('Create quote', async body => {
     const picker = clientPicker({allowNew: true}), client = picker.hidden, newClient = newClientFields(false);
@@ -989,6 +996,7 @@ function quoteFromEstimate(input, d) {
       const q = await api('quotes', 'POST', {customer_id: customer, property_id: property, total_cents: 0, estimated_cost_cents: d.costCents});
       await api('quote_line_items', 'POST', {quote_id: q.id, description: desc.value.trim(), quantity: 1, unit_price_cents: Math.round(Number(price.value) * 100), position: 0});
       await api('workflows/quote-recalculate', 'POST', {id: q.id});
+      if (after) await after(q.id);
       toast('Quote created' + (created ? ' for new client ' + created.name : '') + ' — use Print / PDF to send it'); go('quotes/' + enc(q.id));
     };
   }, 'Create quote');
@@ -1074,7 +1082,7 @@ function simpleForm(fields, submitLabel, onSubmit, cls = 'primary') {
 PAGES.settings = async (root, tab = 'account', params) => {
   if (!ME) await loadMe();
   const crew = ME?.role !== 'owner' && ME?.access === 'crew';
-  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ['junk', 'Junk removal'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
   if (!tabs.some(([t]) => t === tab)) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
@@ -1357,7 +1365,7 @@ SETTINGS.integrations = async (root, params) => {
   root.append(stack);
 };
 // Shared helpers for feature modules loaded below (communications).
-window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe()};
+window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer};
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));
@@ -1366,6 +1374,7 @@ await import('/automations.js').catch(e => console.error('Automations module fai
 await import('/catalog.js').catch(e => console.error('Catalog module failed to load', e));
 await import('/insights.js').catch(e => console.error('Insights module failed to load', e));
 await import('/marketing.js').catch(e => console.error('Marketing module failed to load', e));
+await import('/junk.js').catch(e => console.error('Junk removal module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

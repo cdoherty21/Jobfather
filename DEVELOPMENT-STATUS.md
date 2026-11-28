@@ -34,6 +34,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
 | Client email, consent/unsubscribe, campaigns, reviews, referrals | `src/marketing.js`, `public/marketing.js` (email log in `src/email.js`) |
 | Reports, Home dashboard, daily briefing | `src/reports.js`, `public/insights.js` |
+| Junk removal module (estimator, trucks & maintenance, item library, inventory, dump-ticket photos, accuracy/truck reports) | `src/junk.js`, `public/junk.js` |
 | Catalog, packages, custom fields | `src/catalog.js`, `public/catalog.js` |
 | Automation engine (rules, runs, sweeps, defaults A–J) and tasks | `src/automations.js`, `public/automations.js` |
 | Invoice sending, batch invoicing, line-item deletes | `src/billing.js` (hub invoice page + tips in `src/hub.js`) |
@@ -105,6 +106,15 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - review requests (once per 90 days), referrals (`customers.referred_by`)
   - conversation `assigned_to`; templates gained channel and subject
   - `test/frontend-syntax.test.js` guards against front-end syntax errors
+- **Phase 11 (junk removal module, optional):**
+  - migration 0018: `vehicles`, `vehicle_maintenance`, `jobs.vehicle_id`, `item_library`, `inventory_items` (quote or job), `quotes.estimate` (saved estimate JSON), `expense_receipts` (dump-ticket photos in D1)
+  - setting `junk` (rates, margins, `enabled`); turning it off restores the simple job costing calculator and hides the cards; nothing is deleted
+  - `calculate()` (pure, tested): loads = max(volume ÷ truck cu yd, weight ÷ payload); disposal = max(min fee × loads, tons × rate); travel = miles × truck cost per mile (or fuel rate); recommended price at the target margin and a minimum profitable price at the minimum margin, rounded up to $5
+  - history from completed jobs: real lb per cu yd (after 3+ weighed jobs), invoiced range for similar-sized jobs (±35% volume), estimate weight bias
+  - jobs inherit the quote's inventory until the crew records the real one (with dump/donate/recycle/resell/kept)
+  - estimated vs actual on each job (weight, loads, disposal, crew hours); crew see no money
+  - reports `accuracy` and `vehicles` (contribution = invoiced − job expenses − maintenance − monthly fixed × months)
+  - no photo-based weight prediction: weights are editable typical values, labelled as estimates to confirm on site
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
@@ -118,7 +128,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 7. **Phase 8 leftovers:** sales tax on quotes/invoices (with QuickBooks tax codes), custom fields on printed documents and in search, mapping catalog items to separate QuickBooks products.
 8. **Phase 9 leftovers:** saved / emailed reports, emailing the daily briefing, sales tax report (after tax support), employee time off / availability calendar.
 9. **Phase 10 leftovers:** receiving email replies in Jobfather, referral rewards, open/click tracking (would need a tracking domain), collecting email consent on the website form.
-10. **Phase 11:** junk-removal tools (load size presets, dump fees by weight, donation/recycling tracking).
+10. **Phase 11 leftovers:** photo-based volume guesses (would need an AI service, so only with approval and spending limits), per-dump-site rates, fuel log from receipts, separate truck/trailer combinations on one job.
 11. **Phase 12:** commercial readiness (multi-company). Billing must stay off unless the owner approves.
 
 ## Known limitations

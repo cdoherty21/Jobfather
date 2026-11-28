@@ -197,5 +197,7 @@ export async function crewExpense(env,user,jobId,body){
 // Routes reachable by crew accounts. Everything else under /api is refused for crew.
 export function crewAllowed(path,method){
  if(path==='/api/forms/templates')return method==='GET';
- return /^\/api\/(auth\/(me|logout)|account(\/.*)?|notifications(\/read)?|time\/.*|crew\/.*|jobs\/[^/]+\/(crew|labor|forms|photos)|job-forms\/[^/]+|tasks(\/[0-9a-f-]{36})?|custom-values\/job\/[^/]+|photos\/[^/]+(\/delete)?|comms\/.*)$/.test(path);
+ if(path==='/api/junk/settings'||path==='/api/junk/items')return method==='GET';
+ if(/^\/api\/jobs\/[^/]+\/junk$/.test(path))return method==='GET';
+ return /^\/api\/(auth\/(me|logout)|account(\/.*)?|notifications(\/read)?|time\/.*|crew\/.*|jobs\/[^/]+\/(crew|labor|forms|photos)|inventory\/job\/[^/]+|expenses\/[^/]+\/receipt|job-forms\/[^/]+|tasks(\/[0-9a-f-]{36})?|custom-values\/job\/[^/]+|photos\/[^/]+(\/delete)?|comms\/.*)$/.test(path);
 }

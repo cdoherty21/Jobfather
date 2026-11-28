@@ -7,6 +7,7 @@ import {listRules,saveRule,listRuns,decideRun,automationsTick,automationsSchedul
 import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience,listCampaigns,saveCampaign,campaignDetail,sendCampaign,cancelCampaign,processCampaigns,reviewSettings,saveReviewSettings,reviewCandidates,reviewHistory,requestReview,referralReport} from './marketing.js';
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
+import {junkSettings,saveJunkSettings,listVehicles,saveVehicle,listMaintenance,addMaintenance,listItems,saveItem,addStarterItems,estimateJob,attachEstimate,getInventory,saveInventory,jobJunk,setJobVehicle,setReceipt,getReceipt} from './junk.js';
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
@@ -258,6 +259,32 @@ async function route(request,env,ctx){
  m=/^\/api\/custom-values\/(customer|job|quote|invoice)\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return json(await getValues(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await setValues(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ // Junk removal module
+ if(path==='/api/junk/settings'&&method==='GET'){const s=await junkSettings(env);return json(levelOf(user)==='crew'?{enabled:s.enabled}:s);}
+ if(path==='/api/junk/settings'&&method==='POST')return json(await saveJunkSettings(env,user,await request.json()));
+ if(path==='/api/junk/vehicles'&&method==='GET')return json(await listVehicles(env));
+ if(path==='/api/junk/vehicles'&&method==='POST')return json(await saveVehicle(env,user,null,await request.json()),201);
+ m=/^\/api\/junk\/vehicles\/([0-9a-f-]{36})(\/maintenance)?$/.exec(path);
+ if(m&&!m[2]&&method==='PATCH')return json(await saveVehicle(env,user,m[1],await request.json()));
+ if(m&&m[2]&&method==='GET')return json(await listMaintenance(env,m[1]));
+ if(m&&m[2]&&method==='POST')return json(await addMaintenance(env,user,m[1],await request.json()),201);
+ if(path==='/api/junk/items'&&method==='GET')return json(await listItems(env,url.searchParams.get('all')==='1'&&levelOf(user)!=='crew'));
+ if(path==='/api/junk/items'&&method==='POST')return json(await saveItem(env,user,null,await request.json()),201);
+ if(path==='/api/junk/items/starter'&&method==='POST')return json(await addStarterItems(env,user),201);
+ m=/^\/api\/junk\/items\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveItem(env,user,m[1],await request.json()));
+ if(path==='/api/junk/estimate'&&method==='POST')return json(await estimateJob(env,user,await request.json()));
+ m=/^\/api\/quotes\/([^/]+)\/estimate$/.exec(path);
+ if(m&&method==='POST')return json(await attachEstimate(env,user,decodeURIComponent(m[1]),await request.json()));
+ m=/^\/api\/inventory\/(quote|job)\/([^/]+)$/.exec(path);
+ if(m&&method==='GET')return json(await getInventory(env,user,m[1],decodeURIComponent(m[2])));
+ if(m&&method==='POST')return json(await saveInventory(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ m=/^\/api\/jobs\/([^/]+)\/(junk|vehicle)$/.exec(path);
+ if(m&&m[2]==='junk'&&method==='GET')return json(await jobJunk(env,user,decodeURIComponent(m[1])));
+ if(m&&m[2]==='vehicle'&&method==='POST')return json(await setJobVehicle(env,user,decodeURIComponent(m[1]),await request.json()));
+ m=/^\/api\/expenses\/([^/]+)\/receipt$/.exec(path);
+ if(m&&method==='GET')return getReceipt(env,user,decodeURIComponent(m[1]));
+ if(m&&method==='POST')return json(await setReceipt(env,user,decodeURIComponent(m[1]),await request.json()));
  // Invoicing
  m=/^\/api\/invoices\/([^/]+)\/send$/.exec(path);
  if(m&&method==='POST'){const b=await request.json().catch(()=>({}));const r=await sendInvoice(env,user,origin,decodeURIComponent(m[1]),{sms:b.sms===true,email:b.email===true,message:b.message});const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}

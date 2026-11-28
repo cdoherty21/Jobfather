@@ -181,6 +181,7 @@ async function crewJobPage(root, id) {
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, main, {readOnly: true}).catch(() => {});
+  if (window.JFJunk) await window.JFJunk.crewCards(j, main, side).catch(e => console.error(e));
 }
 function crewExpense(j) {
   openDrawer('Add cost', body => {

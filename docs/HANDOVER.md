@@ -62,7 +62,11 @@ To assign people, open a job and use **Crew → Assign crew**; they get a notifi
 
 **Scheduling:** set a start and end date with times, or tick **All day** (like Google Calendar). Moving the start moves the end with it. On the Schedule page, the **+** on each day starts a new job on that day.
 
-**Quick quote:** in **Job costing**, enter crew, hours and weight, click **Calculate price**, then **Create quote from this price**. Pick or type the client and the quote is ready to print.
+**Junk removal tools:** first set your dump fees, wages, margins and trucks under **Settings → Junk removal**. Click **Add common items list** for typical weights, then adjust them to match your dump tickets.
+- **Job costing:** add what's going (e.g. 2 sofas and a fridge) or the loose volume, plus crew, hours, truck and miles. You get the recommended price, the minimum profitable price, the number of loads and the full cost breakdown. Once you have finished jobs, it also shows what similar jobs actually went for. **Create quote from this estimate** turns it into a quote and keeps the estimate on it.
+- **On the job:** choose the truck and update the inventory (dump, donate, recycle). Add the dump fee as a cost with the ticket weight, then **Add photo** of the ticket. Crew can do this from their phones. **Estimated vs actual** shows how close the estimate was.
+- **Reports → Estimate accuracy** and **Truck & trailer profitability**.
+- Don't need it? Untick it in Settings → Junk removal. Nothing is deleted.
 
 ## 4. Everyday flow
 New client (type the address and pick it from the list; job notes become a request) → **Request → Quote** (add line items) **→ Mark sent → Mark approved → Convert to job → Schedule → Start → Complete → Create invoice → Mark sent → Copy payment link** (send it to the client) or **Record payment** (cash/check).
