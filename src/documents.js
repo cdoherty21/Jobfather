@@ -1,13 +1,14 @@
 // Customer-facing documents (quotes and invoices) branded as Garbage Gladiators, plus company details and
 // address suggestions. Documents are printed or saved as PDF by staff and sent to customers, so customers
 // never see the app's address.
+import {num} from './numbers.js';
 import {getPlain,setPlain} from './settings.js';
 import {escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
-const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',paymentTermsDays:'0'};
-const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,paymentTermsDays:3};
+const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',paymentTermsDays:'0',defaultServiceName:'Junk removal services',serviceAreas:''};
+const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,paymentTermsDays:3,defaultServiceName:100,serviceAreas:2000};
 
 export async function getCompany(env){return {...COMPANY_DEFAULTS,...(await getPlain(env,'company')||{})};}
 export async function saveCompany(env,user,body){
@@ -51,7 +52,6 @@ export async function addressSearch(request,env,url){
 }
 
 const money=c=>'$'+((c||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const num=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
 const date=s=>{const d=new Date(/Z$/.test(s)?s:String(s).replace(' ','T')+'Z');return d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});};
 const lineTotal=i=>Math.round(i.quantity*i.unit_price_cents);
 const qty=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
@@ -82,13 +82,13 @@ export async function quoteDocument(env,id){
  const co=await getCompany(env);
  const items=(await env.DB.prepare('SELECT * FROM quote_line_items WHERE quote_id=? ORDER BY position,created_at,id').bind(id).all()).results;
  const included=items.filter(i=>!i.optional||i.selected),addons=items.filter(i=>i.optional&&!i.selected);
- const rows=included.length?included:[{description:'Junk removal services',quantity:1,unit_price_cents:q.total_cents}];
+ const rows=included.length?included:[{description:co.defaultServiceName||'Services',quantity:1,unit_price_cents:q.total_cents}];
  let body=itemsTable(rows);
  if(addons.length)body+=`<h2 class="doc-sub">Optional add-ons (not included in total)</h2>`+itemsTable(addons);
  body+=totals([['Total',money(q.total_cents),'grand']]);
  body+=`<section class="doc-sign"><div><span></span>Accepted by</div><div><span></span>Date</div></section>`;
  const created=date(q.created_at),valid=new Date(new Date(/Z$/.test(q.created_at)?q.created_at:q.created_at.replace(' ','T')+'Z').getTime()+30*86400000).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
- return shell('Quote '+num(q.id)+' — '+q.name,co,'Quote',num(q.id),[['Date',created],['Valid until',valid]],partyHtml('Prepared for',q,q.address),body,co.quoteTerms);
+ return shell('Quote '+num(q)+' — '+q.name,co,'Quote',num(q),[['Date',created],['Valid until',valid]],partyHtml('Prepared for',q,q.address),body,co.quoteTerms);
 }
 
 export async function invoiceDocument(env,id){
@@ -106,5 +106,5 @@ export async function invoiceDocument(env,id){
  const balance=inv.status==='void'?0:inv.total_cents-inv.paid_cents;
  const body=itemsTable(rows)+totals([['Total',money(inv.total_cents)],...(inv.paid_cents?[['Paid',money(inv.paid_cents)]]:[]),[inv.status==='void'?'Void':'Balance due',money(balance),'grand']]);
  const meta=[['Date',date(inv.created_at)],...(inv.scheduled_start?[['Service date',date(inv.scheduled_start)]]:[]),['Status',inv.status==='paid'?'Paid':inv.status==='void'?'Void':inv.due_date&&inv.due_date>String(inv.created_at).slice(0,10)?'Due '+date(inv.due_date+' 12:00:00'):'Due on receipt']];
- return shell('Invoice '+num(inv.id)+' — '+inv.name,co,'Invoice',num(inv.id),meta,partyHtml('Bill to',inv,inv.address),body,co.invoiceTerms);
+ return shell('Invoice '+num(inv)+' — '+inv.name,co,'Invoice',num(inv),meta,partyHtml('Bill to',inv,inv.address),body,co.invoiceTerms);
 }

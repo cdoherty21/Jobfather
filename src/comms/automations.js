@@ -1,6 +1,7 @@
 // Automation engine. Business events (captured by database triggers) and time-based rules become queued texts.
 // Every automation: enable/disable, editable template, timing, customer exceptions, delivery log, de-duplication.
 // Transactional vs marketing determines which consent is required (see messaging.js).
+import {num} from '../numbers.js';
 import {getCompany} from '../documents.js';
 import {getConfig,getCreds,newId,sqlTime,toDate,localParts} from './core.js';
 import {enqueue} from './messaging.js';
@@ -65,7 +66,6 @@ export function render(template,ctx){
  return String(template).replace(/\{\{\s*([a-z_]+)\s*\}\}/g,(_,k)=>ctx[k]!=null?String(ctx[k]):'').replace(/[ \t]+/g,' ').trim();
 }
 const money=c=>'$'+((c||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const num=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
 function when(iso,tz,allDay){
  const d=toDate(iso);if(!d)return {date:'',time:''};
  return {date:d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:allDay?'UTC':tz}),time:allDay?'(all day)':d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:tz})};
@@ -84,7 +84,7 @@ async function jobCtx(env,cfg,jobId){
 async function quoteCtx(env,quoteId){
  const q=await env.DB.prepare('SELECT * FROM quotes WHERE id=?').bind(quoteId).first();if(!q)return null;
  const c=await customerById(env,q.customer_id);
- return {customer:c,quote:q,ctx:{...await baseCtx(env,c),quote_number:num(q.id),quote_total:money(q.total_cents)}};
+ return {customer:c,quote:q,ctx:{...await baseCtx(env,c),quote_number:num(q),quote_total:money(q.total_cents)}};
 }
 async function invoiceCtx(env,invoiceId,{withLink}={}){
  const i=await env.DB.prepare('SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid,j.customer_id FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE i.id=?').bind(invoiceId).first();
@@ -92,7 +92,7 @@ async function invoiceCtx(env,invoiceId,{withLink}={}){
  const c=await customerById(env,i.customer_id),balance=Math.max(0,i.total_cents-i.paid);
  let link='';
  if(withLink&&balance>0){try{const {payLink}=await import('../stripe.js');link=(await payLink(env,'',i.id)).url;}catch{link='';}}
- return {customer:c,invoice:i,balance,ctx:{...await baseCtx(env,c),invoice_number:num(i.id),invoice_balance:money(balance),pay_link:link,pay_link_sentence:link?' Pay securely by card: '+link:' Reply here for payment options.'}};
+ return {customer:c,invoice:i,balance,ctx:{...await baseCtx(env,c),invoice_number:num(i),invoice_balance:money(balance),pay_link:link,pay_link_sentence:link?' Pay securely by card: '+link:' Reply here for payment options.'}};
 }
 
 async function queue(env,key,{customer,ctx,dedupeKey,at=new Date(),conversationId=null,to=null}){

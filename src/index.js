@@ -7,6 +7,9 @@ import {listRules,saveRule,listRuns,decideRun,automationsTick,automationsSchedul
 import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience,listCampaigns,saveCampaign,campaignDetail,sendCampaign,cancelCampaign,processCampaigns,reviewSettings,saveReviewSettings,reviewCandidates,reviewHistory,requestReview,referralReport} from './marketing.js';
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
+import {search} from './search.js';
+import {getNumbering,saveNumbering} from './numbers.js';
+import {notificationPrefs,saveNotificationPrefs} from './notify.js';
 import {junkSettings,saveJunkSettings,listVehicles,saveVehicle,listMaintenance,addMaintenance,listItems,saveItem,addStarterItems,estimateJob,attachEstimate,getInventory,saveInventory,jobJunk,setJobVehicle,setReceipt,getReceipt} from './junk.js';
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
@@ -259,6 +262,12 @@ async function route(request,env,ctx){
  m=/^\/api\/custom-values\/(customer|job|quote|invoice)\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return json(await getValues(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await setValues(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ // Universal search, numbering, notification preferences
+ if(path==='/api/search'&&method==='GET')return json(await search(env,user,url.searchParams.get('q')));
+ if(path==='/api/numbering'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await getNumbering(env));}
+ if(path==='/api/numbering'&&method==='POST')return json(await saveNumbering(env,user,await request.json()));
+ if(path==='/api/account/notifications'&&method==='GET')return json(await notificationPrefs(env,user));
+ if(path==='/api/account/notifications'&&method==='POST')return json(await saveNotificationPrefs(env,user,await request.json()));
  // Junk removal module
  if(path==='/api/junk/settings'&&method==='GET'){const s=await junkSettings(env);return json(levelOf(user)==='crew'?{enabled:s.enabled}:s);}
  if(path==='/api/junk/settings'&&method==='POST')return json(await saveJunkSettings(env,user,await request.json()));

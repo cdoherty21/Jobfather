@@ -116,9 +116,9 @@ async function conversationDetail(env,id,access){
  if(conv.customer_id){
   const r=await env.DB.batch([
    env.DB.prepare("SELECT id,description,status,created_at FROM requests WHERE customer_id=? ORDER BY created_at DESC LIMIT 5").bind(conv.customer_id),
-   env.DB.prepare("SELECT id,status,total_cents,created_at FROM quotes WHERE customer_id=? ORDER BY created_at DESC LIMIT 5").bind(conv.customer_id),
+   env.DB.prepare("SELECT id,number,status,total_cents,created_at FROM quotes WHERE customer_id=? ORDER BY created_at DESC LIMIT 5").bind(conv.customer_id),
    env.DB.prepare("SELECT id,title,status,scheduled_start FROM jobs WHERE customer_id=? ORDER BY coalesce(scheduled_start,'0') DESC LIMIT 5").bind(conv.customer_id),
-   env.DB.prepare("SELECT i.id,i.status,i.total_cents,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE j.customer_id=? ORDER BY i.created_at DESC LIMIT 5").bind(conv.customer_id),
+   env.DB.prepare("SELECT i.id,i.number,i.status,i.total_cents,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE j.customer_id=? ORDER BY i.created_at DESC LIMIT 5").bind(conv.customer_id),
    env.DB.prepare('SELECT address FROM properties WHERE customer_id=? LIMIT 3').bind(conv.customer_id),
   ]);
   summary={requests:r[0].results,quotes:r[1].results,jobs:r[2].results,invoices:r[3].results,addresses:r[4].results.map(x=>x.address)};

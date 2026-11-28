@@ -68,7 +68,7 @@ test('B · delayed follow-up re-checks the quote when it’s due',async()=>{
  r=await runs(c,B.id);
  assert.equal(r.find(x=>x.entity_id===q1).status,'done');
  const skipped=r.find(x=>x.entity_id===q2);assert.equal(skipped.status,'skipped');assert.match(skipped.log.at(-1).msg,/Conditions not met: status equals sent/);
- assert.deepEqual((await c.call('tasks')).body.map(t=>t.title),['Call Bob about quote #'+q1.slice(0,6).toUpperCase()+' ($400.00)']);
+ assert.deepEqual((await c.call('tasks')).body.map(t=>t.title),['Call Bob about quote #1001 ($400.00)'],'tasks use the sequential quote number');
 });
 
 test('C · approved quote creates the job and a deposit task when the deposit is unpaid',async()=>{

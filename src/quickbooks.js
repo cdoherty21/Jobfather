@@ -17,7 +17,7 @@ export async function qbStatus(env,origin){
  if(s?.tokens){
   const r=await env.DB.batch([
    env.DB.prepare("SELECT 'Client' kind,name label,qb_error error FROM customers WHERE qb_error IS NOT NULL LIMIT 10"),
-   env.DB.prepare("SELECT 'Invoice' kind,id label,qb_error error FROM invoices WHERE qb_error IS NOT NULL LIMIT 10"),
+   env.DB.prepare("SELECT 'Invoice' kind,id label,number,qb_error error FROM invoices WHERE qb_error IS NOT NULL LIMIT 10"),
    env.DB.prepare("SELECT 'Payment' kind,id label,qb_error error FROM payments WHERE qb_error IS NOT NULL LIMIT 10"),
    env.DB.prepare("SELECT 'Expense' kind,category label,qb_error error FROM expenses WHERE qb_error IS NOT NULL LIMIT 10"),
    env.DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1) customers,(SELECT count(*) FROM invoices WHERE (qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1) invoices,(SELECT count(*) FROM payments WHERE qb_id IS NULL) payments,(SELECT count(*) FROM expenses WHERE qb_sync_needed=1) expenses"),
@@ -215,7 +215,7 @@ export async function qbSync(env){
   for(const inv of (await DB.prepare(invSel+"WHERE i.qb_id IS NULL AND i.qb_error IS NULL AND i.status IN ('sent','partial','paid') ORDER BY i.created_at LIMIT 10").all()).results)
    await step(env,result,'invoices','invoices',inv,async()=>{
     const cust=await ensureCustomer(env,inv.cid);
-    const id=(await qbApi(env,'POST','invoice',{CustomerRef:{value:cust},DocNumber:shortId(inv.id),TxnDate:day(inv.created_at),PrivateNote:'Ref '+inv.id,Line:await invoiceLines(env,inv,opts.itemId),...(inv.email?{BillEmail:{Address:inv.email}}:{})})).Invoice.Id;
+    const id=(await qbApi(env,'POST','invoice',{CustomerRef:{value:cust},DocNumber:inv.number!=null?String(inv.number):shortId(inv.id),TxnDate:day(inv.created_at),PrivateNote:'Ref '+inv.id,Line:await invoiceLines(env,inv,opts.itemId),...(inv.email?{BillEmail:{Address:inv.email}}:{})})).Invoice.Id;
     await DB.prepare('UPDATE invoices SET qb_id=?,qb_error=NULL,qb_sync_needed=0 WHERE id=?').bind(id,inv.id).run();
    });
   for(const inv of (await DB.prepare(invSel+'WHERE i.qb_id IS NOT NULL AND i.qb_sync_needed=1 AND i.qb_error IS NULL LIMIT 10').all()).results)

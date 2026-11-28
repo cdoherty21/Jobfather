@@ -78,6 +78,7 @@ function jobWhen(j) {
   return fmtDateTime(j.scheduled_start) + ' – ' + (a === b ? fmtTime(j.scheduled_end) : fmtDateTime(j.scheduled_end));
 }
 const shortId = id => String(id).replace(/^([a-z-]+:)+/, '').slice(0, 6).toUpperCase();
+const docNo = r => r && r.number != null ? String(r.number) : shortId(r?.id);
 const PALETTE = ['#2e90fa', '#7a5af8', '#17b26a', '#f79009', '#ee46bc', '#15b79e', '#b9862f', '#6172f3'];
 function initials(name, large) {
   const parts = String(name || '?').trim().split(/\s+/);
@@ -449,25 +450,39 @@ function buildNav() {
   document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) toggle(false); });
   menu.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); btn.focus(); } });
 
-  // Global client search
+  // Universal search: clients, jobs, quotes, invoices, payments, team, conversations, catalog… (↑/↓ to move, Enter to open)
   const input = $('#search-input'), results = $('#search-results');
   let timer, seq = 0;
+  const links = () => [...results.querySelectorAll('a')];
+  const highlight = i => { const a = links(); a.forEach((x, k) => { x.classList.toggle('hl', k === i); x.setAttribute('aria-selected', k === i); }); if (a[i]) { a[i].scrollIntoView({block: 'nearest'}); input.setAttribute('aria-activedescendant', a[i].id); } };
+  const close = () => { results.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+  input.setAttribute('role', 'combobox'); input.setAttribute('aria-controls', 'search-results'); input.setAttribute('aria-expanded', 'false'); results.setAttribute('role', 'listbox');
   input.addEventListener('input', () => {
     clearTimeout(timer);
-    const q = input.value.trim(); if (!q) { results.hidden = true; return; }
+    const q = input.value.trim(); if (q.length < 2) { close(); return; }
     timer = setTimeout(async () => {
       const mine = ++seq;
+      results.replaceChildren(h('p', {text: 'Searching…'})); results.hidden = false;
       try {
-        const rows = await api('customers?' + qs({q, limit: 8}));
+        const r = await api('search?' + qs({q}));
         if (mine !== seq) return;
-        results.replaceChildren(...(rows.length ? rows.map(r => h('a', {href: '#/clients/' + enc(r.id)}, initials(r.name), h('span', null, h('div', {class: 'cell-main', text: r.name}), h('div', {class: 'cell-sub', text: r.email || r.phone || ''})))) : [h('p', {text: 'No clients match “' + q + '”'})]));
-        results.hidden = false;
-      } catch (e) { toast(e.message, true); }
-    }, 180);
+        let n = 0;
+        results.replaceChildren(...(r.groups.length ? r.groups.flatMap(g => [h('div', {class: 'search-group', text: g.label}),
+          ...g.items.map(it => h('a', {href: it.href, id: 'sr-' + (n++), role: 'option'}, h('span', null, h('div', {class: 'cell-main', text: it.title}), it.sub ? h('div', {class: 'cell-sub', text: it.sub}) : '')))])
+          : [h('p', {text: 'Nothing matches “' + q + '”'})]));
+        results.hidden = false; input.setAttribute('aria-expanded', 'true'); highlight(0);
+      } catch (e) { if (mine === seq) results.replaceChildren(h('p', {text: e.message})); }
+    }, 200);
   });
-  results.addEventListener('click', () => { results.hidden = true; input.value = ''; });
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') { const a = results.querySelector('a'); if (a) { location.hash = a.getAttribute('href'); results.hidden = true; input.value = ''; } } if (e.key === 'Escape') { results.hidden = true; input.blur(); } });
-  document.addEventListener('click', e => { if (!$('#search').contains(e.target)) results.hidden = true; });
+  results.addEventListener('click', () => { close(); input.value = ''; });
+  input.addEventListener('keydown', e => {
+    const a = links(), cur = a.findIndex(x => x.classList.contains('hl'));
+    if (e.key === 'ArrowDown' && a.length) { e.preventDefault(); highlight(Math.min(a.length - 1, cur + 1)); }
+    else if (e.key === 'ArrowUp' && a.length) { e.preventDefault(); highlight(Math.max(0, cur - 1)); }
+    else if (e.key === 'Enter') { const t = a[cur] || a[0]; if (t) { e.preventDefault(); location.hash = t.getAttribute('href'); close(); input.value = ''; input.blur(); } }
+    else if (e.key === 'Escape') { close(); input.blur(); }
+  });
+  document.addEventListener('click', e => { if (!$('#search').contains(e.target)) close(); });
   document.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); input.focus(); } });
 }
 
@@ -621,9 +636,9 @@ async function clientDetail(root, id) {
   const main = h('div', {class: 'stack'},
     card('Properties', props_.length ? h('ul', {class: 'list-plain'}, ...props_.map(p => h('li', null, h('span', {class: 'person'}, icon('pin'), h('span', {text: p.address})), h('button', {class: 'btn sm ghost', type: 'button', text: 'Edit', onclick: () => recordForm('properties', p)})))) : h('div', {class: 'empty', text: 'No properties yet'}), btn('Add property', () => recordForm('properties', null, {customer_id: id}), 'sm', 'plus')),
     card('Requests', rowsOf(reqs, 'requests', r => two(r.description.slice(0, 80), fmtDate(r.created_at)))),
-    card('Quotes', rowsOf(quotes, 'quotes', q => two('Quote #' + shortId(q.id) + ' · ' + money(q.total_cents), q.property_address || fmtDate(q.created_at)))),
+    card('Quotes', rowsOf(quotes, 'quotes', q => two('Quote #' + docNo(q) + ' · ' + money(q.total_cents), q.property_address || fmtDate(q.created_at)))),
     card('Jobs', rowsOf(jobs, 'jobs', j => two(j.title, jobWhen(j)))),
-    card('Invoices', rowsOf(invoices, 'invoices', i => two('Invoice #' + shortId(i.id) + ' · ' + money(i.total_cents), i.job_title))));
+    card('Invoices', rowsOf(invoices, 'invoices', i => two('Invoice #' + docNo(i) + ' · ' + money(i.total_cents), i.job_title))));
   const side = h('div', {class: 'stack'},
     card('Contact', h('div', {class: 'card-body'}, props([['Phone', c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—'], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—']]))),
     hubCard(c),
@@ -692,7 +707,7 @@ PAGES.quotes = async (root, id, params) => {
   if (id) return quoteDetail(root, id);
   await listPage(root, params, {table: 'quotes', path: 'quotes', title: 'Quotes', newLabel: 'New quote', tabs: ['draft', 'sent', 'approved', 'declined'],
     emptyTitle: 'No quotes yet', emptyText: 'Build quotes with line items and optional add-ons.', href: r => '#/quotes/' + enc(r.id),
-    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, r.property_address || 'Quote #' + shortId(r.id)))}, {label: 'Created', hideSm: true, render: r => fmtDate(r.created_at)}, {label: 'Status', render: r => badge('quotes', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}]});
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, r.property_address || 'Quote #' + docNo(r)))}, {label: 'Created', hideSm: true, render: r => fmtDate(r.created_at)}, {label: 'Status', render: r => badge('quotes', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}]});
 };
 async function quoteDetail(root, id) {
   const [q, items, jobs] = await Promise.all([api('quotes/' + enc(id)), api('quote_line_items?' + qs({quote_id: id, limit: 100})), api('jobs?' + qs({quote_id: id, limit: 1}))]);
@@ -707,7 +722,7 @@ async function quoteDetail(root, id) {
   if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
   if (['declined', 'expired'].includes(q.status)) actions.push(btn('Revise and resend', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote reopened as a new version'); route(); })));
   root.append(crumb('#/quotes', 'Quotes'));
-  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Quote #' + shortId(q.id)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('quotes', q.status), h('span', {text: 'for '}), clientLink(q.customer_id, q.customer_name)))), h('div', {class: 'actions'}, ...actions)));
+  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Quote #' + docNo(q)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('quotes', q.status), h('span', {text: 'for '}), clientLink(q.customer_id, q.customer_name)))), h('div', {class: 'actions'}, ...actions)));
 
   const tbody = h('tbody');
   for (const it of items) {
@@ -748,7 +763,7 @@ async function quoteDetail(root, id) {
 }
 function sendQuoteDrawer(q, kind = 'quote') {
   const inv = kind === 'invoice';
-  openDrawer((q.status === 'draft' ? 'Send' : 'Resend') + ' ' + kind + ' #' + shortId(q.id), async body => {
+  openDrawer((q.status === 'draft' ? 'Send' : 'Resend') + ' ' + kind + ' #' + docNo(q), async body => {
     const [opts, c] = await Promise.all([api('hub/delivery-options'), api('customers/' + enc(q.customer_id))]);
     const sms = h('input', {type: 'checkbox', checked: opts.sms.ready && !!c.phone, disabled: !opts.sms.ready || !c.phone});
     const mail = h('input', {type: 'checkbox', checked: opts.email.ready && !!c.email, disabled: !opts.email.ready || !c.email});
@@ -838,7 +853,7 @@ PAGES.invoices = async (root, id, params) => {
   if (id) return invoiceDetail(root, id);
   await listPage(root, params, {table: 'invoices', path: 'invoices', title: 'Invoices', newLabel: 'New invoice', tabs: ['draft', 'sent', 'partial', 'paid'], extra: () => btn('Invoice completed jobs', batchInvoiceDrawer, '', 'invoice'),
     emptyTitle: 'No invoices yet', emptyText: 'Create invoices from completed jobs.', href: r => '#/invoices/' + enc(r.id),
-    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + shortId(r.id)))}, {label: 'Job', hideSm: true, render: r => r.job_title}, {label: 'Status', render: r => r.due_date && ['sent', 'partial'].includes(r.status) && r.due_date < localYmd(new Date()) ? h('span', {class: 'badge b-red', text: 'Overdue'}) : badge('invoices', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}, {label: 'Balance', num: true, render: r => ['void', 'draft'].includes(r.status) ? '—' : money(r.total_cents - r.paid_cents)}]});
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + docNo(r)))}, {label: 'Job', hideSm: true, render: r => r.job_title}, {label: 'Status', render: r => r.due_date && ['sent', 'partial'].includes(r.status) && r.due_date < localYmd(new Date()) ? h('span', {class: 'badge b-red', text: 'Overdue'}) : badge('invoices', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}, {label: 'Balance', num: true, render: r => ['void', 'draft'].includes(r.status) ? '—' : money(r.total_cents - r.paid_cents)}]});
 };
 async function invoiceDetail(root, id) {
   const [inv, payments, ints] = await Promise.all([api('invoices/' + enc(id)), api('payments?' + qs({invoice_id: id, limit: 100})), api('integrations').catch(() => null)]);
@@ -853,7 +868,7 @@ async function invoiceDetail(root, id) {
   if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Record payment', () => paymentForm(inv), 'gold', 'card'));
   if (['draft', 'sent'].includes(inv.status)) actions.push(btn('Void', () => { if (confirm('Void this invoice? This cannot be undone from the app.')) act(() => patch('invoices', inv.id, {status: 'void'}, 'Invoice voided')); }, 'danger'));
   root.append(crumb('#/invoices', 'Invoices'));
-  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Invoice #' + shortId(inv.id)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('invoices', inv.status), h('span', {text: 'for '}), clientLink(inv.customer_id, inv.customer_name)))), h('div', {class: 'actions'}, ...actions)));
+  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Invoice #' + docNo(inv)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('invoices', inv.status), h('span', {text: 'for '}), clientLink(inv.customer_id, inv.customer_name)))), h('div', {class: 'actions'}, ...actions)));
   const pct = inv.total_cents ? Math.min(100, Math.round(inv.paid_cents / inv.total_cents * 100)) : 0;
   const bar = h('div', {class: 'progress'}, h('span')); bar.firstChild.style.width = pct + '%';
   const payList = payments.length ? h('ul', {class: 'list-plain'}, ...payments.map(p => h('li', null, two(money(p.amount_cents) + ' · ' + p.provider[0].toUpperCase() + p.provider.slice(1) + (p.tip_cents ? ' + ' + money(p.tip_cents) + ' tip' : ''), [fmtDate(p.created_at), p.reference ? 'Ref ' + p.reference : ''].filter(Boolean).join(' · ')), p.refunded_cents ? h('span', {class: 'badge b-red', text: 'Refunded ' + money(p.refunded_cents)}) : h('span', {class: 'badge b-green', text: 'Received'}))))
@@ -928,7 +943,7 @@ function paymentForm(inv) {
 PAGES.payments = async (root, id, params) => {
   await listPage(root, params, {table: 'payments', path: 'payments', title: 'Payments', sub: 'Cash, check and other payments recorded against invoices.',
     emptyTitle: 'No payments yet', emptyText: 'Payments recorded on invoices appear here.', href: r => '#/invoices/' + enc(r.invoice_id),
-    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + shortId(r.invoice_id)))}, {label: 'Date', render: r => fmtDate(r.created_at)}, {label: 'Method', render: r => r.provider[0].toUpperCase() + r.provider.slice(1) + (r.reference ? ' · ' + r.reference : '')}, {label: 'Amount', num: true, render: r => money(r.amount_cents)}]});
+    cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + docNo({id: r.invoice_id, number: r.invoice_number})))}, {label: 'Date', render: r => fmtDate(r.created_at)}, {label: 'Method', render: r => r.provider[0].toUpperCase() + r.provider.slice(1) + (r.reference ? ' · ' + r.reference : '')}, {label: 'Amount', num: true, render: r => money(r.amount_cents)}]});
 };
 
 PAGES.expenses = async (root, id, params) => {
@@ -1079,11 +1094,12 @@ function simpleForm(fields, submitLabel, onSubmit, cls = 'primary') {
   return f;
 }
 
-PAGES.settings = async (root, tab = 'account', params) => {
+PAGES.settings = async (root, tab, params) => {
   if (!ME) await loadMe();
   const crew = ME?.role !== 'owner' && ME?.access === 'crew';
-  const tabs = crew ? [['account', 'Account']] : [['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ['junk', 'Junk removal'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
-  if (!tabs.some(([t]) => t === tab)) tab = 'account';
+  if (!tab) tab = crew ? 'account' : 'all';
+  const tabs = crew ? [['account', 'Account']] : [['all', 'All settings'], ['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ['junk', 'Junk removal'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  if (!tabs.some(([t]) => t === tab) || !SETTINGS[tab]) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
   for (const [t, label] of tabs) nav.append(h('a', {href: '#/settings/' + t, class: t === tab ? 'active' : '', text: label}));
@@ -1297,7 +1313,7 @@ SETTINGS.integrations = async (root, params) => {
     const last = qb.lastSync, p = qb.pending;
     const waiting = p ? [['clients', p.customers], ['invoices', p.invoices], ['payments', p.payments], ['expenses', p.expenses]].filter(([, n]) => n).map(([k, n]) => n + ' ' + k).join(', ') : '';
     qbBody.push(h('div', {class: 'note', text: (last ? 'Last sync ' + fmtDateTime(last.at) + ': ' + (last.error ? last.error : ['clients', 'imported', 'invoices', 'payments', 'expenses'].map(k => (last[k === 'clients' ? 'customers' : k] || 0) + ' ' + (k === 'imported' ? 'clients imported' : k)).join(', ') + (last.errors ? ', ' + last.errors + ' errors' : '')) : 'Not synced yet.') + (waiting ? ' · Waiting: ' + waiting + (last?.more ? ' (catching up in batches)' : '') : ' · Everything is up to date.')}));
-    if (qb.errors.length) qbBody.push(h('div', {class: 'note warn'}, h('strong', {text: 'Needs attention'}), h('ul', null, ...qb.errors.map(e => h('li', {text: e.kind + ' ' + (['Client', 'Expense'].includes(e.kind) ? e.label : '#' + shortId(e.label)) + ': ' + e.error}))), h('div', {class: 'cell-sub', text: 'Fix the record (or the issue in QuickBooks), then click Retry failed items.'})));
+    if (qb.errors.length) qbBody.push(h('div', {class: 'note warn'}, h('strong', {text: 'Needs attention'}), h('ul', null, ...qb.errors.map(e => h('li', {text: e.kind + ' ' + (['Client', 'Expense'].includes(e.kind) ? e.label : '#' + (e.number ?? shortId(e.label))) + ': ' + e.error}))), h('div', {class: 'cell-sub', text: 'Fix the record (or the issue in QuickBooks), then click Retry failed items.'})));
     qbBody.push(h('div', {class: 'actions'}, btn('Sync now', () => act(async () => { const r = await api('integrations/quickbooks/sync', 'POST', {}); toast('Synced ' + r.customers + ' clients, ' + r.invoices + ' invoices, ' + r.payments + ' payments, ' + r.expenses + ' expenses' + (r.imported ? ', imported ' + r.imported + ' clients' : '') + (r.errors ? ' — ' + r.errors + ' need attention' : '') + (r.more ? ' — more remaining, click again or wait' : '')); route(); }), 'primary'),
       qb.errors.length ? btn('Retry failed items', () => act(async () => { await api('integrations/quickbooks/retry', 'POST', {}); const r = await api('integrations/quickbooks/sync', 'POST', {}); toast('Retried — ' + (r.errors ? r.errors + ' still need attention' : 'all synced')); route(); })) : null,
       btn('Disconnect', () => { if (confirm('Disconnect QuickBooks? Nothing already in QuickBooks is deleted.')) act(async () => { await api('integrations/quickbooks/disconnect', 'POST', {}); toast('QuickBooks disconnected'); route(); }); }, 'danger')));
@@ -1365,7 +1381,7 @@ SETTINGS.integrations = async (root, params) => {
   root.append(stack);
 };
 // Shared helpers for feature modules loaded below (communications).
-window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer};
+window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer, docNo};
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));
@@ -1375,6 +1391,7 @@ await import('/catalog.js').catch(e => console.error('Catalog module failed to l
 await import('/insights.js').catch(e => console.error('Insights module failed to load', e));
 await import('/marketing.js').catch(e => console.error('Marketing module failed to load', e));
 await import('/junk.js').catch(e => console.error('Junk removal module failed to load', e));
+await import('/admin.js').catch(e => console.error('Settings module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

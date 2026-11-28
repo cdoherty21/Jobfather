@@ -289,8 +289,8 @@ function customerPanel(d) {
         btn('Request', () => recordForm('requests', null, {customer_id: c.customer_id, description: lastInbound(d)}, x => go('requests/' + enc(x))), 'sm', 'plus'),
         btn('Quote', () => recordForm('quotes', null, {customer_id: c.customer_id, total_cents: 0}, x => go('quotes/' + enc(x))), 'sm', 'plus'),
         btn('Job', () => recordForm('jobs', null, {customer_id: c.customer_id}, x => go('jobs/' + enc(x))), 'sm', 'plus'))),
-      h('ul', {class: 'list-plain mini'}, ...s.requests.map(x => link('requests', x, 'Request · ' + fmtDate(x.created_at))), ...s.quotes.map(x => link('quotes', x, 'Quote #' + shortId(x.id) + ' · ' + money(x.total_cents))),
-        ...s.jobs.map(x => link('jobs', x, x.title)), ...s.invoices.map(x => link('invoices', x, 'Invoice #' + shortId(x.id) + ' · ' + money(x.total_cents - x.paid_cents) + ' due')))));
+      h('ul', {class: 'list-plain mini'}, ...s.requests.map(x => link('requests', x, 'Request · ' + fmtDate(x.created_at))), ...s.quotes.map(x => link('quotes', x, 'Quote #' + window.JF.docNo(x) + ' · ' + money(x.total_cents))),
+        ...s.jobs.map(x => link('jobs', x, x.title)), ...s.invoices.map(x => link('invoices', x, 'Invoice #' + window.JF.docNo(x) + ' · ' + money(x.total_cents - x.paid_cents) + ' due')))));
   }
   const cs = d.consent;
   const consentText = cs.transactional === 'opted_out' ? 'Opted out (replied STOP) — no texts' : cs.transactional === 'opted_in' ? 'Texting consent on file' : 'Texting: implied by giving their number';

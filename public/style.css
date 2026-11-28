@@ -825,3 +825,11 @@ li.link:hover{background:var(--surface-2)}
 .ticket-row{display:flex;align-items:center;gap:10px}
 .ticket-thumb{width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--border)}
 .est-result hr{border:0;border-top:1px solid var(--border);margin:2px 0}
+.search-group{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);font-weight:700;padding:10px 10px 4px}
+.search-group:first-child{padding-top:4px}
+.search-results{max-height:min(70vh,520px)}
+.settings-index{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px}
+.settings-index .list-plain{padding:6px 18px 14px}.settings-index .list-plain a{display:block;padding:7px 0;text-decoration:none;font-weight:550}
+.settings-index .list-plain a:hover{text-decoration:underline}
+.check-list{display:grid;gap:10px}
+.settings-index .card{margin:0}

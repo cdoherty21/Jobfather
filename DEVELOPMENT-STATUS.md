@@ -34,6 +34,8 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
 | Client email, consent/unsubscribe, campaigns, reviews, referrals | `src/marketing.js`, `public/marketing.js` (email log in `src/email.js`) |
 | Reports, Home dashboard, daily briefing | `src/reports.js`, `public/insights.js` |
+| Universal search (top bar) | `src/search.js` (UI in `public/app.js`) |
+| Settings index, numbering, service areas, notification preferences | `public/admin.js`, `src/numbers.js`, `src/notify.js` |
 | Junk removal module (estimator, trucks & maintenance, item library, inventory, dump-ticket photos, accuracy/truck reports) | `src/junk.js`, `public/junk.js` |
 | Catalog, packages, custom fields | `src/catalog.js`, `public/catalog.js` |
 | Automation engine (rules, runs, sweeps, defaults A–J) and tasks | `src/automations.js`, `public/automations.js` |
@@ -115,6 +117,13 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - estimated vs actual on each job (weight, loads, disposal, crew hours); crew see no money
   - reports `accuracy` and `vehicles` (contribution = invoiced − job expenses − maintenance − monthly fixed × months)
   - no photo-based weight prediction: weights are editable typical values, labelled as estimates to confirm on site
+- **Phase 12A (search & settings):**
+  - migration 0019: `quotes.number` / `invoices.number` assigned by triggers from `doc_counters` (existing rows backfilled in creation order, starting at 1001); `users.notify_off`; search indexes
+  - `num()` in `src/numbers.js` is the one place that formats quote/invoice numbers (falls back to the short id); QuickBooks `DocNumber` uses the number
+  - `/api/numbering` (owner; only moves forward), `/api/search?q=` (crew: own jobs only; conversations follow phone-system access), `/api/account/notifications`
+  - company settings gained `defaultServiceName` (replaces hardcoded “Junk removal services” on quotes/hub) and `serviceAreas` (requests outside it are flagged)
+  - Settings opens on an “All settings” index
+  - fixed: sidebar `nav` CSS leaked into other menus (white text on hover in Reports and Phone settings)
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

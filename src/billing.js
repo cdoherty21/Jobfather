@@ -1,4 +1,5 @@
 // Invoice delivery (client hub link by text and/or Gmail), due dates from payment terms, and batch invoicing.
+import {num} from './numbers.js';
 import {audit} from './auth.js';
 import {getCompany} from './documents.js';
 import {createHubLink,hubOrigin} from './hub.js';
@@ -7,7 +8,6 @@ import {workflow} from './workflows.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const money=c=>'$'+((c||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const num=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
 const enc=encodeURIComponent;
 export async function termsDays(env){const n=parseInt((await getCompany(env)).paymentTermsDays||'0',10);return Number.isFinite(n)&&n>=0&&n<=120?n:0;}
 const dueFrom=days=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
@@ -28,7 +28,7 @@ export async function sendInvoice(env,user,origin,invoiceId,{sms=false,email=fal
  if(sms){
   try{
    const {enqueue,processOutbox}=await import('./comms/messaging.js');
-   const body=`Hi ${first}, here’s your ${co.name} invoice #${num(inv.id)} for ${money(balance)} (${dueText}). View and pay here: ${url}`;
+   const body=`Hi ${first}, here’s your ${co.name} invoice #${num(inv)} for ${money(balance)} (${dueText}). View and pay here: ${url}`;
    // Same key as the "Invoice delivery" automation, so the client is never texted twice for the same send.
    const q=await enqueue(env,{to:inv.phone_e164||inv.phone,body,category:'manual',userId:user.id,customerId:inv.customer_id,dedupeKey:'invoice_delivery:'+inv.id+':'+Date.now()});
    if(q.skipped)results.sms={ok:false,reason:q.skipped==='Invalid phone number'?'The client has no valid mobile number':q.skipped};
@@ -39,9 +39,9 @@ export async function sendInvoice(env,user,origin,invoiceId,{sms=false,email=fal
   try{
    if(!validEmail(inv.email))throw new Error('The client has no valid email address');
    const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+'/gg-logo.png',heading:'Invoice from '+co.name,
-    intro:`Hi ${first},\n\n${message?.trim()||inv.message||'Thank you for your business!'}\n\nInvoice #${num(inv.id)} for ${inv.job_title}: ${money(balance)}, ${dueText}.`,
+    intro:`Hi ${first},\n\n${message?.trim()||inv.message||'Thank you for your business!'}\n\nInvoice #${num(inv)} for ${inv.job_title}: ${money(balance)}, ${dueText}.`,
     buttonLabel:'View & pay invoice',url,footer:[co.name,co.phone,co.website].filter(Boolean).join(' · ')});
-   await sendEmail(env,{to:inv.email,subject:'Invoice #'+num(inv.id)+' from '+co.name,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:inv.customer_id,kind:'invoice',userId:user?.id}});
+   await sendEmail(env,{to:inv.email,subject:'Invoice #'+num(inv)+' from '+co.name,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:inv.customer_id,kind:'invoice',userId:user?.id}});
    results.email={ok:true};
   }catch(x){results.email={ok:false,reason:x.message};}
  }

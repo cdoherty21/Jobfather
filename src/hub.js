@@ -2,6 +2,7 @@
 // Clients can review and approve quotes (with an electronic signature), pick optional add-ons, decline or ask
 // for changes, pay deposits and invoices online, see upcoming appointments and request new work.
 // Links expire and can be revoked; only a hash of each link's token is stored.
+import {num} from './numbers.js';
 import {randomToken,sha256,escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
 import {getCompany} from './documents.js';
@@ -13,7 +14,6 @@ import {sendEmail,emailStatus,documentEmail,validEmail} from './email.js';
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const LINK_DAYS=90,QUOTE_VALID_DAYS=30;
 const money=c=>'$'+((c||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const num=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
 const lineTotal=i=>Math.round(i.quantity*i.unit_price_cents);
 const sqlNow=()=>new Date().toISOString().replace('T',' ').slice(0,19);
 const toDate=s=>s?new Date(/Z$|[+-]\d\d:?\d\d$/.test(s)?s:String(s).replace(' ','T')+'Z'):null;
@@ -104,7 +104,7 @@ export async function sendQuote(env,user,origin,quoteId,{sms=false,email=false,m
  if(sms){
   try{
    const {enqueue,processOutbox}=await import('./comms/messaging.js');
-   const body=`Hi ${first}, here’s your ${co.name} quote #${num(q.id)} for ${money(q.total_cents)}. Review and approve it here: ${url}`;
+   const body=`Hi ${first}, here’s your ${co.name} quote #${num(q)} for ${money(q.total_cents)}. Review and approve it here: ${url}`;
    // Same key the "Quote delivery" automation uses, so the client never gets the quote twice.
    const qd=await enqueue(env,{to:q.phone_e164||q.phone,body,category:'manual',userId:user.id,customerId:q.customer_id,dedupeKey:'quote_delivery:'+q.id+':v'+q.version});
    if(qd.skipped)results.sms={ok:false,reason:qd.skipped==='Invalid phone number'?'The client has no valid mobile number':qd.skipped};
@@ -116,9 +116,9 @@ export async function sendQuote(env,user,origin,quoteId,{sms=false,email=false,m
   try{
    if(!validEmail(q.email))throw new Error('The client has no valid email address');
    const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+'/gg-logo.png',heading:'Your quote from '+co.name,
-    intro:`Hi ${first},\n\n${message?.trim()||q.message||'Thanks for reaching out! Your quote is ready.'}\n\nQuote #${num(q.id)}: ${money(q.total_cents)}${q.deposit_cents?' (deposit '+money(q.deposit_cents)+')':''}. You can review it, choose add-ons and approve it online.`,
+    intro:`Hi ${first},\n\n${message?.trim()||q.message||'Thanks for reaching out! Your quote is ready.'}\n\nQuote #${num(q)}: ${money(q.total_cents)}${q.deposit_cents?' (deposit '+money(q.deposit_cents)+')':''}. You can review it, choose add-ons and approve it online.`,
     buttonLabel:'View & approve quote',url,footer:[co.name,co.phone,co.website].filter(Boolean).join(' · ')});
-   await sendEmail(env,{to:q.email,subject:'Your quote from '+co.name+' (#'+num(q.id)+')',fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:q.customer_id,kind:'quote',userId:user?.id}});
+   await sendEmail(env,{to:q.email,subject:'Your quote from '+co.name+' (#'+num(q)+')',fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:q.customer_id,kind:'quote',userId:user?.id}});
    results.email={ok:true};
   }catch(x){results.email={ok:false,reason:x.message};}
  }
@@ -180,8 +180,8 @@ export async function hubRequest(request,env,url){
 async function overview(env,link,token,url){
  const co=await getCompany(env),settings=await getHubSettings(env);
  const [quotes,invoices,visits]=await Promise.all([
-  env.DB.prepare("SELECT id,status,total_cents,sent_at,valid_until,created_at FROM quotes WHERE customer_id=? AND status IN ('sent','approved','declined','expired') ORDER BY coalesce(sent_at,created_at) DESC LIMIT 20").bind(link.customer_id).all(),
-  env.DB.prepare("SELECT i.id,i.status,i.total_cents,i.created_at,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE j.customer_id=? AND i.status IN ('sent','partial','paid') ORDER BY i.created_at DESC LIMIT 20").bind(link.customer_id).all(),
+  env.DB.prepare("SELECT id,number,status,total_cents,sent_at,valid_until,created_at FROM quotes WHERE customer_id=? AND status IN ('sent','approved','declined','expired') ORDER BY coalesce(sent_at,created_at) DESC LIMIT 20").bind(link.customer_id).all(),
+  env.DB.prepare("SELECT i.id,i.number,i.status,i.total_cents,i.created_at,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE j.customer_id=? AND i.status IN ('sent','partial','paid') ORDER BY i.created_at DESC LIMIT 20").bind(link.customer_id).all(),
   env.DB.prepare("SELECT j.title,j.scheduled_start,j.scheduled_end,j.all_day,p.address FROM jobs j LEFT JOIN properties p ON p.id=j.property_id WHERE j.customer_id=? AND j.status IN ('scheduled','in_progress') AND coalesce(j.scheduled_end,j.scheduled_start)>=? ORDER BY j.scheduled_start LIMIT 10").bind(link.customer_id,new Date(Date.now()-86400000).toISOString()).all(),
  ]);
  const first=String(link.name||'').split(/\s+/)[0];
@@ -190,9 +190,9 @@ async function overview(env,link,token,url){
  body+=`${flash}<section class="hub-hero"><h1>Hi ${e(first||'there')}</h1><p class="muted">Here you can review quotes, see upcoming appointments and pay invoices from ${e(co.name)}.</p></section>`;
  const fmtVisit=v=>{const d=toDate(v.scheduled_start);if(!d)return '';const date=d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:v.all_day?'UTC':'America/New_York'});return v.all_day?date:date+' at '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/New_York'});};
  body+=`<section class="hub-card"><h2>Upcoming appointments</h2>${visits.results.length?`<ul class="hub-list">${visits.results.map(v=>`<li><div><strong>${e(fmtVisit(v))}</strong><small>${e(v.title)}${v.address?' · '+e(v.address):''}</small></div></li>`).join('')}</ul>`:'<p class="muted">No upcoming appointments.</p>'}</section>`;
- body+=`<section class="hub-card" id="quotes"><h2>Quotes</h2>${quotes.results.length?`<ul class="hub-list">${quotes.results.map(q=>`<li><a href="/hub/${e(token)}/quotes/${enc(q.id)}"><div><strong>Quote #${e(num(q.id))}</strong><small>${e(fmtDate(q.sent_at||q.created_at))}</small></div><div class="hub-right"><span class="mono">${money(q.total_cents)}</span>${pill(expired(q)?statusLabel.expired:statusLabel[q.status]||[q.status,'gray'])}</div></a></li>`).join('')}</ul>`:'<p class="muted">No quotes yet.</p>'}</section>`;
+ body+=`<section class="hub-card" id="quotes"><h2>Quotes</h2>${quotes.results.length?`<ul class="hub-list">${quotes.results.map(q=>`<li><a href="/hub/${e(token)}/quotes/${enc(q.id)}"><div><strong>Quote #${e(num(q))}</strong><small>${e(fmtDate(q.sent_at||q.created_at))}</small></div><div class="hub-right"><span class="mono">${money(q.total_cents)}</span>${pill(expired(q)?statusLabel.expired:statusLabel[q.status]||[q.status,'gray'])}</div></a></li>`).join('')}</ul>`:'<p class="muted">No quotes yet.</p>'}</section>`;
  const payable=await stripeConnected(env);
- body+=`<section class="hub-card" id="invoices"><h2>Invoices</h2>${invoices.results.length?`<ul class="hub-list">${invoices.results.map(i=>{const bal=i.total_cents-i.paid_cents;return `<li><a href="/hub/${e(token)}/invoices/${enc(i.id)}"><div><strong>Invoice #${e(num(i.id))}</strong><small>${e(i.title)} · ${e(fmtDate(i.created_at))}</small></div><div class="hub-right"><span class="mono">${money(bal>0?bal:i.total_cents)}</span>${pill(invLabel[i.status]||[i.status,'gray'])}${bal>0&&payable?'<span class="btn primary sm">Pay</span>':''}</div></a></li>`;}).join('')}</ul>`:'<p class="muted">No invoices yet.</p>'}${invoices.results.some(i=>i.total_cents>i.paid_cents)&&!payable?'<p class="muted small">To pay, please contact us.</p>':''}</section>`;
+ body+=`<section class="hub-card" id="invoices"><h2>Invoices</h2>${invoices.results.length?`<ul class="hub-list">${invoices.results.map(i=>{const bal=i.total_cents-i.paid_cents;return `<li><a href="/hub/${e(token)}/invoices/${enc(i.id)}"><div><strong>Invoice #${e(num(i))}</strong><small>${e(i.title)} · ${e(fmtDate(i.created_at))}</small></div><div class="hub-right"><span class="mono">${money(bal>0?bal:i.total_cents)}</span>${pill(invLabel[i.status]||[i.status,'gray'])}${bal>0&&payable?'<span class="btn primary sm">Pay</span>':''}</div></a></li>`;}).join('')}</ul>`:'<p class="muted">No invoices yet.</p>'}${invoices.results.some(i=>i.total_cents>i.paid_cents)&&!payable?'<p class="muted small">To pay, please contact us.</p>':''}</section>`;
  if(settings.allowRequests)body+=`<section class="hub-card" id="request"><h2>Request more work</h2><form method="post" action="/hub/${e(token)}/request" class="hub-form"><label for="desc">What do you need removed?</label><textarea id="desc" name="description" required maxlength="2000" rows="4" placeholder="Items, rough volume, stairs or access notes, preferred dates…"></textarea><button class="btn primary" type="submit">Send request</button></form></section>`;
  return page(co,'Your account',body,{token});
 }
@@ -203,7 +203,7 @@ async function quotePage(env,link,token,q,url){
  if(q.status==='sent'){
   if(!q.viewed_at){
    const r=await env.DB.prepare("UPDATE quotes SET viewed_at=datetime('now') WHERE id=? AND viewed_at IS NULL").bind(q.id).run();
-   if(r.meta.changes){await quoteEvent(env,q.id,'viewed','First viewed by the client','customer');await notify(env,{kind:'quote_viewed',title:link.name+' viewed quote #'+num(q.id),link:'#/quotes/'+enc(q.id),dedupeKey:'viewed:'+q.id+':'+q.version});}
+   if(r.meta.changes){await quoteEvent(env,q.id,'viewed','First viewed by the client','customer');await notify(env,{kind:'quote_viewed',title:link.name+' viewed quote #'+num(q),link:'#/quotes/'+enc(q.id),dedupeKey:'viewed:'+q.id+':'+q.version});}
   }
  }
  const activity=await quoteActivity(env,q.id);
@@ -219,10 +219,10 @@ async function quotePage(env,link,token,q,url){
  const row=(i,check)=>`<tr${i.optional?' class="hub-opt"':''}><td>${check}<span>${e(i.description)}</span>${i.optional?'<small class="tag">Optional</small>':''}</td><td class="num">${e(String(i.quantity))}</td><td class="num">${money(i.unit_price_cents)}</td><td class="num" data-line="${lineTotal(i)}">${money(lineTotal(i))}</td></tr>`;
  const checkbox=i=>isOpen?`<input type="checkbox" name="item" value="${e(i.id)}" form="approve-form" data-amount="${lineTotal(i)}"${i.selected?' checked':''} aria-label="Include ${e(i.description)}"> `:'';
  const rows=items.length?required.map(i=>row(i,'')).join('')+optional.filter(i=>isOpen||i.selected).map(i=>row(i,checkbox(i))).join('')
-  :`<tr><td>Junk removal services</td><td class="num">1</td><td class="num">${money(q.total_cents)}</td><td class="num">${money(q.total_cents)}</td></tr>`;
+  :`<tr><td>${e(co.defaultServiceName||"Services")}</td><td class="num">1</td><td class="num">${money(q.total_cents)}</td><td class="num">${money(q.total_cents)}</td></tr>`;
  const base=required.reduce((n,i)=>n+lineTotal(i),0);
  const status=expired(q)?statusLabel.expired:statusLabel[q.status]||[q.status,'gray'];
- let body=`${flash}<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><div class="hub-title"><div><h1>Quote #${e(num(q.id))}</h1><p class="muted">${e(fmtDate(q.sent_at||q.created_at))}${q.address?' · '+e(q.address):''}</p></div>${pill(status)}</div>`;
+ let body=`${flash}<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><div class="hub-title"><div><h1>Quote #${e(num(q))}</h1><p class="muted">${e(fmtDate(q.sent_at||q.created_at))}${q.address?' · '+e(q.address):''}</p></div>${pill(status)}</div>`;
  if(q.message)body+=`<p class="hub-message">${e(q.message)}</p>`;
  body+=`<div class="table-wrap"><table class="hub-table"><thead><tr><th>Service</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`;
  body+=`<dl class="pay-lines"><div class="grand"><dt>Total</dt><dd class="mono" id="hub-total" data-base="${items.length?base:q.total_cents}">${money(q.total_cents)}</dd></div>${q.deposit_cents?`<div><dt>Deposit due on approval</dt><dd class="mono">${money(q.deposit_cents)}</dd></div>`:''}${activity.depositPaidCents?`<div><dt>Deposit paid</dt><dd class="mono">${money(activity.depositPaidCents)}</dd></div>`:''}</dl>`;
@@ -244,7 +244,7 @@ ${co.quoteTerms?`<details class="hub-terms"><summary>Terms</summary><p>${e(co.qu
   if(owed>0&&await stripeConnected(env)&&url.searchParams.get('deposit')!=='paid')body+=`<section class="hub-card"><h2>Deposit</h2><p class="muted">A ${money(q.deposit_cents)} deposit holds your spot on the schedule.</p><form method="post" action="/hub/${e(token)}/quotes/${enc(q.id)}/deposit"><button class="btn primary pay-btn" type="submit">Pay ${money(owed)} deposit</button></form><p class="muted small">Secure payment by Stripe.</p></section>`;
  }
  if(q.changes_requested&&q.status==='sent')body+=notice('ok','You asked for changes. We’re preparing an updated quote.');
- return page(co,'Quote #'+num(q.id),body,{token});
+ return page(co,'Quote #'+num(q),body,{token});
 }
 
 async function approveQuote(env,request,link,token,q,form,url){
@@ -270,11 +270,11 @@ async function approveQuote(env,request,link,token,q,form,url){
  await db.prepare('INSERT INTO quote_signatures(id,quote_id,version,signer_name,ip,user_agent,terms,total_cents,deposit_cents,items,document_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
   .bind(crypto.randomUUID(),q.id,q.version,signer,request.headers.get('CF-Connecting-IP')||null,(request.headers.get('User-Agent')||'').slice(0,300),snapshot.terms,total,snapshot.deposit_cents,JSON.stringify(snapshot.items),hash).run();
  await quoteEvent(env,q.id,'approved','Signed by '+signer+' · '+money(total),'customer');
- await notify(env,{kind:'quote_approved',title:link.name+' approved quote #'+num(q.id)+' ('+money(total)+')',body:'Signed by '+signer,link:'#/quotes/'+enc(q.id),dedupeKey:'approved:'+q.id+':'+q.version});
+ await notify(env,{kind:'quote_approved',title:link.name+' approved quote #'+num(q)+' ('+money(total)+')',body:'Signed by '+signer,link:'#/quotes/'+enc(q.id),dedupeKey:'approved:'+q.id+':'+q.version});
  // Approval rule: create the job so it's ready to schedule (no duplicates if one already exists).
  const settings=await getHubSettings(env);
  if(settings.autoCreateJob){
-  const title='Junk removal'+(q.address?' — '+q.address.split(',')[0]:link.name?' — '+link.name:'');
+  const title=((await getCompany(env)).defaultServiceName||'Job').replace(/ services?$/i,'')+(q.address?' — '+q.address.split(',')[0]:link.name?' — '+link.name:'');
   const j=await db.prepare("INSERT INTO jobs(id,customer_id,quote_id,property_id,title,status) SELECT ?,q.customer_id,q.id,q.property_id,?,'unscheduled' FROM quotes q WHERE q.id=? AND q.status='approved' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.quote_id=q.id)").bind('quote-job:'+q.id,title.slice(0,200),q.id).run();
   if(j.meta.changes)await quoteEvent(env,q.id,'job_created','Job created automatically, ready to schedule',null);
  }
@@ -290,7 +290,7 @@ async function depositCheckout(env,link,token,q,url){
  if(owed<=0)return Response.redirect(back,303);
  try{
   const co=await getCompany(env);
-  const to=await createCheckout(env,{amount:owed,name:'Deposit — '+co.name+' quote #'+num(q.id),metadata:{kind:'deposit',quote_id:q.id},successUrl:back+'?deposit=paid',cancelUrl:back+'?deposit=cancelled',email:link.email});
+  const to=await createCheckout(env,{amount:owed,name:'Deposit — '+co.name+' quote #'+num(q),metadata:{kind:'deposit',quote_id:q.id},successUrl:back+'?deposit=paid',cancelUrl:back+'?deposit=cancelled',email:link.email});
   return Response.redirect(to,303);
  }catch{return Response.redirect(back+'?'+new URLSearchParams({error:'Online deposit payment isn’t available right now. Please contact us.'}),303);}
 }
@@ -301,11 +301,11 @@ async function respond(env,link,token,q,form,kind){
  if(kind==='changes'&&!note)return redirectTo(env,token,q,{error:'Please tell us what you’d like changed.'});
  if(kind==='declined'){
   const r=await env.DB.prepare("UPDATE quotes SET status='declined',responded_at=datetime('now'),client_note=? WHERE id=? AND status='sent'").bind(note||null,q.id).run();
-  if(r.meta.changes){await quoteEvent(env,q.id,'declined',note||null,'customer');await notify(env,{kind:'quote_declined',title:link.name+' declined quote #'+num(q.id),body:note||null,link:'#/quotes/'+enc(q.id),dedupeKey:'declined:'+q.id+':'+q.version});}
+  if(r.meta.changes){await quoteEvent(env,q.id,'declined',note||null,'customer');await notify(env,{kind:'quote_declined',title:link.name+' declined quote #'+num(q),body:note||null,link:'#/quotes/'+enc(q.id),dedupeKey:'declined:'+q.id+':'+q.version});}
  }else{
   await env.DB.prepare("UPDATE quotes SET changes_requested=1,responded_at=datetime('now'),client_note=? WHERE id=? AND status='sent'").bind(note,q.id).run();
   await quoteEvent(env,q.id,'changes_requested',note,'customer');
-  await notify(env,{kind:'quote_changes',title:link.name+' asked for changes to quote #'+num(q.id),body:note,link:'#/quotes/'+enc(q.id)});
+  await notify(env,{kind:'quote_changes',title:link.name+' asked for changes to quote #'+num(q),body:note,link:'#/quotes/'+enc(q.id)});
  }
  return redirectTo(env,token,q,{done:kind});
 }
@@ -327,7 +327,7 @@ async function invoicePage(env,link,token,inv,url){
  const co=await getCompany(env),settings=await getHubSettings(env);
  if(!inv.viewed_at){
   const r=await env.DB.prepare("UPDATE invoices SET viewed_at=datetime('now') WHERE id=? AND viewed_at IS NULL").bind(inv.id).run();
-  if(r.meta.changes)await notify(env,{kind:'invoice_viewed',title:link.name+' viewed invoice #'+num(inv.id),link:'#/invoices/'+enc(inv.id),dedupeKey:'inv-viewed:'+inv.id});
+  if(r.meta.changes)await notify(env,{kind:'invoice_viewed',title:link.name+' viewed invoice #'+num(inv),link:'#/invoices/'+enc(inv.id),dedupeKey:'inv-viewed:'+inv.id});
  }
  const items=(await env.DB.prepare('SELECT * FROM invoice_line_items WHERE invoice_id=? ORDER BY position,created_at,id').bind(inv.id).all()).results;
  const pays=(await env.DB.prepare('SELECT amount_cents,tip_cents,provider,created_at FROM payments WHERE invoice_id=? ORDER BY created_at').bind(inv.id).all()).results;
@@ -335,7 +335,7 @@ async function invoicePage(env,link,token,inv,url){
  const overdue=balance>0&&inv.due_date&&inv.due_date<new Date().toISOString().slice(0,10);
  const flash=url.searchParams.get('paid')==='1'?notice('ok','Thank you! Your payment is processing and will show here shortly.'):url.searchParams.get('pay')==='unavailable'?notice('warn','Online payment isn’t available right now. Please contact us to pay.'):'';
  const rows=(items.length?items:[{description:inv.job_title,quantity:1,unit_price_cents:inv.total_cents}]).map(i=>`<tr><td>${e(i.description)}</td><td class="num">${e(String(i.quantity))}</td><td class="num">${money(i.unit_price_cents)}</td><td class="num">${money(lineTotal(i))}</td></tr>`).join('');
- let body=`${flash}<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><div class="hub-title"><div><h1>Invoice #${e(num(inv.id))}</h1><p class="muted">${e(inv.job_title)}${inv.address?' · '+e(inv.address):''}</p></div>${pill(balance===0?['Paid','green']:overdue?['Overdue','red']:invLabel[inv.status]||[inv.status,'gray'])}</div>`;
+ let body=`${flash}<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><div class="hub-title"><div><h1>Invoice #${e(num(inv))}</h1><p class="muted">${e(inv.job_title)}${inv.address?' · '+e(inv.address):''}</p></div>${pill(balance===0?['Paid','green']:overdue?['Overdue','red']:invLabel[inv.status]||[inv.status,'gray'])}</div>`;
  if(inv.message)body+=`<p class="hub-message">${e(inv.message)}</p>`;
  body+=`<div class="table-wrap"><table class="hub-table"><thead><tr><th>Service</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`;
  body+=`<dl class="pay-lines"><div><dt>Total</dt><dd class="mono">${money(inv.total_cents)}</dd></div>${pays.map(p=>`<div><dt>Paid ${e(fmtDate(p.created_at))}</dt><dd class="mono">−${money(p.amount_cents)}</dd></div>`).join('')}<div class="grand"><dt>Balance due</dt><dd class="mono">${money(balance)}</dd></div></dl>`;
@@ -347,7 +347,7 @@ async function invoicePage(env,link,token,inv,url){
 ${tips?`<label>Add a tip for the crew?</label><div class="tip-row">${tips}<label class="tip-opt"><input type="radio" name="tip" value="custom"><span>Other</span></label></div><input type="number" name="tip_custom" min="0" step="1" inputmode="numeric" placeholder="Tip amount in dollars" class="tip-custom" hidden>`:''}
 <button class="btn primary pay-btn" type="submit" id="pay-btn">Pay ${money(balance)} by card</button><p class="muted small">Secure payment by Stripe.${tips?' Tips go to the crew.':''}</p></form></section>`;
  }else if(balance>0)body+=`<section class="hub-card"><p class="muted">To pay, please contact us${co.phone?' at '+e(co.phone):''}.</p></section>`;
- return page(co,'Invoice #'+num(inv.id),body,{token});
+ return page(co,'Invoice #'+num(inv),body,{token});
 }
 async function invoiceCheckout(env,link,token,inv,form,url){
  const back=url.origin+'/hub/'+token+'/invoices/'+enc(inv.id);
@@ -362,7 +362,7 @@ async function invoiceCheckout(env,link,token,inv,form,url){
  }
  try{
   const co=await getCompany(env);
-  const to=await createCheckout(env,{amount:balance+tip,name:co.name+' invoice #'+num(inv.id)+(tip?' (incl. '+money(tip)+' tip)':''),metadata:{invoice_id:inv.id,tip_cents:String(tip)},successUrl:back+'?paid=1',cancelUrl:back,email:link.email});
+  const to=await createCheckout(env,{amount:balance+tip,name:co.name+' invoice #'+num(inv)+(tip?' (incl. '+money(tip)+' tip)':''),metadata:{invoice_id:inv.id,tip_cents:String(tip)},successUrl:back+'?paid=1',cancelUrl:back,email:link.email});
   return Response.redirect(to,303);
  }catch{return Response.redirect(back+'?pay=unavailable',303);}
 }

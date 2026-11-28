@@ -2,6 +2,7 @@
 // rules; each match becomes a "run" with its own history. Runs can wait (delay / business hours), wait for an
 // owner's approval, or run in test mode (nothing is sent or changed — the log shows what would have happened).
 // Every run has a unique (rule, event) key, so retries and repeated events never act twice.
+import {num} from './numbers.js';
 import {audit} from './auth.js';
 import {notify} from './notify.js';
 import {getCompany} from './documents.js';
@@ -9,7 +10,6 @@ import {getCompany} from './documents.js';
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const SYSTEM={id:null,role:'owner',name:'Automation'};
 const money=c=>'$'+((c||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const num=id=>String(id||'').replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
 const sqlTime=d=>new Date(d).toISOString().replace('T',' ').slice(0,19);
 const enc=encodeURIComponent;
 
@@ -73,7 +73,7 @@ export async function buildContext(env,trigger,entityId,data={}){
  if(t.entity==='quote'){
   const q=await D.prepare('SELECT q.*,(SELECT coalesce(sum(amount_cents),0) FROM quote_deposits d WHERE d.quote_id=q.id) deposit_paid_cents,(SELECT count(*) FROM jobs j WHERE j.quote_id=q.id) jobs FROM quotes q WHERE q.id=?').bind(entityId).first();
   if(!q)return null;
-  return {...base,...await customerCtx(env,q.customer_id),quote:q,status:q.status,total_cents:q.total_cents,deposit_cents:q.deposit_cents||0,deposit_paid_cents:q.deposit_paid_cents,has_job:q.jobs>0,viewed:!!q.viewed_at,quote_number:num(q.id),quote_total:money(q.total_cents),link:'#/quotes/'+enc(q.id)};
+  return {...base,...await customerCtx(env,q.customer_id),quote:q,status:q.status,total_cents:q.total_cents,deposit_cents:q.deposit_cents||0,deposit_paid_cents:q.deposit_paid_cents,has_job:q.jobs>0,viewed:!!q.viewed_at,quote_number:num(q),quote_total:money(q.total_cents),link:'#/quotes/'+enc(q.id)};
  }
  if(t.entity==='job'){
   const j=await D.prepare(`SELECT j.*,p.address,(SELECT group_concat(coalesce(u.name,u.username),', ') FROM job_assignments a JOIN users u ON u.id=a.user_id WHERE a.job_id=j.id) crew_names,(SELECT count(*) FROM job_assignments a WHERE a.job_id=j.id) crew_count,
@@ -89,12 +89,12 @@ export async function buildContext(env,trigger,entityId,data={}){
   if(!i)return null;
   const today=new Date().toISOString().slice(0,10),bal=Math.max(0,i.total_cents-i.paid);
   const overdue=i.due_date&&i.due_date<today&&bal>0?Math.floor((Date.parse(today)-Date.parse(i.due_date))/86400000):0;
-  return {...base,...await customerCtx(env,i.customer_id),invoice:i,status:i.status,balance_cents:bal,days_overdue:overdue,recurring:!!i.series_id,invoice_number:num(i.id),invoice_balance:money(bal),job_title:i.job_title,due_date:i.due_date||'',link:'#/invoices/'+enc(i.id)};
+  return {...base,...await customerCtx(env,i.customer_id),invoice:i,status:i.status,balance_cents:bal,days_overdue:overdue,recurring:!!i.series_id,invoice_number:num(i),invoice_balance:money(bal),job_title:i.job_title,due_date:i.due_date||'',link:'#/invoices/'+enc(i.id)};
  }
  if(t.entity==='payment'){
-  const p=await D.prepare("SELECT p.*,i.total_cents,i.id invoice_id,j.customer_id,(SELECT coalesce(sum(x.amount_cents),0) FROM payments x WHERE x.invoice_id=i.id) paid FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN jobs j ON j.id=i.job_id WHERE p.id=?").bind(entityId).first();
+  const p=await D.prepare("SELECT p.*,i.total_cents,i.id invoice_id,i.number invoice_number,j.customer_id,(SELECT coalesce(sum(x.amount_cents),0) FROM payments x WHERE x.invoice_id=i.id) paid FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN jobs j ON j.id=i.job_id WHERE p.id=?").bind(entityId).first();
   if(!p)return null;
-  return {...base,...await customerCtx(env,p.customer_id),payment:p,amount_cents:p.amount_cents,provider:p.provider,paid_in_full:p.paid>=p.total_cents,payment_amount:money(p.amount_cents),invoice_number:num(p.invoice_id),link:'#/invoices/'+enc(p.invoice_id)};
+  return {...base,...await customerCtx(env,p.customer_id),payment:p,amount_cents:p.amount_cents,provider:p.provider,paid_in_full:p.paid>=p.total_cents,payment_amount:money(p.amount_cents),invoice_number:num({id:p.invoice_id,number:p.invoice_number}),link:'#/invoices/'+enc(p.invoice_id)};
  }
  if(t.entity==='request'){
   const r=await D.prepare('SELECT * FROM requests WHERE id=?').bind(entityId).first();if(!r)return null;
