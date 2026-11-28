@@ -20,13 +20,14 @@ const b64=str=>{const bytes=new TextEncoder().encode(str);let s='';for(const b o
 const hdr=s=>/^[\x20-\x7e]*$/.test(s)?s:'=?UTF-8?B?'+b64(s).replace(/\r\n/g,'')+'?=';
 const clean=s=>String(s||'').replace(/[\r\n]+/g,' ').trim();
 
-export function buildMime({from,fromName,to,subject,text,html,replyTo}){
+export function buildMime({from,fromName,to,subject,text,html,replyTo,headers={}}){
  const boundary='jf'+crypto.randomUUID().replace(/-/g,'');
  const lines=[
   'From: '+(fromName?'"'+hdr(clean(fromName).replace(/"/g,''))+'" ':'')+'<'+clean(from)+'>',
   'To: <'+clean(to)+'>',
   ...(replyTo?['Reply-To: <'+clean(replyTo)+'>']:[]),
   'Subject: '+hdr(clean(subject)),
+  ...Object.entries(headers).map(([k,v])=>k+': '+clean(v)),
   'MIME-Version: 1.0',
   'Content-Type: multipart/alternative; boundary="'+boundary+'"',
   '',
@@ -36,16 +37,26 @@ export function buildMime({from,fromName,to,subject,text,html,replyTo}){
  return lines.join('\r\n');
 }
 
-export async function sendEmail(env,{to,subject,text,html,fromName,replyTo}){
- if(!validEmail(to))throw httpError(400,'The client has no valid email address');
- const st=await emailStatus(env);
- if(!st.ready)throw httpError(400,st.reason);
- const s=await accessToken(env);
- const raw=b64url(new TextEncoder().encode(buildMime({from:st.from,fromName,to:to.trim(),subject,text,html,replyTo})));
- const res=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',headers:{Authorization:'Bearer '+s.tokens.accessToken,'Content-Type':'application/json'},body:JSON.stringify({raw})});
- const data=await res.json().catch(()=>({}));
- if(!res.ok)throw httpError(res.status===403?400:502,'Gmail: '+(data.error?.message||'send failed ('+res.status+')'));
- return {id:data.id,from:st.from};
+// log: {customerId, kind, userId, campaignId} records the email (sent or failed) in the client's history.
+export async function sendEmail(env,{to,subject,text,html,fromName,replyTo,headers,log}){
+ const record=(status,error,providerId)=>log?env.DB.prepare('INSERT INTO email_log(id,customer_id,to_email,subject,body,kind,status,error,provider_id,campaign_id,user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(crypto.randomUUID(),log.customerId||null,String(to||'').slice(0,200),String(subject).slice(0,300),String(text||'').slice(0,5000),log.kind||'manual',status,error?String(error).slice(0,300):null,providerId||null,log.campaignId||null,log.userId||null).run().catch(e=>console.error('email log',e)):null;
+ try{
+  if(!validEmail(to))throw httpError(400,'The client has no valid email address');
+  const st=await emailStatus(env);
+  if(!st.ready)throw httpError(400,st.reason);
+  const s=await accessToken(env);
+  const raw=b64url(new TextEncoder().encode(buildMime({from:st.from,fromName,to:to.trim(),subject,text,html,replyTo,headers})));
+  const res=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',headers:{Authorization:'Bearer '+s.tokens.accessToken,'Content-Type':'application/json'},body:JSON.stringify({raw})});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok)throw httpError(res.status===403?400:502,'Gmail: '+(data.error?.message||'send failed ('+res.status+')'));
+  await record('sent',null,data.id);
+  return {id:data.id,from:st.from};
+ }catch(e){
+  // Only log real attempts (a missing setup isn't an email that failed to send).
+  if(validEmail(to)&&!/Connect Google|Reconnect Google/.test(e.message))await record('failed',e.message,null);
+  throw e;
+ }
 }
 
 // Simple branded email with one button. Customers only see the business's name and logo.

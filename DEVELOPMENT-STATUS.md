@@ -4,8 +4,8 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 
 ## Where things run
 - **Live app:** https://jobfather.doherty-connor30.workers.dev (Cloudflare Workers, free plan)
-- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0016.
-- **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync, phone/text jobs, recurring-visit generation, a one-time Stripe webhook upgrade, then the automation engine (sweeps → events → runs).
+- **Database:** Cloudflare D1 `jobfather` (id `e3d69943-bf3f-4479-96e0-1d8f018a87cc`). Applied migrations: 0001–0017.
+- **Cron:** every 10 minutes. Runs QuickBooks sync, Google Calendar sync, phone/text jobs, recurring-visit generation, a one-time Stripe webhook upgrade, the automation engine (sweeps → events → runs), then queued campaign messages (20 per run).
 - **Repo:** `main` is what's deployed.
 
 ## How to work on it
@@ -32,6 +32,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Customer Hub (client links, approvals, signatures, deposits, quote sending) | `src/hub.js`, `public/hub.js` |
 | Notifications bell | `src/notify.js` |
 | Team access, job crew, timesheets, crew view | `src/team.js`, `public/team.js` |
+| Client email, consent/unsubscribe, campaigns, reviews, referrals | `src/marketing.js`, `public/marketing.js` (email log in `src/email.js`) |
 | Reports, Home dashboard, daily briefing | `src/reports.js`, `public/insights.js` |
 | Catalog, packages, custom fields | `src/catalog.js`, `public/catalog.js` |
 | Automation engine (rules, runs, sweeps, defaults A–J) and tasks | `src/automations.js`, `public/automations.js` |
@@ -97,6 +98,13 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - `/api/insights/dashboard` (periods in the business time zone; rates only shown with 3+ data points), `/api/insights/briefing`, `/api/reports/:name` and `.csv`
   - revenue = invoices sent; cash = payments received; tips and refunds are kept separate
   - gross profit only counts jobs with recorded costs; net profit isn't claimed
+- **Phase 10 (communications & marketing):**
+  - `sendEmail(...,{log})` writes `email_log` for every customer email
+  - `customers.email_marketing` consent (source + `email_consent_log`), `/u/:token` unsubscribe page (GET confirm, POST one-click) plus List-Unsubscribe headers
+  - campaigns: audience preview, the send must confirm the exact eligible count, recipients queued and sent 20 at a time (free-plan outbound-call limit), texts through the outbox with marketing consent
+  - review requests (once per 90 days), referrals (`customers.referred_by`)
+  - conversation `assigned_to`; templates gained channel and subject
+  - `test/frontend-syntax.test.js` guards against front-end syntax errors
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
@@ -109,7 +117,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 6. **Phase 7 leftovers:** "employee running late" (needs GPS/arrival data), "payment failed" (Stripe `payment_intent.payment_failed`), email review requests with unsubscribe (Phase 10).
 7. **Phase 8 leftovers:** sales tax on quotes/invoices (with QuickBooks tax codes), custom fields on printed documents and in search, mapping catalog items to separate QuickBooks products.
 8. **Phase 9 leftovers:** saved / emailed reports, emailing the daily briefing, sales tax report (after tax support), employee time off / availability calendar.
-9. **Phase 10:** email campaigns and review requests with consent, a referral program.
+9. **Phase 10 leftovers:** receiving email replies in Jobfather, referral rewards, open/click tracking (would need a tracking domain), collecting email consent on the website form.
 10. **Phase 11:** junk-removal tools (load size presets, dump fees by weight, donation/recycling tracking).
 11. **Phase 12:** commercial readiness (multi-company). Billing must stay off unless the owner approves.
 

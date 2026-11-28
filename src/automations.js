@@ -306,7 +306,7 @@ async function runAction(env,rule,run,ctx,a,say,test){
     const {sendEmail,documentEmail}=await import('./email.js');const co=await getCompany(env);
     const body=text(p.body),link=(body.match(/https?:\/\/\S+/)||[])[0];
     const msg=documentEmail({company:co.name,logoUrl:null,heading:text(p.subject),intro:link?body.replace(link,'').trim():body,buttonLabel:/invoice/i.test(p.subject||'')?'View & pay':'Open',url:link||null,footer:null});
-    await sendEmail(env,{to:ctx.customer_email,subject:text(p.subject),fromName:co.name,...msg});
+    await sendEmail(env,{to:ctx.customer_email,subject:text(p.subject),fromName:co.name,...msg,log:{customerId:ctx.customer_id,kind:'automation'}});
    }
    say('Email '+ctx.customer_email+': '+text(p.subject));
   }else if(a.type==='send_sms'||a.type==='request_review'){

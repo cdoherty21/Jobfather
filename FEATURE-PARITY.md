@@ -15,7 +15,7 @@ Functionality is reproduced originally from Jobber's public descriptions: no Job
 - **Back / Front / Tests**: ✅ done, ◐ partial, — none.
 - **Cost**: what it adds to the monthly bill. "Free" means it runs inside the Cloudflare free tier.
 
-Last updated: 2026-11-27, after the reports & dashboard batch (no new migration).
+Last updated: 2026-11-27, after the communications & marketing batch (migration 0017).
 
 ## Clients, requests and quotes
 
@@ -64,10 +64,11 @@ Last updated: 2026-11-27, after the reports & dashboard batch (no new migration)
 |---|---|---|---|---|---|---|---|---|
 | [Client Hub](https://www.getjobber.com/features/client-hub/) | Private GG-branded hub: quotes (approve/sign/add-ons/deposit), invoices (pay), upcoming appointments, request work; expiring, revocable links | Tested & working | ✅ | ✅ | ✅ | Stripe for online payment | Free | No tips or referrals; no client login (link-based) |
 | [Customer communication](https://www.getjobber.com/features/customer-communication-management/) | Business phone & texting (Twilio): calls in browser, forwarding, voicemail, two-way texts, 15 automations, consent/STOP handling | Implemented, unverified | ✅ | ✅ | ✅ | Twilio + A2P | ~$11–13/mo typical | See docs/PHONE-SETUP.md |
-| Quote / invoice email | Email quotes from the business's own Gmail (send-only), branded | Implemented, unverified | ✅ | ✅ | ✅ | Google reconnect with Gmail permission | Free | Invoice email button not yet (quote only) |
+| Email messaging | Email any client from their page (templates, merge fields) plus quotes, invoices, automations, reviews and campaigns, all from the business Gmail and logged in the client's email history with status | Implemented, unverified | ✅ | ✅ | ✅ | Google reconnect with Gmail permission | Free | Replies arrive in Gmail, not in Jobfather; no open tracking |
+| Shared inbox extras | Assign conversations to an employee (with notification), "Assigned to me" filter, text + email message templates, contact preference per client | Tested & working | ✅ | ✅ | ✅ | — | Free | |
 | [Real-time notifications](https://www.getjobber.com/features/real-time-notifications/) | Notification bell: quote viewed / approved / declined / changes, deposits, hub requests | Tested & working | ✅ | ✅ | ✅ | — | Free | No push notifications to phones yet |
 | [AI receptionist](https://www.getjobber.com/features/ai-receptionist/) | Prepared, switched off | Planned | ◐ | — | ◐ | Paid AI provider (needs approval) | Paid | Off by design |
-| [Marketing / reviews / campaigns](https://www.getjobber.com/features/marketing-tools/) | Review-request and win-back text automations (consent required) | ◐ In development | ✅ | ✅ | ✅ | Twilio | Twilio per text | No email campaigns or referrals |
+| [Marketing](https://www.getjobber.com/features/marketing-tools/) ([reviews](https://www.getjobber.com/features/attract-new-customers/#reviews), [email campaigns](https://www.getjobber.com/features/get-repeat-business/#email-campaigns), [referrals](https://www.getjobber.com/features/get-repeat-business/#referrals)) | Review requests by email or text (once per 90 days, editable message, history); email/text campaigns to filtered audiences (inactive, recent, spend, jobs, lead source) with seasonal starters, recipient preview, confirmed send, batching, stop button and 30-day response tracking; email marketing consent with source + history, unsubscribe page and one-click unsubscribe; referral tracking and top-referrer report | Implemented, unverified | ✅ | ✅ | ✅ | Gmail (email), Twilio + A2P (text) | Free / Twilio per text | Consent starts as "Not asked" for everyone — campaigns reach only clients you mark as agreed; no referral rewards automation; no open/click tracking |
 
 ## Automation
 

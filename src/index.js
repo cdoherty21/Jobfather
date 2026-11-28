@@ -4,6 +4,7 @@ import {exportData} from './backup.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
 import {listRules,saveRule,listRuns,decideRun,automationsTick,automationsScheduled,listTasks,saveTask} from './automations.js';
+import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience,listCampaigns,saveCampaign,campaignDetail,sendCampaign,cancelCampaign,processCampaigns,reviewSettings,saveReviewSettings,reviewCandidates,reviewHistory,requestReview,referralReport} from './marketing.js';
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
@@ -55,7 +56,7 @@ async function route(request,env,ctx){
 
  // On the customer-facing domain only payment pages exist; nothing reveals the internal app.
  const cust=customerOrigin(env);
- if(cust&&origin===cust&&!/^\/pay\/[A-Za-z0-9_-]+(\/checkout)?$/.test(path)&&!path.startsWith('/hub/')){
+ if(cust&&origin===cust&&!/^\/pay\/[A-Za-z0-9_-]+(\/checkout)?$/.test(path)&&!path.startsWith('/hub/')&&!path.startsWith('/u/')){
   if(CUSTOMER_ASSETS.has(path)&&['GET','HEAD'].includes(method))return asset(request,env);
   return new Response('Not found',{status:404,headers:{'Content-Type':'text/plain; charset=utf-8','X-Robots-Tag':'noindex'}});
  }
@@ -63,6 +64,9 @@ async function route(request,env,ctx){
  if(path==='/webhooks/stripe'&&method==='POST'){const r=await stripeWebhook(request,env);await background(ctx,afterAll(env));return r;}
  if(path==='/intake/website'&&method==='POST')return websiteIntake(request,env);
  // Customer Hub: secured by the unguessable, expiring link token (and same-origin checks on form posts).
+ // Email unsubscribe (link in marketing emails; supports one-click POST from mail apps).
+ let um=/^\/u\/([A-Za-z0-9_-]+)$/.exec(path);
+ if(um&&['GET','POST'].includes(method))return unsubscribe(request,env,um[1]);
  if(path.startsWith('/hub/')&&['GET','POST'].includes(method)){const r=await hubRequest(request,env,url);await background(ctx,afterAll(env));return r;}
  // Phone provider webhooks and media: verified by signature (or unguessable token), not by session.
  if(path.startsWith('/twilio/'))return handleWebhook(request,env,ctx);
@@ -200,6 +204,36 @@ async function route(request,env,ctx){
  if(path==='/api/tasks'&&method==='POST')return json(await saveTask(env,user,null,await request.json()),201);
  m=/^\/api\/tasks\/([0-9a-f-]{36})$/.exec(path);
  if(m&&method==='PATCH')return json(await saveTask(env,user,m[1],await request.json()));
+ // Communications & marketing
+ m=/^\/api\/customers\/([^/]+)\/(email|emails|preferences)$/.exec(path);
+ if(m){const cid=decodeURIComponent(m[1]);
+  if(m[2]==='email'&&method==='POST')return json(await emailClient(env,user,cid,await request.json(),origin),201);
+  if(m[2]==='emails'&&method==='GET')return json(await clientEmails(env,user,cid));
+  if(m[2]==='preferences'&&method==='GET')return json(await preferences(env,user,cid));
+  if(m[2]==='preferences'&&method==='POST')return json(await setPreferences(env,user,cid,await request.json()));
+ }
+ m=/^\/api\/comms\/conversations\/([0-9a-f-]{36})\/assign$/.exec(path);
+ if(m&&method==='POST'){
+  const {requireComm}=await import('./comms/core.js');await requireComm(env,user,'agent');
+  const b=await request.json();const uid=b.userId||null;
+  if(uid&&!await env.DB.prepare('SELECT 1 FROM users WHERE id=? AND disabled=0').bind(uid).first())return json({error:'Unknown team member'},400);
+  const r=await env.DB.prepare('UPDATE comm_conversations SET assigned_to=? WHERE id=?').bind(uid,m[1]).run();
+  if(!r.meta.changes)return json({error:'Conversation not found'},404);
+  if(uid&&uid!==user.id){const {notify}=await import('./notify.js');await notify(env,{userId:uid,kind:'conversation',title:'A conversation was assigned to you',link:'#/comms/'+m[1],dedupeKey:'conv:'+m[1]+':'+uid+':'+Date.now()});}
+  return json({ok:true});
+ }
+ if(path==='/api/marketing/audience'&&method==='POST'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await audience(env,await request.json()));}
+ if(path==='/api/marketing/campaigns'&&method==='GET')return json(await listCampaigns(env,user));
+ if(path==='/api/marketing/campaigns'&&method==='POST')return json(await saveCampaign(env,user,null,await request.json()),201);
+ m=/^\/api\/marketing\/campaigns\/([0-9a-f-]{36})(\/send|\/cancel)?$/.exec(path);
+ if(m&&!m[2]&&method==='GET')return json(await campaignDetail(env,user,m[1]));
+ if(m&&!m[2]&&method==='PATCH')return json(await saveCampaign(env,user,m[1],await request.json()));
+ if(m&&m[2]==='/send'&&method==='POST')return json(await sendCampaign(env,user,m[1],await request.json(),origin));
+ if(m&&m[2]==='/cancel'&&method==='POST')return json(await cancelCampaign(env,user,m[1]));
+ if(path==='/api/marketing/reviews'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);const [settings,candidates,history]=await Promise.all([reviewSettings(env),reviewCandidates(env,user),reviewHistory(env,user)]);return json({settings,candidates,history});}
+ if(path==='/api/marketing/reviews'&&method==='POST')return json(await requestReview(env,user,await request.json(),origin));
+ if(path==='/api/marketing/reviews/settings'&&method==='POST')return json(await saveReviewSettings(env,user,await request.json()));
+ if(path==='/api/marketing/referrals'&&method==='GET')return json(await referralReport(env,user));
  // Reports & dashboard
  if(path==='/api/insights/dashboard'&&method==='GET')return json(await dashboard(env,user,url));
  if(path==='/api/insights/briefing'&&method==='GET')return json(await briefing(env,user,url));
@@ -313,5 +347,5 @@ export default {
    return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
   }
  },
- async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));ctx.waitUntil(stripeMaintenance(env).catch(e=>console.error('stripe',e)));ctx.waitUntil(automationsScheduled(env).catch(e=>console.error('automations',e)));},
+ async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));ctx.waitUntil(stripeMaintenance(env).catch(e=>console.error('stripe',e)));ctx.waitUntil(automationsScheduled(env).catch(e=>console.error('automations',e)));ctx.waitUntil(processCampaigns(env).catch(e=>console.error('campaigns',e)));},
 };

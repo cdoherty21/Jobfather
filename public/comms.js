@@ -164,7 +164,7 @@ async function inboxView(root, id, params) {
   const layout = h('div', {class: 'comms' + (id ? ' has-thread' : '')});
   const listCol = h('div', {class: 'card comms-list'});
   const chips = h('div', {class: 'chips'});
-  for (const [f, label] of [['open', 'Open'], ['unread', 'Unread'], ['leads', 'Unknown callers'], ['closed', 'Closed'], ['all', 'All']])
+  for (const [f, label] of [['open', 'Open'], ['unread', 'Unread'], ['mine', 'Assigned to me'], ['leads', 'Unknown callers'], ['closed', 'Closed'], ['all', 'All']])
     chips.append(h('a', {href: '#/comms?' + qs({filter: f, q}), class: 'chip' + (f === filter ? ' active' : ''), text: label}));
   const search = h('input', {type: 'search', placeholder: 'Search names, numbers, messages', value: q, 'aria-label': 'Search conversations'});
   let t; search.oninput = () => { clearTimeout(t); t = setTimeout(() => { location.hash = '#/comms?' + qs({filter, q: search.value.trim()}); }, 350); };
@@ -245,7 +245,7 @@ function composerFor(c, d) {
   const setMode = m => { mode = m; modeText.classList.toggle('on', m === 'text'); modeNote.classList.toggle('on', m === 'note'); ta.placeholder = m === 'note' ? 'Only your team sees notes' : (ready ? 'Write a text…' : 'Texting is paused'); ta.disabled = m === 'text' && !ready; send.disabled = m === 'text' && !ready; composer.classList.toggle('note-mode', m === 'note'); };
   modeText.onclick = () => setMode('text'); modeNote.onclick = () => setMode('note');
   const tpl = btn('Templates', async () => {
-    const list = await api('comms/templates');
+    const list = (await api('comms/templates')).filter(t => (t.channel || 'sms') !== 'email');
     const first = (d.conversation.customer_name || '').split(/\s+/)[0] || '';
     openDrawer('Insert a template', body => {
       if (!list.length) body.append(emptyState('No templates yet', canManage() ? 'Add some under Communications → Templates.' : 'Ask a manager to add templates.'));
@@ -269,6 +269,13 @@ function composerFor(c, d) {
 function customerPanel(d) {
   const c = d.conversation, s = d.summary;
   const items = [];
+  const who = h('div', {class: 'card-body stack-sm'}, h('div', {class: 'cell-sub', text: c.assigned_name ? 'Assigned to ' + c.assigned_name : 'Not assigned — anyone can pick it up'}));
+  api('team/members').then(ms => {
+    const sel = J.select(ms.map(m => [m.id, m.name]), c.assigned_to || '', 'Nobody');
+    sel.onchange = () => act(async () => { await api('comms/conversations/' + c.id + '/assign', 'POST', {userId: sel.value || null}); toast(sel.value ? 'Assigned' : 'Unassigned'); });
+    who.append(sel);
+  }).catch(() => {});
+  items.push(card('Owner of this conversation', who));
   if (d.possibleDuplicates.length) items.push(h('div', {class: 'note warn', text: 'More than one client has this number: ' + d.possibleDuplicates.map(x => x.name).join(', ') + '. Merge or correct duplicates to keep history in one place.'}));
   if (!c.customer_id) {
     items.push(card('Unknown caller', h('div', {class: 'card-body stack-sm'}, h('p', {class: 'muted', text: 'Not linked to a client yet. Nothing is created automatically, so you won’t get duplicate clients.'}),
@@ -364,16 +371,18 @@ function dialerView(root, params) {
 }
 async function templatesView(root) {
   const list = await api('comms/templates');
-  const c = card('Message templates', h('ul', {class: 'list-plain'}, ...list.map(t => h('li', null, two(t.name, t.body), canManage() ? h('div', {class: 'actions'}, btn('Edit', () => templateForm(t), 'sm ghost'), btn('Delete', () => { if (confirm('Delete this template?')) act(async () => { await api('comms/templates/' + t.id + '/delete', 'POST', {}); route(); }); }, 'sm ghost danger')) : null))),
+  const c = card('Message templates', h('ul', {class: 'list-plain'}, ...list.map(t => h('li', null, two(t.name + ' · ' + ({sms: 'Text', email: 'Email', both: 'Text & email'}[t.channel || 'sms']), (t.subject ? t.subject + ' — ' : '') + t.body), canManage() ? h('div', {class: 'actions'}, btn('Edit', () => templateForm(t), 'sm ghost'), btn('Delete', () => { if (confirm('Delete this template?')) act(async () => { await api('comms/templates/' + t.id + '/delete', 'POST', {}); route(); }); }, 'sm ghost danger')) : null))),
     canManage() ? btn('New template', () => templateForm(null), 'sm primary', 'plus') : null);
   if (!list.length) c.append(emptyState('No templates yet', 'Save replies you send often, like directions, pricing basics or “running late”. Use {{first_name}} to fill in the client’s name.'));
   root.append(c);
 }
 function templateForm(t) {
   openDrawer(t ? 'Edit template' : 'New template', body => {
-    const name = h('input', {required: true, maxLength: 80, value: t?.name || ''}), text = h('textarea', {required: true, maxLength: 1000, value: t?.body || '', rows: 5});
-    body.append(field('Name', name), field('Message', text, 'You can use {{first_name}} and {{company}}.'));
-    return async () => { await api('comms/templates', 'POST', {id: t?.id, name: name.value, body: text.value}); toast('Template saved'); route(); };
+    const name = h('input', {required: true, maxLength: 80, value: t?.name || ''}), text = h('textarea', {required: true, maxLength: 10000, value: t?.body || '', rows: 6});
+    const ch = J.select([['sms', 'Text message'], ['email', 'Email'], ['both', 'Text and email']], t?.channel || 'sms', 'Used for'), subj = h('input', {maxLength: 200, value: t?.subject || ''});
+    const subjWrap = field('Email subject', subj); const sync = () => { subjWrap.hidden = ch.value === 'sms'; }; ch.onchange = sync; sync();
+    body.append(field('Name', name), field('Used for', ch), subjWrap, field('Message', text, 'You can use {{first_name}}, {{customer_name}}, {{company}}, {{company_phone}} and {{review_link}}. Texts are limited to 1,000 characters.'));
+    return async () => { await api('comms/templates', 'POST', {id: t?.id, name: name.value, body: text.value, channel: ch.value, subject: subj.value}); toast('Template saved'); route(); };
   }, 'Save');
 }
 

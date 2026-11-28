@@ -97,7 +97,7 @@ export const afterMutation=runQuick;
 // ---- API ----
 const conversationRow=r=>({...r,phoneDisplay:formatPhone(r.phone)});
 async function conversationDetail(env,id,access){
- const conv=await env.DB.prepare('SELECT v.*,c.name customer_name,c.email customer_email FROM comm_conversations v LEFT JOIN customers c ON c.id=v.customer_id WHERE v.id=?').bind(id).first();
+ const conv=await env.DB.prepare('SELECT v.*,c.name customer_name,c.email customer_email,(SELECT coalesce(u.name,u.username) FROM users u WHERE u.id=v.assigned_to) assigned_name FROM comm_conversations v LEFT JOIN customers c ON c.id=v.customer_id WHERE v.id=?').bind(id).first();
  if(!conv)throw httpError(404,'Conversation not found');
  const [messages,calls,notes,consent,dupes]=await Promise.all([
   env.DB.prepare('SELECT m.*,u.username FROM comm_messages m LEFT JOIN users u ON u.id=m.user_id WHERE conversation_id=? ORDER BY created_at DESC LIMIT 300').bind(id).all(),
@@ -176,11 +176,12 @@ export async function commsApi(request,env,ctx,user,url,origin){
   const where=[],args=[];
   if(f==='unread')where.push('v.unread>0');
   if(f==='leads')where.push('v.customer_id IS NULL');
+  if(f==='mine'){where.push('v.assigned_to=?');args.push(user.id);}
   if(f==='closed')where.push("v.status='closed'");else if(f!=='all')where.push("v.status='open'");
   if(q){const like='%'+q.replace(/[\\%_]/g,c=>'\\'+c)+'%',digits=q.replace(/\D/g,'');
    where.push("(c.name LIKE ? ESCAPE '\\' OR v.display_name LIKE ? ESCAPE '\\' OR v.last_preview LIKE ? ESCAPE '\\'"+(digits.length>=3?' OR v.phone LIKE ?':'')+" OR EXISTS (SELECT 1 FROM comm_messages x WHERE x.conversation_id=v.id AND x.body LIKE ? ESCAPE '\\'))");
    args.push(like,like,like,...(digits.length>=3?['%'+digits+'%']:[]),like);}
-  const rows=(await env.DB.prepare('SELECT v.*,c.name customer_name FROM comm_conversations v LEFT JOIN customers c ON c.id=v.customer_id'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY v.last_activity_at DESC LIMIT 100').bind(...args).all()).results;
+  const rows=(await env.DB.prepare('SELECT v.*,c.name customer_name,(SELECT coalesce(u.name,u.username) FROM users u WHERE u.id=v.assigned_to) assigned_name FROM comm_conversations v LEFT JOIN customers c ON c.id=v.customer_id'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY v.last_activity_at DESC LIMIT 100').bind(...args).all()).results;
   return json(rows.map(conversationRow));
  }
  if(path==='/conversations'&&method==='POST'){await need('agent');const p=normalizePhone(body.phone);if(!p)throw httpError(400,'Enter a valid phone number');const c=await conversationFor(env,p);return json({id:c.id});}
@@ -249,9 +250,12 @@ export async function commsApi(request,env,ctx,user,url,origin){
  if(path==='/templates'&&method==='POST'){
   await need('manager');
   const name=String(body.name||'').trim(),text=String(body.body||'').trim();
-  if(!name||name.length>80||!text||text.length>1000)throw httpError(400,'Name (≤80) and message (≤1,000) are required');
-  if(body.id){await env.DB.prepare("UPDATE comm_templates SET name=?,body=?,updated_at=datetime('now') WHERE id=?").bind(name,text,body.id).run();return json({id:body.id});}
-  const id=newId();await env.DB.prepare('INSERT INTO comm_templates(id,name,body) VALUES (?,?,?)').bind(id,name,text).run();return json({id},201);
+  const channel=['sms','email','both'].includes(body.channel)?body.channel:'sms',subject=channel==='sms'?null:String(body.subject||'').trim()||null;
+  const max=channel==='sms'?1000:10000;
+  if(!name||name.length>80||!text||text.length>max)throw httpError(400,'Name (≤80) and message (≤'+max.toLocaleString()+') are required');
+  if(channel!=='sms'&&(!subject||subject.length>200))throw httpError(400,'Email templates need a subject');
+  if(body.id){await env.DB.prepare("UPDATE comm_templates SET name=?,body=?,channel=?,subject=?,updated_at=datetime('now') WHERE id=?").bind(name,text,channel,subject,body.id).run();return json({id:body.id});}
+  const id=newId();await env.DB.prepare('INSERT INTO comm_templates(id,name,body,channel,subject) VALUES (?,?,?,?,?)').bind(id,name,text,channel,subject).run();return json({id},201);
  }
  m=/^\/templates\/([0-9a-f-]{36})\/delete$/.exec(path);
  if(m&&method==='POST'){await need('manager');await env.DB.prepare('DELETE FROM comm_templates WHERE id=?').bind(m[1]).run();return json({ok:true});}

@@ -41,7 +41,7 @@ export async function sendInvoice(env,user,origin,invoiceId,{sms=false,email=fal
    const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+'/gg-logo.png',heading:'Invoice from '+co.name,
     intro:`Hi ${first},\n\n${message?.trim()||inv.message||'Thank you for your business!'}\n\nInvoice #${num(inv.id)} for ${inv.job_title}: ${money(balance)}, ${dueText}.`,
     buttonLabel:'View & pay invoice',url,footer:[co.name,co.phone,co.website].filter(Boolean).join(' · ')});
-   await sendEmail(env,{to:inv.email,subject:'Invoice #'+num(inv.id)+' from '+co.name,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg});
+   await sendEmail(env,{to:inv.email,subject:'Invoice #'+num(inv.id)+' from '+co.name,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:inv.customer_id,kind:'invoice',userId:user?.id}});
    results.email={ok:true};
   }catch(x){results.email={ok:false,reason:x.message};}
  }

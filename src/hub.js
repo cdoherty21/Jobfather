@@ -118,7 +118,7 @@ export async function sendQuote(env,user,origin,quoteId,{sms=false,email=false,m
    const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+'/gg-logo.png',heading:'Your quote from '+co.name,
     intro:`Hi ${first},\n\n${message?.trim()||q.message||'Thanks for reaching out! Your quote is ready.'}\n\nQuote #${num(q.id)}: ${money(q.total_cents)}${q.deposit_cents?' (deposit '+money(q.deposit_cents)+')':''}. You can review it, choose add-ons and approve it online.`,
     buttonLabel:'View & approve quote',url,footer:[co.name,co.phone,co.website].filter(Boolean).join(' · ')});
-   await sendEmail(env,{to:q.email,subject:'Your quote from '+co.name+' (#'+num(q.id)+')',fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg});
+   await sendEmail(env,{to:q.email,subject:'Your quote from '+co.name+' (#'+num(q.id)+')',fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:q.customer_id,kind:'quote',userId:user?.id}});
    results.email={ok:true};
   }catch(x){results.email={ok:false,reason:x.message};}
  }

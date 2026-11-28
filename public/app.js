@@ -38,6 +38,7 @@ const ICONS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   check: 'M5 12l5 5L20 7',
   chevron: 'M6 9l6 6 6-6',
+  megaphone: 'M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15 9a3 3 0 0 1 0 6M18 6a7 7 0 0 1 0 12',
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   tag: 'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
@@ -423,7 +424,7 @@ function clientPicker({allowNew = true} = {}) {
 const NAV = [
   ['', 'home', 'Home'], ['tasks', 'check', 'Tasks'], ['reports', 'chart', 'Reports'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
   null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
-  'Operations', ['time', 'clock', 'Timesheets'], ['automations', 'bolt', 'Automations'], ['catalog', 'tag', 'Products & services'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
+  'Operations', ['time', 'clock', 'Timesheets'], ['automations', 'bolt', 'Automations'], ['catalog', 'tag', 'Products & services'], ['marketing', 'megaphone', 'Marketing'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
 ];
 function buildNav() {
   const nav = $('#nav');
@@ -629,6 +630,7 @@ async function clientDetail(root, id) {
     card('Billing', h('div', {class: 'card-body'}, props([['Current balance', h('strong', {class: 'mono', text: money(owed)})], ['Lifetime invoiced', money(invoices.filter(i => i.status !== 'void').reduce((n, i) => n + i.total_cents, 0))], ['Lifetime paid', money(invoices.reduce((n, i) => n + i.paid_cents, 0))]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('customer', c.id, side);
+  if (window.JFMarketing) await window.JFMarketing.clientCards(c, main, side).catch(e => console.error(e));
   if (window.JFComms) await window.JFComms.clientTimeline(main, c);
 }
 function hubCard(c) {
@@ -1363,6 +1365,7 @@ await import('/forms.js').catch(e => console.error('Forms module failed to load'
 await import('/automations.js').catch(e => console.error('Automations module failed to load', e));
 await import('/catalog.js').catch(e => console.error('Catalog module failed to load', e));
 await import('/insights.js').catch(e => console.error('Insights module failed to load', e));
+await import('/marketing.js').catch(e => console.error('Marketing module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);
