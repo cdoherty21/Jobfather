@@ -6,8 +6,14 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!total || !boxes.length) return;
   const fmt = c => '$' + (c / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const update = () => {
-    const sum = Number(total.dataset.base) + boxes.filter(b => b.checked).reduce((n, b) => n + Number(b.dataset.amount), 0);
-    total.textContent = fmt(sum);
+    const on = boxes.filter(b => b.checked);
+    const sub = Number(total.dataset.base) + on.reduce((n, b) => n + Number(b.dataset.amount), 0);
+    const taxable = Number(total.dataset.taxbase || 0) + on.filter(b => b.dataset.taxable === '1').reduce((n, b) => n + Number(b.dataset.amount), 0);
+    const tax = Math.round(taxable * Number(total.dataset.rate || 0) / 10000);
+    const subEl = document.getElementById('hub-sub'), taxEl = document.getElementById('hub-tax');
+    if (subEl) subEl.textContent = fmt(sub);
+    if (taxEl) taxEl.textContent = fmt(tax);
+    total.textContent = fmt(sub + tax);
     for (const b of boxes) b.closest('tr')?.classList.toggle('off', !b.checked);
   };
   boxes.forEach(b => b.addEventListener('change', update)); update();

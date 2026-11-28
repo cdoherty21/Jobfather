@@ -864,3 +864,7 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .late{color:#b42318;font-weight:600}
 .insights .card{margin:0}
 @media (max-width:600px){.page-head .actions .btn.sm{padding:6px 10px}.page-head .actions{gap:6px}}
+.doc-kv{width:100%;border-collapse:collapse;margin:18px 0}.doc-kv th{text-align:left;font-weight:500;color:#475467;padding:10px 0;border-bottom:1px solid #eaecf0}.doc-kv td{text-align:right;padding:10px 0;border-bottom:1px solid #eaecf0;font-variant-numeric:tabular-nums;font-weight:600}
+.doc-party{margin:24px 0 0;line-height:1.5}
+.qr-big{width:260px;height:260px;image-rendering:pixelated;display:block;margin:12px auto;border:1px solid var(--border);border-radius:12px;padding:8px;background:#fff}
+.pay-list li{display:flex;align-items:center;gap:8px}

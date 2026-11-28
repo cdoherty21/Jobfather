@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {taxSettings,saveTaxSettings,setAutopay,chargeSavedCard,refundPayment,reconcile,receiptDocument} from './payments.js';
 import {businessInsights} from './business.js';
 import {getFeatures,saveFeatures,moduleBlocked,disabledModules} from './features.js';
 import {runScheduled,logError,usage,listErrors,clearErrors,retention,saveRetention} from './ops.js';
@@ -124,6 +125,8 @@ async function route(request,env,ctx){
   try{await googleCallback(env,origin,url,user);await googleSync(env,origin).catch(()=>{});return redirect('/#/settings/integrations?google=connected');}
   catch(e){return redirect('/#/settings/integrations?google_error='+encodeURIComponent(e.message));}
  }
+ m=/^\/print\/receipt\/([^/]+)$/.exec(path);
+ if(m&&method==='GET')return receiptDocument(env,decodeURIComponent(m[1]));
  m=/^\/print\/(quote|invoice)\/([^/]+)$/.exec(path);
  if(m&&method==='GET'){const id=decodeURIComponent(m[2]);return m[1]==='quote'?quoteDocument(env,id):invoiceDocument(env,id);}
  if(!path.startsWith('/api/')){if(!['GET','HEAD'].includes(method))return json({error:'Method not allowed'},405);return asset(request,env);}
@@ -137,7 +140,7 @@ async function route(request,env,ctx){
  m=/^\/api\/users\/([0-9a-f-]{36})\/mfa-reset$/.exec(path);
  if(m&&method==='POST'){await mfaDisable(env,user,{targetUserId:m[1]});return json({ok:true});}
  if(path==='/api/admin/export'&&method==='GET')return exportData(env,user);
- if(path==='/api/auth/me'&&method==='GET'){const co=await getCompany(env);return json({...user,featuresOff:await disabledModules(env),companyName:co.name});}
+ if(path==='/api/auth/me'&&method==='GET'){const co=await getCompany(env);return json({...user,featuresOff:await disabledModules(env),companyName:co.name,taxOn:levelOf(user)!=='crew'&&(await taxSettings(env)).enabled});}
  if(path==='/api/account'&&method==='PATCH'){await updateAccount(request,env,user);return json({ok:true});}
  if(path==='/api/account/password'&&method==='POST'){await changePassword(request,env,user);return json({ok:true});}
  if(path==='/api/users'&&method==='GET')return json(await listUsers(env,user));
@@ -275,6 +278,16 @@ async function route(request,env,ctx){
  if(path==='/api/features'&&method==='POST')return json(await saveFeatures(env,user,await request.json()));
  if(path==='/api/brand/logo'&&method==='POST')return json(await setLogo(env,user,await request.json()));
  if(path==='/api/business/insights'&&method==='GET')return json(await businessInsights(env,user,{tz:url.searchParams.get('tz')||'America/New_York'}));
+ // Sales tax, autopay, refunds, reconciliation
+ if(path==='/api/billing/tax'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await taxSettings(env));}
+ if(path==='/api/billing/tax'&&method==='POST')return json(await saveTaxSettings(env,user,await request.json()));
+ if(path==='/api/billing/reconcile'&&method==='GET')return json(await reconcile(env,user));
+ m=/^\/api\/payments\/([^/]+)\/refund$/.exec(path);
+ if(m&&method==='POST')return json(await refundPayment(env,user,decodeURIComponent(m[1]),await request.json()));
+ m=/^\/api\/invoices\/([^/]+)\/charge-card$/.exec(path);
+ if(m&&method==='POST'){const r=await chargeSavedCard(env,user,decodeURIComponent(m[1]));const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+ m=/^\/api\/customers\/([^/]+)\/autopay$/.exec(path);
+ if(m&&method==='POST')return json(await setAutopay(env,user,decodeURIComponent(m[1]),await request.json()));
  // Usage, health and data retention
  if(path==='/api/ops/usage'&&method==='GET')return json(await usage(env,user));
  if(path==='/api/ops/errors'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json(await listErrors(env));}

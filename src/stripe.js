@@ -6,7 +6,7 @@ import {notify} from './notify.js';
 import {getCompany,brandLogo,brandStyle} from './documents.js';
 
 const API='https://api.stripe.com/v1/';
-const WEBHOOK_EVENTS=['checkout.session.completed','checkout.session.async_payment_succeeded','charge.refunded'];
+const WEBHOOK_EVENTS=['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','charge.refunded','payment_intent.succeeded','payment_intent.payment_failed'];
 // Customer-facing base URL (e.g. https://pay.garbagegladiators.com). Falls back to the app's own address.
 export function customerOrigin(env){try{return env.CUSTOMER_URL?new URL(env.CUSTOMER_URL).origin:null;}catch{return null;}}
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
@@ -22,7 +22,13 @@ function form(obj,prefix='',out=new URLSearchParams()){
  }
  return out;
 }
-async function stripe(secretKey,method,path,body){
+// Like stripe() but returns Stripe's error body too (a declined card comes back as an error with the payment intent).
+export async function stripeRaw(secretKey,method,path,body){
+ const res=await fetch(API+path,{method,headers:{Authorization:'Bearer '+secretKey,'Content-Type':'application/x-www-form-urlencoded','Stripe-Version':'2024-06-20'},body:body?form(body).toString():undefined});
+ return {ok:res.ok,status:res.status,data:await res.json().catch(()=>({}))};
+}
+export async function stripeSecret(env){return getSecret(env,KEY).catch(()=>null);}
+export async function stripe(secretKey,method,path,body){
  const res=await fetch(API+path,{method,headers:{Authorization:'Bearer '+secretKey,'Content-Type':'application/x-www-form-urlencoded','Stripe-Version':'2024-06-20'},body:body?form(body).toString():undefined});
  const data=await res.json().catch(()=>({}));
  if(!res.ok)throw httpError(res.status===401?400:502,'Stripe: '+(data.error?.message||'request failed ('+res.status+')'));
@@ -44,7 +50,7 @@ export async function connectStripe(env,origin,user,secretKey){
  for(const w of existing.data||[])if(w.url===url||['jobfather','gg-billing'].includes(w.metadata?.app))await stripe(secretKey,'DELETE','webhook_endpoints/'+w.id).catch(()=>{});
  const hook=await stripe(secretKey,'POST','webhook_endpoints',{url,enabled_events:WEBHOOK_EVENTS,description:'Invoice payments',metadata:{app:'gg-billing'}});
  const name=account.settings?.dashboard?.display_name||account.business_profile?.name||account.email||account.id;
- await setSecret(env,KEY,{secretKey,webhookSecret:hook.secret,webhookId:hook.id,webhookVersion:2,mode:secretKey.includes('_live_')?'live':'test',accountName:name,connectedAt:new Date().toISOString()});
+ await setSecret(env,KEY,{secretKey,webhookSecret:hook.secret,webhookId:hook.id,webhookVersion:3,mode:secretKey.includes('_live_')?'live':'test',accountName:name,connectedAt:new Date().toISOString()});
  await audit(env.DB,user.id,'integration.stripe.connected',name);
  return stripeStatus(env);
 }
@@ -129,14 +135,18 @@ export async function payCheckout(env,token,origin){
 
 export async function stripeConnected(env){return !!(await getSecret(env,KEY).catch(()=>null));}
 // Hosted Checkout for a one-off amount (used for quote deposits). Confirmed only by the signed webhook.
-export async function createCheckout(env,{amount,name,metadata,successUrl,cancelUrl,email}){
+// saveCard: the client agreed to keep the card on file for automatic payments. Stripe stores the card; we keep only
+// Stripe's customer and payment-method ids plus brand/last 4.
+export async function createCheckout(env,{amount,name,metadata,successUrl,cancelUrl,email,saveCard=false,stripeCustomerId=null}){
  const s=await getSecret(env,KEY);
  if(!s)throw httpError(400,'Online payment isn’t available yet');
- const meta={...metadata,app:'gg-billing'};
+ const meta={...metadata,app:'gg-billing',...(saveCard?{autopay:'1'}:{})};
+ const validEmail=email&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)?email:null;
  const session=await stripe(s.secretKey,'POST','checkout/sessions',{
-  mode:'payment',success_url:successUrl,cancel_url:cancelUrl,customer_email:email&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)?email:null,
+  mode:'payment',success_url:successUrl,cancel_url:cancelUrl,
+  ...(stripeCustomerId?{customer:stripeCustomerId}:{customer_email:validEmail,...(saveCard?{customer_creation:'always'}:{})}),
   line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:amount,product_data:{name:String(name).slice(0,250)}}}],
-  metadata:meta,payment_intent_data:{metadata:meta}});
+  metadata:meta,payment_intent_data:{metadata:meta,...(saveCard?{setup_future_usage:'off_session'}:{})}});
  return session.url;
 }
 // Records an online deposit exactly once. If the job is already invoiced, it's applied to that invoice now;
@@ -196,6 +206,18 @@ export async function stripeWebhook(request,env){
    }
   }
  }
+ // Card saved for automatic payments (the client ticked the authorization box at checkout).
+ if(event.type==='checkout.session.completed'&&obj.metadata?.autopay==='1'&&obj.metadata?.invoice_id){
+  const {saveAutopayCard}=await import('./payments.js');await saveAutopayCard(env,obj).catch(e=>console.error('autopay save',e));
+ }
+ // Automatic (off-session) charges are confirmed here; checkout payments were recorded above.
+ if(event.type==='payment_intent.succeeded'&&obj.metadata?.kind==='autopay'&&obj.metadata?.invoice_id&&Number.isSafeInteger(obj.amount_received)){
+  if(await recordStripePayment(env.DB,obj.metadata.invoice_id,obj.amount_received,obj.id))await notify(env,{kind:'payment',title:'Automatic payment of '+money(obj.amount_received)+' received',link:'#/invoices/'+encodeURIComponent(obj.metadata.invoice_id),dedupeKey:'pay:'+obj.id});
+ }
+ if(event.type==='payment_intent.payment_failed'||event.type==='checkout.session.async_payment_failed'){
+  const invoiceId=obj.metadata?.invoice_id;
+  if(invoiceId){const {recordPaymentFailure}=await import('./payments.js');await recordPaymentFailure(env,{invoiceId,amount:obj.amount||obj.amount_total||null,reason:obj.last_payment_error?.message||'The payment didn’t go through',externalId:event.id||obj.id});}
+ }
  // Refunds made in Stripe are recorded against the payment (the invoice itself isn't reopened).
  if(event.type==='charge.refunded'&&obj.payment_intent&&Number.isSafeInteger(obj.amount_refunded)){
   const p=await env.DB.prepare('SELECT id,invoice_id,amount_cents,tip_cents FROM payments WHERE external_id=?').bind(obj.payment_intent).first();
@@ -211,7 +233,7 @@ export async function stripeWebhook(request,env){
 // One-time upgrade for connections made before refunds were tracked: add the refund event to our webhook.
 export async function stripeMaintenance(env){
  const s=await getSecret(env,KEY).catch(()=>null);
- if(!s?.webhookId||s.webhookVersion>=2)return;
+ if(!s?.webhookId||s.webhookVersion>=3)return;
  await stripe(s.secretKey,'POST','webhook_endpoints/'+s.webhookId,{enabled_events:WEBHOOK_EVENTS});
- await setSecret(env,KEY,{...s,webhookVersion:2});
+ await setSecret(env,KEY,{...s,webhookVersion:3});
 }

@@ -1,4 +1,12 @@
 // Development workflow actions. No external payments or accounting calls.
+// Sales tax rate (basis points) for a client: 0 when tax is off in settings or the client is tax-exempt.
+export async function taxFor(db,customerId){
+ const row=await db.prepare("SELECT value FROM settings WHERE key='tax'").first();
+ let t=null;try{t=row?JSON.parse(row.value):null;}catch{}
+ if(!t?.enabled||!(t.rateBps>0))return 0;
+ const c=customerId?await db.prepare('SELECT tax_exempt FROM customers WHERE id=?').bind(customerId).first():null;
+ return c?.tax_exempt?0:t.rateBps;
+}
 export async function workflow(db,action,input){
  if(!input||typeof input!=='object'||Array.isArray(input))return {status:400,body:{error:'Invalid input'}};
  const sourceId=input.id;
@@ -14,26 +22,58 @@ export async function workflow(db,action,input){
  }
  if(action==='job-to-invoice'){
  const id='job-invoice:'+sourceId;
- // Jobs without a quote get a $0 draft to add line items to; quoted jobs start from the approved quote total.
- const result=await db.prepare("INSERT INTO invoices(id,job_id,total_cents,status) SELECT ?,j.id,coalesce(q.total_cents,0),'draft' FROM jobs j LEFT JOIN quotes q ON q.id=j.quote_id AND q.customer_id=j.customer_id WHERE j.id=? AND j.status='completed' AND (j.quote_id IS NULL OR q.status='approved') AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id=j.id)").bind(id,sourceId).run();
+ const j=await db.prepare("SELECT j.id,j.status,j.customer_id,j.quote_id,q.status qstatus,q.total_cents,q.subtotal_cents,q.tax_cents,q.tax_rate_bps FROM jobs j LEFT JOIN quotes q ON q.id=j.quote_id AND q.customer_id=j.customer_id WHERE j.id=?").bind(sourceId).first();
+ if(!j||j.status!=='completed'||(j.quote_id&&j.qstatus!=='approved'))return {status:409,body:{error:'Job must be completed, its quote (if any) approved, and not already invoiced'}};
+ // Progress invoices already billed part of the job; the final invoice subtracts them.
+ const prog=await db.prepare("SELECT count(*) n,coalesce(sum(coalesce(subtotal_cents,total_cents-tax_cents)),0) sub,coalesce(sum(tax_cents),0) tax,coalesce(sum(total_cents),0) total FROM invoices WHERE job_id=? AND kind='progress' AND status<>'void'").bind(sourceId).first();
+ let total,sub,tax,rate;
+ if(j.quote_id){sub=j.subtotal_cents??(j.total_cents-j.tax_cents);tax=j.tax_cents;rate=j.tax_rate_bps;total=j.total_cents-prog.total;}
+ else{const t=await taxFor(db,j.customer_id);sub=0;tax=0;rate=t;total=0;}
+ if(total<0)total=0;
+ const result=await db.prepare("INSERT INTO invoices(id,job_id,total_cents,subtotal_cents,tax_cents,tax_rate_bps,kind,credit_cents,credit_tax_cents,status) SELECT ?,?,?,?,?,?,?,?,?,'draft' WHERE NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id=? AND i.kind<>'progress' AND i.status<>'void')")
+  .bind(id,sourceId,total,sub,prog.n?tax-Math.min(prog.tax,tax):tax,rate,prog.n?'final':'standard',prog.n?prog.sub:0,prog.n?Math.min(prog.tax,tax):0,sourceId).run().catch(e=>{if(/UNIQUE/.test(e.message))return {meta:{changes:0}};throw e;});
  if(!result.meta.changes)return {status:409,body:{error:'Job must be completed, its quote (if any) approved, and not already invoiced'}};
  return {status:201,body:{id}};
  }
+ if(action==='progress-invoice'){
+ // Bill part of an approved job before it's finished: a percentage of the quote, or an amount.
+ const j=await db.prepare("SELECT j.id,j.status,q.id qid,q.number,q.status qstatus,q.total_cents,q.subtotal_cents,q.tax_cents,q.tax_rate_bps FROM jobs j JOIN quotes q ON q.id=j.quote_id WHERE j.id=?").bind(sourceId).first();
+ if(!j||j.qstatus!=='approved'||['completed','cancelled'].includes(j.status))return {status:409,body:{error:'Progress billing needs an approved quote and a job that isn’t finished yet'}};
+ if(await db.prepare("SELECT 1 FROM invoices WHERE job_id=? AND kind<>'progress' AND status<>'void'").bind(sourceId).first())return {status:409,body:{error:'This job already has its final invoice'}};
+ const billed=(await db.prepare("SELECT coalesce(sum(total_cents),0) n FROM invoices WHERE job_id=? AND kind='progress' AND status<>'void'").bind(sourceId).first()).n;
+ let bps=Number(input.percent_bps),amount=Number(input.amount_cents);
+ if(Number.isInteger(amount)&&amount>0)bps=Math.round(amount/j.total_cents*10000);
+ if(!Number.isInteger(bps)||bps<=0||bps>=10000)return {status:400,body:{error:'Enter a percentage between 1 and 99, or an amount less than the quote'}};
+ const sub0=j.subtotal_cents??(j.total_cents-j.tax_cents);
+ const sub=Number.isInteger(amount)&&amount>0?Math.round(amount*sub0/j.total_cents):Math.round(sub0*bps/10000);
+ const tax=Number.isInteger(amount)&&amount>0?amount-sub:Math.round(j.tax_cents*bps/10000);
+ if(billed+sub+tax>=j.total_cents)return {status:400,body:{error:'That would bill the whole job. Use the final invoice instead.'}};
+ const id='progress:'+crypto.randomUUID();
+ await db.batch([
+  db.prepare("INSERT INTO invoices(id,job_id,total_cents,subtotal_cents,tax_cents,tax_rate_bps,kind,status) VALUES (?,?,?,?,?,?,'progress','draft')").bind(id,sourceId,sub+tax,sub,tax,j.tax_rate_bps),
+  db.prepare("INSERT INTO invoice_line_items(id,invoice_id,description,quantity,unit_price_cents,position,taxable) VALUES (?,?,?,1,?,0,?)").bind(id+':1',id,'Progress billing: '+Math.round(bps/100)+'% of quote #'+(j.number??String(j.qid).slice(0,6).toUpperCase()),sub,j.tax_cents>0?1:0),
+ ]);
+ return {status:201,body:{id,total_cents:sub+tax}};
+ }
  if(action==='quote-recalculate'){
- // Sums required items plus selected optional items; only draft quotes with at least one line item.
- const sum="(SELECT coalesce(sum(CAST(round(li.quantity*li.unit_price_cents) AS INTEGER)),0) FROM quote_line_items li WHERE li.quote_id=quotes.id AND (li.optional=0 OR li.selected=1))";
- const result=await db.prepare("UPDATE quotes SET total_cents="+sum+" WHERE id=? AND status='draft' AND EXISTS (SELECT 1 FROM quote_line_items li WHERE li.quote_id=quotes.id)").bind(sourceId).run();
- if(!result.meta.changes)return {status:409,body:{error:'Quote must be a draft with at least one line item'}};
- const row=await db.prepare('SELECT total_cents FROM quotes WHERE id=?').bind(sourceId).first();
- return {status:200,body:{id:sourceId,total_cents:row?.total_cents??null}};
+ // Sums required items plus selected optional items, adds sales tax on taxable items, and works out a
+ // percentage deposit. Only draft quotes with at least one line item.
+ const q=await db.prepare("SELECT id,customer_id,deposit_pct_bps FROM quotes WHERE id=? AND status='draft' AND EXISTS (SELECT 1 FROM quote_line_items li WHERE li.quote_id=quotes.id)").bind(sourceId).first();
+ if(!q)return {status:409,body:{error:'Quote must be a draft with at least one line item'}};
+ const t=await db.prepare("SELECT coalesce(sum(CAST(round(quantity*unit_price_cents) AS INTEGER)),0) sub,coalesce(sum(CASE WHEN taxable=1 THEN CAST(round(quantity*unit_price_cents) AS INTEGER) ELSE 0 END),0) taxable FROM quote_line_items WHERE quote_id=? AND (optional=0 OR selected=1)").bind(sourceId).first();
+ const rate=await taxFor(db,q.customer_id),tax=Math.round(t.taxable*rate/10000),total=t.sub+tax;
+ const dep=q.deposit_pct_bps>0?Math.round(total*q.deposit_pct_bps/10000):null;
+ await db.prepare("UPDATE quotes SET subtotal_cents=?,tax_rate_bps=?,tax_cents=?,total_cents=?,deposit_cents=coalesce(?,deposit_cents) WHERE id=? AND status='draft'").bind(t.sub,rate,tax,total,dep,sourceId).run();
+ return {status:200,body:{id:sourceId,total_cents:total,subtotal_cents:t.sub,tax_cents:tax,deposit_cents:dep}};
  }
  if(action==='invoice-recalculate'){
- // Draft invoices only: total = sum of line items.
- const sum="(SELECT coalesce(sum(CAST(round(li.quantity*li.unit_price_cents) AS INTEGER)),0) FROM invoice_line_items li WHERE li.invoice_id=invoices.id)";
- const result=await db.prepare("UPDATE invoices SET total_cents="+sum+" WHERE id=? AND status='draft'").bind(sourceId).run();
- if(!result.meta.changes)return {status:409,body:{error:'Only draft invoices can be changed'}};
- const row=await db.prepare('SELECT total_cents FROM invoices WHERE id=?').bind(sourceId).first();
- return {status:200,body:{id:sourceId,total_cents:row?.total_cents??null}};
+ // Draft invoices only: subtotal of lines, less anything billed on progress invoices, plus sales tax.
+ const inv=await db.prepare("SELECT i.id,i.credit_cents,i.credit_tax_cents,j.customer_id FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE i.id=? AND i.status='draft'").bind(sourceId).first();
+ if(!inv)return {status:409,body:{error:'Only draft invoices can be changed'}};
+ const t=await db.prepare("SELECT coalesce(sum(CAST(round(quantity*unit_price_cents) AS INTEGER)),0) sub,coalesce(sum(CASE WHEN taxable=1 THEN CAST(round(quantity*unit_price_cents) AS INTEGER) ELSE 0 END),0) taxable FROM invoice_line_items WHERE invoice_id=?").bind(sourceId).first();
+ const rate=await taxFor(db,inv.customer_id),tax=Math.max(0,Math.round(t.taxable*rate/10000)-inv.credit_tax_cents),total=Math.max(0,t.sub-inv.credit_cents+tax);
+ await db.prepare("UPDATE invoices SET subtotal_cents=?,tax_rate_bps=?,tax_cents=?,total_cents=? WHERE id=? AND status='draft'").bind(t.sub,rate,tax,total,sourceId).run();
+ return {status:200,body:{id:sourceId,total_cents:total,subtotal_cents:t.sub,tax_cents:tax}};
  }
  if(action==='record-payment'){
  // Manual (cash/check/other) payments only. Stripe payments must come from verified webhooks.

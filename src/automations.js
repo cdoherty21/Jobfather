@@ -36,6 +36,7 @@ export const TRIGGERS={
  'invoice.due':{label:'Invoice due today',entity:'invoice'},
  'invoice.overdue':{label:'Invoice overdue',entity:'invoice'},
  'payment.created':{label:'Payment received',entity:'payment'},
+ 'payment.failed':{label:'Payment failed (card declined)',entity:'invoice'},
  'customer.inactive':{label:'Client inactive for a year',entity:'customer'},
  'timesheet.submitted':{label:'Employee clocked out (timesheet entry)',entity:'time'},
  'integration.sync_failed':{label:'QuickBooks or Google sync failed',entity:'integration'},
@@ -58,7 +59,7 @@ export const ACTIONS={
  update_status:'Update a status',assign_employee:'Assign an employee to the job',request_review:'Ask the client for a review (text)',
  sync_quickbooks:'Sync QuickBooks now',escalate:'Escalate to the owner',
 };
-const REPEATABLE=new Set(['job.rescheduled','invoice.sent','quote.sent','employee.assigned','integration.sync_failed']);
+const REPEATABLE=new Set(['payment.failed','job.rescheduled','invoice.sent','quote.sent','employee.assigned','integration.sync_failed']);
 
 // ---------- Context: everything a rule can test or put in a message ----------
 async function customerCtx(env,id){
@@ -174,6 +175,9 @@ export const DEFAULTS=[
   {type:'send_email',when:[{field:'has_email',op:'is_true'}],params:{subject:'Payment received — thank you!',body:'Hi {{first_name}},\n\nWe received your payment of {{payment_amount}} for invoice #{{invoice_number}}. Thank you for choosing {{company}}!'}},
   {type:'sync_quickbooks',params:{}},
   {type:'request_review',when:[{field:'paid_in_full',op:'is_true'}],params:{body:'Thanks again for choosing {{company}}, {{first_name}}! If we did a great job, would you leave us a quick review? {{review_link}}'}}]},
+ {key:'K',name:'K · Payment failed',description:'A card payment didn’t go through → tell the owner and ask the client to try again.',trigger:'payment.failed',actions:[
+  {type:'notify',params:{title:'Payment failed for {{customer_name}} · invoice #{{invoice_number}}'}},
+  {type:'send_email',when:[{field:'has_email',op:'is_true'}],params:{subject:'Your payment for invoice #{{invoice_number}} didn’t go through',body:'Hi {{first_name}},\n\nYour payment for invoice #{{invoice_number}} ({{invoice_balance}}) didn’t go through. You can try again or use a different card here: {{invoice_link}}\n\nThank you,\n{{company}}'}}]},
  {key:'G1',name:'G · Overdue invoice reminder',description:'Invoice overdue → remind the client.',trigger:'invoice.overdue',business_hours:1,actions:[
   {type:'send_email',when:[{field:'has_email',op:'is_true'}],params:{subject:'Invoice #{{invoice_number}} is past due',body:'Hi {{first_name}},\n\nA friendly reminder that invoice #{{invoice_number}} ({{invoice_balance}}) was due {{due_date}}. You can pay online here: {{invoice_link}}\n\nThank you!\n{{company}} {{company_phone}}'}}]},
  {key:'G2',name:'G · Overdue escalation',description:'Still unpaid 7 days after it went overdue → escalate to the owner.',trigger:'invoice.overdue',delay_minutes:7*DAY,conditions:[{field:'balance_cents',op:'gt',value:'0'},{field:'status',op:'not_equals',value:'void'}],actions:[

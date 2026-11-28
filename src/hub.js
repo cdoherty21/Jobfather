@@ -88,6 +88,8 @@ export async function reviseQuote(env,user,quoteId){
 // Staff: send (or re-send) a quote. Creates a secure client link and delivers it by text and/or email.
 // Channels that aren't set up are reported, never faked. With no channel, the link is returned to share manually.
 export async function sendQuote(env,user,origin,quoteId,{sms=false,email=false,message}={}){
+ // Drafts are recalculated first so sales tax and percentage deposits are current.
+ {const {workflow}=await import('./workflows.js');await workflow(env.DB,'quote-recalculate',{id:quoteId}).catch(()=>{});}
  const q=await env.DB.prepare('SELECT q.*,c.name,c.email,c.phone,c.phone_e164 FROM quotes q JOIN customers c ON c.id=q.customer_id WHERE q.id=?').bind(quoteId).first();
  if(!q)throw httpError(404,'Quote not found');
  if(!['draft','sent'].includes(q.status))throw httpError(409,'Only draft or sent quotes can be sent. Revise it first.');
@@ -173,6 +175,8 @@ export async function hubRequest(request,env,url){
   if(!action&&method==='GET')return invoicePage(env,link,token,inv,url);
   if(action==='pay'&&method==='POST')return invoiceCheckout(env,link,token,inv,form,url);
  }
+ // Printable receipt for one of this client's payments.
+ if(section==='receipts'&&id&&method==='GET'){const {receiptDocument}=await import('./payments.js');return receiptDocument(env,id,{forCustomerId:link.customer_id});}
  if(section==='request'&&method==='POST')return newRequest(env,link,token,form,url);
  return invalid(env);
 }
@@ -217,15 +221,15 @@ async function quotePage(env,link,token,q,url){
   :url.searchParams.get('done')==='declined'?notice('ok','Thanks for letting us know.')
   :url.searchParams.get('error')?notice('warn',url.searchParams.get('error').slice(0,200)):'';
  const row=(i,check)=>`<tr${i.optional?' class="hub-opt"':''}><td>${check}<span>${e(i.description)}</span>${i.optional?'<small class="tag">Optional</small>':''}</td><td class="num">${e(String(i.quantity))}</td><td class="num">${money(i.unit_price_cents)}</td><td class="num" data-line="${lineTotal(i)}">${money(lineTotal(i))}</td></tr>`;
- const checkbox=i=>isOpen?`<input type="checkbox" name="item" value="${e(i.id)}" form="approve-form" data-amount="${lineTotal(i)}"${i.selected?' checked':''} aria-label="Include ${e(i.description)}"> `:'';
+ const checkbox=i=>isOpen?`<input type="checkbox" name="item" value="${e(i.id)}" form="approve-form" data-amount="${lineTotal(i)}" data-taxable="${i.taxable?1:0}"${i.selected?' checked':''} aria-label="Include ${e(i.description)}"> `:'';
  const rows=items.length?required.map(i=>row(i,'')).join('')+optional.filter(i=>isOpen||i.selected).map(i=>row(i,checkbox(i))).join('')
   :`<tr><td>${e(co.defaultServiceName||"Services")}</td><td class="num">1</td><td class="num">${money(q.total_cents)}</td><td class="num">${money(q.total_cents)}</td></tr>`;
- const base=required.reduce((n,i)=>n+lineTotal(i),0);
+ const base=required.reduce((n,i)=>n+lineTotal(i),0),taxBase=required.filter(i=>i.taxable).reduce((n,i)=>n+lineTotal(i),0);
  const status=expired(q)?statusLabel.expired:statusLabel[q.status]||[q.status,'gray'];
  let body=`${flash}<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><div class="hub-title"><div><h1>Quote #${e(num(q))}</h1><p class="muted">${e(fmtDate(q.sent_at||q.created_at))}${q.address?' · '+e(q.address):''}</p></div>${pill(status)}</div>`;
  if(q.message)body+=`<p class="hub-message">${e(q.message)}</p>`;
  body+=`<div class="table-wrap"><table class="hub-table"><thead><tr><th>Service</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`;
- body+=`<dl class="pay-lines"><div class="grand"><dt>Total</dt><dd class="mono" id="hub-total" data-base="${items.length?base:q.total_cents}">${money(q.total_cents)}</dd></div>${q.deposit_cents?`<div><dt>Deposit due on approval</dt><dd class="mono">${money(q.deposit_cents)}</dd></div>`:''}${activity.depositPaidCents?`<div><dt>Deposit paid</dt><dd class="mono">${money(activity.depositPaidCents)}</dd></div>`:''}</dl>`;
+ body+=`<dl class="pay-lines">${q.tax_cents?`<div><dt>Subtotal</dt><dd class="mono" id="hub-sub">${money(q.total_cents-q.tax_cents)}</dd></div><div><dt>Sales tax</dt><dd class="mono" id="hub-tax">${money(q.tax_cents)}</dd></div>`:''}<div class="grand"><dt>Total</dt><dd class="mono" id="hub-total" data-base="${items.length?base:q.total_cents-q.tax_cents}" data-taxbase="${items.length?taxBase:q.total_cents-q.tax_cents}" data-rate="${q.tax_rate_bps||0}">${money(q.total_cents)}</dd></div>${q.deposit_cents?`<div><dt>Deposit due on approval</dt><dd class="mono">${money(q.deposit_cents)}</dd></div>`:''}${activity.depositPaidCents?`<div><dt>Deposit paid</dt><dd class="mono">${money(activity.depositPaidCents)}</dd></div>`:''}</dl>`;
  if(isOpen&&optional.length)body+=`<p class="muted small">Tick any optional add-ons you’d like included. The total updates as you choose.</p>`;
  if(q.valid_until&&q.status==='sent')body+=`<p class="muted small">${expired(q)?'This quote expired on ':'Valid until '}${e(fmtDate(q.valid_until))}.</p>`;
  body+=`</section>`;
@@ -257,14 +261,19 @@ async function approveQuote(env,request,link,token,q,form,url){
  const items=await quoteItems(env,q.id);
  const chosen=new Set(form.getAll('item').map(String));
  const final=items.map(i=>({...i,selected:i.optional?(chosen.has(i.id)?1:0):1}));
- const total=items.length?final.filter(i=>!i.optional||i.selected).reduce((n,i)=>n+lineTotal(i),0):q.total_cents;
+ // Subtotal of what the client chose, plus sales tax at the rate set when the quote was sent.
+ const kept=final.filter(i=>!i.optional||i.selected);
+ const sub=items.length?kept.reduce((n,i)=>n+lineTotal(i),0):q.total_cents-(q.tax_cents||0);
+ const tax=items.length?Math.round(kept.filter(i=>i.taxable).reduce((n,i)=>n+lineTotal(i),0)*(q.tax_rate_bps||0)/10000):(q.tax_cents||0);
+ const total=sub+tax;
  if(total<=0)return back({error:'Please include at least one service.'});
+ const deposit=q.deposit_pct_bps>0?Math.round(total*q.deposit_pct_bps/10000):Math.min(q.deposit_cents,total);
  const co=await getCompany(env);
- const snapshot={quote:q.id,version:q.version,total_cents:total,deposit_cents:Math.min(q.deposit_cents,total),items:final.filter(i=>!i.optional||i.selected).map(i=>({description:i.description,quantity:i.quantity,unit_price_cents:i.unit_price_cents,optional:i.optional})),terms:co.quoteTerms||''};
+ const snapshot={quote:q.id,version:q.version,total_cents:total,subtotal_cents:sub,tax_cents:tax,deposit_cents:deposit,items:final.filter(i=>!i.optional||i.selected).map(i=>({description:i.description,quantity:i.quantity,unit_price_cents:i.unit_price_cents,optional:i.optional})),terms:co.quoteTerms||''};
  const hash=await sha256(JSON.stringify(snapshot));
  const db=env.DB;
  const stmts=final.filter(i=>i.optional).map(i=>db.prepare("UPDATE quote_line_items SET selected=? WHERE id=? AND EXISTS (SELECT 1 FROM quotes WHERE id=? AND status='sent')").bind(i.selected,i.id,q.id));
- stmts.push(db.prepare("UPDATE quotes SET status='approved',total_cents=?,responded_at=datetime('now'),changes_requested=0 WHERE id=? AND status='sent' AND version=?").bind(total,q.id,q.version));
+ stmts.push(db.prepare("UPDATE quotes SET status='approved',total_cents=?,subtotal_cents=?,tax_cents=?,deposit_cents=?,responded_at=datetime('now'),changes_requested=0 WHERE id=? AND status='sent' AND version=?").bind(total,sub,tax,deposit,q.id,q.version));
  const res=await db.batch(stmts);
  if(!res[res.length-1].meta.changes)return back({error:'This quote was just updated. Please review it again.'});
  await db.prepare('INSERT INTO quote_signatures(id,quote_id,version,signer_name,ip,user_agent,terms,total_cents,deposit_cents,items,document_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
@@ -330,7 +339,8 @@ async function invoicePage(env,link,token,inv,url){
   if(r.meta.changes)await notify(env,{kind:'invoice_viewed',title:link.name+' viewed invoice #'+num(inv),link:'#/invoices/'+enc(inv.id),dedupeKey:'inv-viewed:'+inv.id});
  }
  const items=(await env.DB.prepare('SELECT * FROM invoice_line_items WHERE invoice_id=? ORDER BY position,created_at,id').bind(inv.id).all()).results;
- const pays=(await env.DB.prepare('SELECT amount_cents,tip_cents,provider,created_at FROM payments WHERE invoice_id=? ORDER BY created_at').bind(inv.id).all()).results;
+ const pays=(await env.DB.prepare('SELECT id,amount_cents,tip_cents,refunded_cents,provider,created_at FROM payments WHERE invoice_id=? ORDER BY created_at').bind(inv.id).all()).results;
+ const cust=await env.DB.prepare('SELECT autopay,autopay_card FROM customers WHERE id=?').bind(link.customer_id).first();
  const balance=Math.max(0,inv.total_cents-inv.paid_cents),payable=balance>0&&await stripeConnected(env);
  const overdue=balance>0&&inv.due_date&&inv.due_date<new Date().toISOString().slice(0,10);
  const flash=url.searchParams.get('paid')==='1'?notice('ok','Thank you! Your payment is processing and will show here shortly.'):url.searchParams.get('pay')==='unavailable'?notice('warn','Online payment isn’t available right now. Please contact us to pay.'):'';
@@ -338,13 +348,16 @@ async function invoicePage(env,link,token,inv,url){
  let body=`${flash}<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><div class="hub-title"><div><h1>Invoice #${e(num(inv))}</h1><p class="muted">${e(inv.job_title)}${inv.address?' · '+e(inv.address):''}</p></div>${pill(balance===0?['Paid','green']:overdue?['Overdue','red']:invLabel[inv.status]||[inv.status,'gray'])}</div>`;
  if(inv.message)body+=`<p class="hub-message">${e(inv.message)}</p>`;
  body+=`<div class="table-wrap"><table class="hub-table"><thead><tr><th>Service</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`;
- body+=`<dl class="pay-lines"><div><dt>Total</dt><dd class="mono">${money(inv.total_cents)}</dd></div>${pays.map(p=>`<div><dt>Paid ${e(fmtDate(p.created_at))}</dt><dd class="mono">−${money(p.amount_cents)}</dd></div>`).join('')}<div class="grand"><dt>Balance due</dt><dd class="mono">${money(balance)}</dd></div></dl>`;
+ const sub=inv.total_cents-(inv.tax_cents||0)+(inv.credit_cents||0);
+ const extra=(inv.tax_cents||inv.credit_cents)?`<div><dt>Subtotal</dt><dd class="mono">${money(sub)}</dd></div>${inv.credit_cents?`<div><dt>Less progress billed</dt><dd class="mono">−${money(inv.credit_cents)}</dd></div>`:''}${inv.tax_cents?`<div><dt>Sales tax</dt><dd class="mono">${money(inv.tax_cents)}</dd></div>`:''}`:'';
+ body+=`<dl class="pay-lines">${extra}<div><dt>Total</dt><dd class="mono">${money(inv.total_cents)}</dd></div>${pays.map(p=>`<div><dt>Paid ${e(fmtDate(p.created_at))} · <a href="/hub/${e(token)}/receipts/${enc(p.id)}" target="_blank" rel="noopener">Receipt</a></dt><dd class="mono">−${money(p.amount_cents)}</dd></div>`).join('')}<div class="grand"><dt>Balance due</dt><dd class="mono">${money(balance)}</dd></div></dl>`;
  if(inv.due_date&&balance>0)body+=`<p class="muted small">${overdue?'Was due':'Due'} ${e(fmtDate(inv.due_date+' 12:00:00'))}.</p>`;
  body+='</section>';
  if(payable){
   const tips=settings.allowTips?[0,10,15,20].map(p=>{const amt=Math.round(balance*p/100);return `<label class="tip-opt"><input type="radio" name="tip" value="${p}"${p===0?' checked':''}><span>${p?p+'%<small>'+money(amt)+'</small>':'No tip'}</span></label>`;}).join(''):'';
   body+=`<section class="hub-card"><h2>Pay online</h2><form method="post" action="/hub/${e(token)}/invoices/${enc(inv.id)}/pay" class="hub-form" id="pay-form" data-balance="${balance}">
 ${tips?`<label>Add a tip for the crew?</label><div class="tip-row">${tips}<label class="tip-opt"><input type="radio" name="tip" value="custom"><span>Other</span></label></div><input type="number" name="tip_custom" min="0" step="1" inputmode="numeric" placeholder="Tip amount in dollars" class="tip-custom" hidden>`:''}
+${cust?.autopay?`<p class="muted small">Automatic payments are on with ${e(cust.autopay_card||'your saved card')}.</p>`:`<label class="hub-check"><input type="checkbox" name="autopay" value="1"><span>Save this card and let ${e(co.name)} charge it automatically for future invoices when they’re sent. You can ask us to stop at any time.</span></label>`}
 <button class="btn primary pay-btn" type="submit" id="pay-btn">Pay ${money(balance)} by card</button><p class="muted small">Secure payment by Stripe.${tips?' Tips go to the crew.':''}</p></form></section>`;
  }else if(balance>0)body+=`<section class="hub-card"><p class="muted">To pay, please contact us${co.phone?' at '+e(co.phone):''}.</p></section>`;
  return page(co,'Invoice #'+num(inv),body,{token});
@@ -362,7 +375,7 @@ async function invoiceCheckout(env,link,token,inv,form,url){
  }
  try{
   const co=await getCompany(env);
-  const to=await createCheckout(env,{amount:balance+tip,name:co.name+' invoice #'+num(inv)+(tip?' (incl. '+money(tip)+' tip)':''),metadata:{invoice_id:inv.id,tip_cents:String(tip)},successUrl:back+'?paid=1',cancelUrl:back,email:link.email});
+  const to=await createCheckout(env,{amount:balance+tip,name:co.name+' invoice #'+num(inv)+(tip?' (incl. '+money(tip)+' tip)':''),metadata:{invoice_id:inv.id,tip_cents:String(tip)},successUrl:back+'?paid=1',cancelUrl:back,email:link.email,saveCard:form.get('autopay')==='1'});
   return Response.redirect(to,303);
  }catch{return Response.redirect(back+'?pay=unavailable',303);}
 }

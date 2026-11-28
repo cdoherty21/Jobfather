@@ -24,7 +24,7 @@ test('line items recalculate quote total with optional items',async()=>{
  const opt=await call('quote_line_items','POST',{quote_id:quote,description:'Appliance haul',quantity:2,unit_price_cents:7500,optional:true,selected:false});
  assert.equal(opt.status,201);
  let r=await call('workflows/quote-recalculate','POST',{id:quote});
- assert.deepEqual(r,{status:200,body:{id:quote,total_cents:67500}});
+ assert.equal(r.status,200);assert.equal(r.body.total_cents,67500);assert.equal(r.body.subtotal_cents,67500);assert.equal(r.body.tax_cents,0,'no tax unless turned on');
  await call('quote_line_items/'+opt.body.id,'PATCH',{selected:true});
  r=await call('workflows/quote-recalculate','POST',{id:quote});
  assert.equal(r.body.total_cents,82500);

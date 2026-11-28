@@ -10,6 +10,7 @@ const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',paymentTermsDays:'0',defaultServiceName:'Junk removal services',serviceAreas:'',brandColor:'',logoVersion:''};
 const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,paymentTermsDays:3,defaultServiceName:100,serviceAreas:2000,brandColor:7};
 
+const taxLabel=r=>'Sales tax'+(r.tax_rate_bps?' ('+(r.tax_rate_bps/100)+'%)':'');
 export async function getCompany(env){return {...COMPANY_DEFAULTS,...(await getPlain(env,'company')||{})};}
 // Branding shown to customers. Without an uploaded logo the built-in one (/gg-logo.png) is used.
 export const brandLogo=co=>co?.logoVersion?'/brand/logo?v='+encodeURIComponent(co.logoVersion):'/gg-logo.png';
@@ -109,10 +110,10 @@ export async function quoteDocument(env,id){
  const co=await getCompany(env);
  const items=(await env.DB.prepare('SELECT * FROM quote_line_items WHERE quote_id=? ORDER BY position,created_at,id').bind(id).all()).results;
  const included=items.filter(i=>!i.optional||i.selected),addons=items.filter(i=>i.optional&&!i.selected);
- const rows=included.length?included:[{description:co.defaultServiceName||'Services',quantity:1,unit_price_cents:q.total_cents}];
+ const rows=included.length?included:[{description:co.defaultServiceName||'Services',quantity:1,unit_price_cents:q.total_cents-(q.tax_cents||0)}];
  let body=itemsTable(rows);
  if(addons.length)body+=`<h2 class="doc-sub">Optional add-ons (not included in total)</h2>`+itemsTable(addons);
- body+=totals([['Total',money(q.total_cents),'grand']]);
+ body+=totals([...(q.tax_cents?[['Subtotal',money(q.total_cents-q.tax_cents)],[taxLabel(q),money(q.tax_cents)]]:[]),['Total',money(q.total_cents),'grand'],...(q.deposit_cents?[['Deposit due on approval',money(q.deposit_cents)]]:[])]);
  body+=`<section class="doc-sign"><div><span></span>Accepted by</div><div><span></span>Date</div></section>`;
  const created=date(q.created_at),valid=new Date(new Date(/Z$/.test(q.created_at)?q.created_at:q.created_at.replace(' ','T')+'Z').getTime()+30*86400000).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
  return shell('Quote '+num(q)+' — '+q.name,co,'Quote',num(q),[['Date',created],['Valid until',valid]],partyHtml('Prepared for',q,q.address),body,co.quoteTerms);
@@ -124,14 +125,15 @@ export async function invoiceDocument(env,id){
  const co=await getCompany(env);
  // The invoice's own line items; older invoices fall back to the quote's items when they match the total.
  let rows=(await env.DB.prepare('SELECT * FROM invoice_line_items WHERE invoice_id=? ORDER BY position,created_at,id').bind(id).all()).results;
- if(rows.reduce((n,i)=>n+lineTotal(i),0)!==inv.total_cents)rows=[];
+ const invSub=inv.total_cents-(inv.tax_cents||0)+(inv.credit_cents||0);
+ if(rows.reduce((n,i)=>n+lineTotal(i),0)!==invSub)rows=[];
  if(!rows.length&&inv.quote_id){
   const items=(await env.DB.prepare('SELECT * FROM quote_line_items WHERE quote_id=? AND (optional=0 OR selected=1) ORDER BY position,created_at,id').bind(inv.quote_id).all()).results;
-  if(items.length&&items.reduce((n,i)=>n+lineTotal(i),0)===inv.total_cents)rows=items;
+  if(items.length&&items.reduce((n,i)=>n+lineTotal(i),0)===invSub)rows=items;
  }
- if(!rows.length)rows=[{description:inv.job_title,quantity:1,unit_price_cents:inv.total_cents}];
+ if(!rows.length)rows=[{description:inv.job_title,quantity:1,unit_price_cents:invSub}];
  const balance=inv.status==='void'?0:inv.total_cents-inv.paid_cents;
- const body=itemsTable(rows)+totals([['Total',money(inv.total_cents)],...(inv.paid_cents?[['Paid',money(inv.paid_cents)]]:[]),[inv.status==='void'?'Void':'Balance due',money(balance),'grand']]);
+ const body=itemsTable(rows)+totals([...(inv.tax_cents||inv.credit_cents?[['Subtotal',money(inv.total_cents-inv.tax_cents+inv.credit_cents)]]:[]),...(inv.credit_cents?[['Less progress billed','−'+money(inv.credit_cents)]]:[]),...(inv.tax_cents?[[taxLabel(inv),money(inv.tax_cents)]]:[]),['Total',money(inv.total_cents)],...(inv.paid_cents?[['Paid',money(inv.paid_cents)]]:[]),[inv.status==='void'?'Void':'Balance due',money(balance),'grand']]);
  const meta=[['Date',date(inv.created_at)],...(inv.scheduled_start?[['Service date',date(inv.scheduled_start)]]:[]),['Status',inv.status==='paid'?'Paid':inv.status==='void'?'Void':inv.due_date&&inv.due_date>String(inv.created_at).slice(0,10)?'Due '+date(inv.due_date+' 12:00:00'):'Due on receipt']];
  return shell('Invoice '+num(inv)+' — '+inv.name,co,'Invoice',num(inv),meta,partyHtml('Bill to',inv,inv.address),body,co.invoiceTerms);
 }

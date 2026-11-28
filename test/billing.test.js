@@ -114,7 +114,7 @@ test('existing Stripe connections get the refund event added once',async()=>{
  const {stripeMaintenance}=await import('../src/stripe.js');
  await stripeMaintenance(c.env);await stripeMaintenance(c.env);
  assert.equal(calls.length,1);assert.match(calls[0].url,/webhook_endpoints\/we_old$/);
- assert.deepEqual(calls[0].body.getAll('enabled_events[]'),['checkout.session.completed','checkout.session.async_payment_succeeded','charge.refunded']);
+ assert.deepEqual(calls[0].body.getAll('enabled_events[]'),['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','charge.refunded','payment_intent.succeeded','payment_intent.payment_failed']);
 });
 
 test('batch invoicing: completed jobs ready to bill, skips unapproved quotes and $0 sends',async()=>{

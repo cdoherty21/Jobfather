@@ -121,10 +121,10 @@ function toast(msg, error, action) {
 
 /* ---------- Drawer forms ---------- */
 const FIELDS = {
-  customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {row: [{k: 'phone', label: 'Phone', type: 'tel'}, {k: 'email', label: 'Email', type: 'email'}]}, {k: 'address', label: 'Address', type: 'address', createOnly: true, hint: 'Start typing and pick the matching address. Saved as the client’s property.'}, {k: 'job_notes', label: 'Job notes', type: 'textarea', createOnly: true, ph: 'What needs to go? Items, volume, stairs/access, preferred dates…', hint: 'Saved as a new request for this client so it’s ready to quote.'}],
+  customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {row: [{k: 'phone', label: 'Phone', type: 'tel'}, {k: 'email', label: 'Email', type: 'email'}]}, {k: 'address', label: 'Address', type: 'address', createOnly: true, hint: 'Start typing and pick the matching address. Saved as the client’s property.'}, {k: 'job_notes', label: 'Job notes', type: 'textarea', createOnly: true, ph: 'What needs to go? Items, volume, stairs/access, preferred dates…', hint: 'Saved as a new request for this client so it’s ready to quote.'}, {row: [{k: 'tax_exempt', label: 'Tax-exempt client', type: 'bool', when: () => ME?.taxOn}, {k: 'tax_exempt_id', label: 'Exemption certificate #', when: () => ME?.taxOn}]}],
   properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'address', req: true}],
   requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
-  quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}, {k: 'deposit_pct_bps', label: 'Or deposit as % of total', type: 'pct', hint: 'If set, the deposit follows the total (e.g. 25). Leave empty to use the amount above.'}],
   jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'title', label: 'Job title', req: true, ph: 'e.g. Garage cleanout — full truck'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
@@ -188,6 +188,7 @@ function recordForm(table, record, prefill = {}, after) {
       if (values.property_id) propertySel.value = values.property_id;
     };
     const build = async f => {
+      if (f.when && !f.when()) return null;
       if (f.editOnly && !editing) return null;
       if (f.createOnly && editing) return null;
       let c;
@@ -212,6 +213,8 @@ function recordForm(table, record, prefill = {}, after) {
       else if (f.type === 'textarea') c = h('textarea', {value: v || '', placeholder: f.ph || ''});
       else if (f.type === 'money') { c = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', value: v != null ? (v / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, c); }
       else if (f.type === 'number') c = h('input', {type: 'number', min: '0', step: 'any', value: v ?? ''});
+      else if (f.type === 'pct') c = h('input', {type: 'number', min: '0', max: '100', step: '0.5', inputMode: 'decimal', value: v ? v / 100 : ''});
+      else if (f.type === 'bool') { c = h('input', {type: 'checkbox', checked: !!v}); controls[f.k] = {c, f}; return h('label', {class: 'field check'}, c, h('span', {text: f.label})); }
       else if (f.type === 'datetime') { c = h('input', {type: 'datetime-local'}); if (v) { const d = parseDate(v); c.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); } }
       else c = h('input', {type: f.type || 'text', value: v || '', placeholder: f.ph || '', maxLength: 4000});
       if (f.req) c.required = true;
@@ -232,6 +235,8 @@ function recordForm(table, record, prefill = {}, after) {
       const sched = schedule ? schedule.collect() : null;
       for (const [k, {c, f}] of Object.entries(controls)) {
         if (c.disabled) continue;
+        if (f.type === 'bool') { if (c.checked !== !!record?.[k] || !editing) out[k] = c.checked; continue; }
+        if (f.type === 'pct') { out[k] = c.value.trim() === '' ? 0 : Math.round(Number(c.value) * 100); continue; }
         const raw = c.value.trim();
         if (!raw && f.type === 'client' && f.req && !editing) throw new Error('Choose a client — start typing their name, or add a new client');
         if (!raw) { if (editing && f.type !== 'status' && f.type !== 'money' && record[k] != null) out[k] = null; continue; }
@@ -676,6 +681,7 @@ async function clientDetail(root, id) {
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('customer', c.id, side);
   if (window.JFMarketing) await window.JFMarketing.clientCards(c, main, side).catch(e => console.error(e));
+  if (window.JFBilling) await window.JFBilling.clientCards(c, main, side).catch(e => console.error(e));
   if (window.JFComms) await window.JFComms.clientTimeline(main, c);
 }
 function hubCard(c) {
@@ -764,9 +770,11 @@ async function quoteDetail(root, id) {
   }
   const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
     : emptyState('No line items', draft ? 'Add services like truck loads, appliance haul-away or labor hours.' : 'This quote was priced as a single total.');
-  const mismatch = items.length && subtotal !== q.total_cents;
+  const mismatch = items.length && subtotal !== q.total_cents - (q.tax_cents || 0);
   const totals = h('div', {class: 'totals'},
-    items.length ? h('div', null, h('span', {class: 'muted', text: 'Line item subtotal'}), h('span', {class: 'mono', text: money(subtotal)})) : null,
+    items.length ? h('div', null, h('span', {class: 'muted', text: 'Subtotal'}), h('span', {class: 'mono', text: money(subtotal)})) : null,
+    q.tax_cents ? h('div', null, h('span', {class: 'muted', text: 'Sales tax (' + (q.tax_rate_bps / 100) + '%)'}), h('span', {class: 'mono', text: money(q.tax_cents)})) : null,
+    q.deposit_cents ? h('div', null, h('span', {class: 'muted', text: 'Deposit' + (q.deposit_pct_bps ? ' (' + (q.deposit_pct_bps / 100) + '%)' : '')}), h('span', {class: 'mono', text: money(q.deposit_cents)})) : null,
     h('div', {class: 'grand'}, h('span', {text: 'Quote total'}), h('span', {class: 'mono', text: money(q.total_cents)})),
     mismatch && draft ? btn('Update total to ' + money(subtotal), () => act(async () => { await api('workflows/quote-recalculate', 'POST', {id: q.id}); toast('Quote total updated'); route(); }), 'sm gold') : null);
   const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog && !(ME?.featuresOff || []).includes('catalog') ? btn('From catalog', () => window.JFCatalog.addFromCatalog('quote', q.id), 'sm', 'tag') : null, btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus')) : null), table, totals));
@@ -825,9 +833,10 @@ function lineItemForm(q, it, count) {
     const price = h('input', {type: 'number', min: '0', step: '0.01', required: true, value: it ? (it.unit_price_cents / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, price);
     const opt = h('input', {type: 'checkbox', checked: !!it?.optional});
     const optWrap = h('label', {class: 'field check'}, opt, h('span', {text: 'Optional add-on (client can include or remove)'}));
-    body.append(field('Description', desc), h('div', {class: 'row2'}, field('Quantity', qty), field('Unit price', price)), optWrap);
+    const tax = h('input', {type: 'checkbox', checked: it ? !!it.taxable : true});
+    body.append(field('Description', desc), h('div', {class: 'row2'}, field('Quantity', qty), field('Unit price', price)), optWrap, ME?.taxOn ? h('label', {class: 'field check'}, tax, h('span', {text: 'Taxable'})) : '');
     return async () => {
-      const data = {description: desc.value.trim(), quantity: Number(qty.value), unit_price_cents: Math.round(Number(price.value) * 100), optional: opt.checked};
+      const data = {description: desc.value.trim(), quantity: Number(qty.value), unit_price_cents: Math.round(Number(price.value) * 100), optional: opt.checked, ...(ME?.taxOn ? {taxable: tax.checked} : {})};
       if (it) await api('quote_line_items/' + enc(it.id), 'PATCH', data);
       else await api('quote_line_items', 'POST', {...data, quote_id: q.id, position: count, selected: !opt.checked});
       await api('workflows/quote-recalculate', 'POST', {id: q.id});
@@ -876,6 +885,7 @@ async function jobDetail(root, id) {
   if (window.JFSchedule) await window.JFSchedule.seriesCard(j, side).catch(e => console.error(e));
   if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFJunk) await window.JFJunk.jobCards(j, main, side).catch(e => console.error(e));
+  if (window.JFBilling) await window.JFBilling.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, side).catch(e => console.error(e));
 }
 
@@ -907,13 +917,14 @@ async function invoiceDetail(root, id) {
   const main = h('div', {class: 'stack'},
     await invoiceLines(inv),
     h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Summary'})), h('div', {class: 'card-body'}, props([['Job', h('a', {href: '#/jobs/' + enc(inv.job_id), text: inv.job_title || 'View job'})], ['Issued', fmtDate(inv.created_at)], inv.sent_at ? ['Sent', fmtDateTime(inv.sent_at)] : null, inv.viewed_at ? ['Viewed by client', fmtDateTime(inv.viewed_at)] : inv.sent_at ? ['Viewed by client', 'Not yet'] : null, inv.due_date ? ['Due', h('span', {class: balance > 0 && inv.due_date < localYmd(new Date()) && inv.status !== 'void' ? 'profit-neg' : '', text: fmtDay(inv.due_date) + (balance > 0 && inv.due_date < localYmd(new Date()) && inv.status !== 'void' ? ' · overdue' : '')})] : null])),
-      h('div', {class: 'totals'}, h('div', null, h('span', {class: 'muted', text: 'Total'}), h('span', {class: 'mono', text: money(inv.total_cents)})), h('div', null, h('span', {class: 'muted', text: 'Payments'}), h('span', {class: 'mono', text: '−' + money(inv.paid_cents)})), h('div', {class: 'grand'}, h('span', {text: 'Balance due'}), h('span', {class: 'mono', text: money(inv.status === 'void' ? 0 : balance)})))),
-    card('Payments', payList));
+      h('div', {class: 'totals'}, ...(inv.tax_cents || inv.credit_cents ? [h('div', null, h('span', {class: 'muted', text: 'Subtotal'}), h('span', {class: 'mono', text: money(inv.total_cents - inv.tax_cents + inv.credit_cents)}))] : []), ...(inv.credit_cents ? [h('div', null, h('span', {class: 'muted', text: 'Less progress billed'}), h('span', {class: 'mono', text: '−' + money(inv.credit_cents)}))] : []), ...(inv.tax_cents ? [h('div', null, h('span', {class: 'muted', text: 'Sales tax'}), h('span', {class: 'mono', text: money(inv.tax_cents)}))] : []), h('div', null, h('span', {class: 'muted', text: 'Total'}), h('span', {class: 'mono', text: money(inv.total_cents)})), h('div', null, h('span', {class: 'muted', text: 'Payments'}), h('span', {class: 'mono', text: '−' + money(inv.paid_cents)})), h('div', {class: 'grand'}, h('span', {text: 'Balance due'}), h('span', {class: 'mono', text: money(inv.status === 'void' ? 0 : balance)})))),
+    window.JFBilling ? await window.JFBilling.paymentsCard(inv, payments).catch(() => card('Payments', payList)) : card('Payments', payList));
   const side = h('div', {class: 'stack'}, card('Collection', h('div', {class: 'card-body'}, h('div', {class: 'kpi', style: null}, h('span', {text: pct + '% collected'}), h('strong', {class: 'mono', text: money(inv.paid_cents)}), h('small', {text: 'of ' + money(inv.total_cents)})), bar)),
     card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(inv.customer_id, inv.customer_name)]]))),
     card('Accounting', h('div', {class: 'card-body'}, props([['QuickBooks', !qbOn ? h('a', {href: '#/settings/integrations', text: 'Not connected'}) : inv.qb_id ? h('span', {class: 'badge b-green', text: 'Synced'}) : inv.qb_error ? h('span', {class: 'profit-neg', text: inv.qb_error}) : ['draft', 'void'].includes(inv.status) ? 'Syncs once sent' : 'Waiting for next sync'], ['Card payments', stripeOn ? 'Stripe connected' : h('a', {href: '#/settings/integrations', text: 'Connect Stripe'})]]))));
   side.querySelector('.kpi').style.padding = '0';
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('invoice', inv.id, side);
+  if (window.JFBilling) await window.JFBilling.invoiceSide(inv, side).catch(e => console.error(e));
   root.append(h('div', {class: 'grid detail'}, main, side));
 }
 async function invoiceLines(inv) {
@@ -924,7 +935,7 @@ async function invoiceLines(inv) {
     h('td', {class: 'num'}, draft ? h('div', {class: 'actions'}, btn('Edit', () => invoiceItemForm(inv, it, items.length), 'sm ghost'), btn('Remove', () => act(async () => { await api('invoice_line_items/' + enc(it.id) + '/delete', 'POST', {}); toast('Line removed'); route(); }), 'sm ghost')) : null))));
   const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
     : emptyState('No line items', draft ? 'Add what you did: truck loads, item fees, labor.' : 'This invoice was billed as a single total.');
-  const note = draft && items.length && sum !== inv.total_cents ? h('div', {class: 'totals'}, btn('Update total to ' + money(sum), () => act(async () => { await api('workflows/invoice-recalculate', 'POST', {id: inv.id}); toast('Invoice total updated'); route(); }), 'sm gold')) : null;
+  const note = draft && items.length && sum !== inv.total_cents - (inv.tax_cents || 0) + (inv.credit_cents || 0) ? h('div', {class: 'totals'}, btn('Update total to ' + money(sum), () => act(async () => { await api('workflows/invoice-recalculate', 'POST', {id: inv.id}); toast('Invoice total updated'); route(); }), 'sm gold')) : null;
   return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog && !(ME?.featuresOff || []).includes('catalog') ? btn('From catalog', () => window.JFCatalog.addFromCatalog('invoice', inv.id), 'sm', 'tag') : null, btn('Add line item', () => invoiceItemForm(inv, null, items.length), 'sm', 'plus')) : null), table, note);
 }
 function invoiceItemForm(inv, it, count) {
@@ -932,9 +943,10 @@ function invoiceItemForm(inv, it, count) {
     const desc = h('textarea', {required: true, value: it?.description || '', maxLength: 4000, placeholder: 'e.g. Full truck load'});
     const qty = h('input', {type: 'number', min: '0.01', step: 'any', required: true, value: it?.quantity ?? 1});
     const price = h('input', {type: 'number', min: '0', step: '0.01', required: true, value: it ? (it.unit_price_cents / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, price);
-    body.append(field('Description', desc), h('div', {class: 'row2'}, field('Quantity', qty), field('Unit price', price)));
+    const tax = h('input', {type: 'checkbox', checked: it ? !!it.taxable : true});
+    body.append(field('Description', desc), h('div', {class: 'row2'}, field('Quantity', qty), field('Unit price', price)), ME?.taxOn ? h('label', {class: 'field check'}, tax, h('span', {text: 'Taxable'})) : '');
     return async () => {
-      const data = {description: desc.value.trim(), quantity: Number(qty.value), unit_price_cents: Math.round(Number(price.value) * 100)};
+      const data = {description: desc.value.trim(), quantity: Number(qty.value), unit_price_cents: Math.round(Number(price.value) * 100), ...(ME?.taxOn ? {taxable: tax.checked} : {})};
       if (it) await api('invoice_line_items/' + enc(it.id), 'PATCH', data); else await api('invoice_line_items', 'POST', {...data, invoice_id: inv.id, position: count});
       await api('workflows/invoice-recalculate', 'POST', {id: inv.id}); toast(it ? 'Line item updated' : 'Line item added'); route();
     };
@@ -1423,6 +1435,7 @@ await import('/insights.js').catch(e => console.error('Insights module failed to
 await import('/marketing.js').catch(e => console.error('Marketing module failed to load', e));
 await import('/junk.js').catch(e => console.error('Junk removal module failed to load', e));
 await import('/admin.js').catch(e => console.error('Settings module failed to load', e));
+await import('/billing.js').catch(e => console.error('Billing module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);

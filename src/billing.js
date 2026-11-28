@@ -47,6 +47,9 @@ export async function sendInvoice(env,user,origin,invoiceId,{sms=false,email=fal
  }
  const how=[results.sms?.ok?'text':null,results.email?.ok?'email':null].filter(Boolean);
  await audit(env.DB,user.id,'invoice.sent',inv.id+(how.length?' via '+how.join('+'):' (link only)'));
+ // Clients who authorized automatic payments are charged the balance when the invoice goes out.
+ const ap=await env.DB.prepare('SELECT c.autopay FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id WHERE i.id=?').bind(inv.id).first();
+ if(ap?.autopay){const {chargeSavedCard}=await import('./payments.js');results.autopay=await chargeSavedCard(env,null,inv.id,{automatic:true}).catch(e=>({ok:false,reason:e.message}));}
  return {url,dueDate:due,results};
 }
 

@@ -148,7 +148,7 @@ const money=c=>c==null?null:Math.round(c)/100;
 export const REPORTS={
  revenue:'Revenue vs cash collected',profit:'Job profitability',services:'Sales by service',clients:'Sales by client',employees:'Sales by employee',sources:'Lead sources',
  quotes:'Quote conversion',requests:'Request conversion',aging:'Accounts receivable aging',payments:'Payments & fees',expenses:'Expenses',labor:'Labor',retention:'Client retention & lifetime value',recurring:'Recurring revenue',
- accuracy:'Estimate accuracy (junk removal)',vehicles:'Truck & trailer profitability',
+ tax:'Sales tax',accuracy:'Estimate accuracy (junk removal)',vehicles:'Truck & trailer profitability',
 };
 function monthKey(d,tz){return localYmd(d,tz).slice(0,7);}
 export async function runReport(env,user,name,url){
@@ -265,6 +265,16 @@ export async function runReport(env,user,name,url){
    {metric:'Repeat clients (more than one job)',value:repeat.length+(paying.length?' ('+pct(repeat.length,paying.length)+'%)':'')},
    {metric:'Average lifetime value per paying client',value:paying.length?'$'+(paying.reduce((n,x)=>n+x.sales,0)/paying.length/100).toFixed(2):'—'}];
   columns=[['metric','Measure'],['value','Value']];
+ }else if(name==='tax'){
+  const inv=(await D.prepare(`SELECT coalesce(i.sent_at,i.created_at) at,i.total_cents,i.tax_cents,i.credit_cents,c.tax_exempt,
+    (SELECT coalesce(sum(CASE WHEN l.taxable=1 THEN CAST(round(l.quantity*l.unit_price_cents) AS INTEGER) ELSE 0 END),0) FROM invoice_line_items l WHERE l.invoice_id=i.id) taxable
+   FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id WHERE i.status IN ('sent','partial','paid') AND coalesce(i.sent_at,i.created_at)>=? AND coalesce(i.sent_at,i.created_at)<?`).bind(F,T).all()).results;
+  const m={};const b=k=>m[k]??={month:k,invoices:0,sales:0,taxable:0,exempt:0,tax:0};
+  for(const i of inv){const x=b(monthKey(parse(i.at),tz)),sub=i.total_cents-i.tax_cents+i.credit_cents;x.invoices++;x.sales+=sub;x.tax+=i.tax_cents;if(i.tax_exempt)x.exempt+=sub;else if(i.tax_cents>0)x.taxable+=i.taxable;}
+  rows=Object.values(m).sort((a,b)=>a.month.localeCompare(b.month)).map(x=>({month:x.month,invoices:x.invoices,sales:money(x.sales),taxable:money(x.taxable),exempt:money(x.exempt),tax:money(x.tax)}));
+  columns=[['month','Month'],['invoices','Invoices'],['sales','Sales before tax','money'],['taxable','Taxable sales','money'],['exempt','Tax-exempt clients','money'],['tax','Sales tax charged','money']];
+  totals=sumRows(rows,['invoices','sales','taxable','exempt','tax']);
+  notes.push('Based on invoices sent in the period. Sales tax is set in Settings → Company → Sales tax. Check amounts with your accountant before filing.');
  }else if(name==='accuracy'){
   const r=await junkAccuracy(env,iso(from),iso(to));rows=r.rows.map(x=>({...x,est_disposal:money(x.est_disposal),act_disposal:money(x.act_disposal),est_price:money(x.est_price),invoiced:money(x.invoiced)}));
   columns=[['date','Date'],['job','Job'],['est_lb','Est. weight (lb)'],['act_lb','Actual weight (lb)'],['weight_diff','Weight diff %','pct'],['est_disposal','Est. disposal','money'],['act_disposal','Actual disposal','money'],['est_hours','Est. crew hours'],['act_hours','Actual crew hours'],['est_price','Estimated price','money'],['invoiced','Invoiced','money']];

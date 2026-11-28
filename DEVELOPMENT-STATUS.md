@@ -156,6 +156,26 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
     - Settings → Products & services, Automations
   - Home (`public/insights.js`) puts action first: missed calls and unread messages (only for people with phone access), new requests, quotes awaiting approval, ready to invoice and overdue invoices. Then today's jobs with directions, Needs attention, tasks with one-tap done, this month's figures and the goal, and quick-create buttons.
   - The Business overview (`src/business.js`) turns the existing reports into plain-English insights. `PAGES.fleet` lives in `public/junk.js`.
+- **U2 (done):** migration 0022.
+  - **Sales tax:**
+    - setting `tax` (enabled, rate in basis points, QuickBooks tax code); `taxable` on line items; `tax_exempt` and `tax_exempt_id` on customers.
+    - `taxFor()` in `src/workflows.js` is the single rate lookup. Recalculation stores the subtotal, tax and total, and hub approval re-taxes the add-ons the client picked.
+    - QuickBooks invoices get TAX/NON line codes and a `TxnTaxDetail`. There's a new `tax` report.
+  - **Percentage deposits:** `quotes.deposit_pct_bps`, recalculated with the total and on approval.
+  - **Progress billing:**
+    - the `progress-invoice` workflow creates `kind='progress'` invoices.
+    - `job-to-invoice` then makes a `kind='final'` invoice with `credit_cents` / `credit_tax_cents`. Its `tax_cents` is net of the tax already billed, and QuickBooks gets a discount line.
+    - the trigger `invoice_lines_from_quote` was recreated to match on the subtotal.
+  - **Refunds:** `/api/payments/:id/refund` (owner only). Card refunds go through Stripe with an idempotency key; the later `charge.refunded` webhook sets the same absolute total.
+  - **Autopay:**
+    - the client opts in at Stripe Checkout (`setup_future_usage=off_session`); we store only Stripe's customer and payment-method ids plus brand and last 4.
+    - `chargeSavedCard()` runs when an invoice is sent to an autopay client, or from a button.
+    - staff can turn autopay off, never on.
+  - **Payment failures:** `payment_failures` → `payment.failed` automation event → default rule K (off by default). New webhook events (`payment_intent.*`, `async_payment_failed`) are added to existing connections by `stripeMaintenance` (version 3).
+  - **Receipts:** `/print/receipt/:id` for staff and `/hub/:token/receipts/:id` for the client (their own only).
+  - **Reconciliation:** `/api/billing/reconcile`, plus a "Check records" button on Payments.
+  - **Tap to Pay:** not possible from a web app. Stripe Terminal's Tap to Pay needs a native iOS/Android app. Instead, "Collect on site" shows a QR code of the client's pay page (works with Apple Pay and Google Pay through Stripe Checkout).
+  - **Recurring invoicing:** already handled by automation J (bills each recurring visit).
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
