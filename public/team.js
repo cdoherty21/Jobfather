@@ -23,6 +23,7 @@ async function clockableJobs() {
 
 /* ---------- Clock card ---------- */
 export async function clockCard(onChange = () => route(), presetJob) {
+  if ((window.JF.me()?.featuresOff || []).includes('timesheets')) return '';
   const s = await api('time/status');
   const body = h('div', {class: 'card-body clock'});
   const wrap = card('Time clock', body);

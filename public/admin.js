@@ -58,7 +58,7 @@ SETTINGS.account = async (root, params) => {
 SETTINGS.all = async root => {
   const owner = isOwner();
   const groups = [
-    ['Your business', [['Company profile, logo & document terms', '#/settings/company'], ['Quote & invoice numbering', '#/settings/company', owner], ['Services & service area', '#/settings/company'], ['Client hub (customer portal)', '#/settings/company'], ['Business hours', '#/settings/phone?s=calls', owner]]],
+    ['Your business', [['Company profile, logo & document terms', '#/settings/company'], ['Branding (logo & color)', '#/settings/company'], ['Industry & features', '#/settings/features', owner], ['Quote & invoice numbering', '#/settings/company', owner], ['Services & service area', '#/settings/company'], ['Client hub (customer portal)', '#/settings/company'], ['Business hours', '#/settings/phone?s=calls', owner]]],
     ['Team', [['People, roles & access levels', '#/settings/team', owner], ['Hourly labor rates', '#/settings/team', owner], ['Timesheets', '#/time']]],
     ['Work & pricing', [['Products & services (price list)', '#/catalog'], ['Custom fields', '#/settings/fields'], ['Job checklists', '#/settings/forms'], ['Junk removal rates, trucks & item weights', '#/settings/junk']]],
     ['Communication', [['Text & email templates', '#/comms?view=templates'], ['Texting rules & consent', '#/settings/phone?s=texting', owner], ['Calls & voicemail', '#/settings/phone?s=calls', owner], ['Marketing & reviews', '#/marketing'], ['My notifications', '#/settings/account']]],
@@ -132,4 +132,58 @@ SETTINGS.usage = async root => {
   const ec = card('Error log', h('div', {class: 'card-body'}, errs.length ? h('ul', {class: 'list-plain compact'}, ...errs.map(e => h('li', null, h('div', {class: 'cell-main', text: e.source + ' · ' + window.JF.fmtDateTime(e.created_at)}), h('div', {class: 'cell-sub mono', text: e.message.split('\n')[0]})))) : h('p', {class: 'cell-sub', text: 'No unexpected errors recorded.'})),
     ...(errs.length ? [btn('Clear', () => act(async () => { await api('ops/errors/clear', 'POST', {}); toast('Cleared'); route(); }), 'sm')] : []));
   ec.style.marginTop = '18px'; root.append(ec);
+};
+
+/* ---------- Features (module access & industry) ---------- */
+SETTINGS.features = async root => {
+  if (!isOwner()) { root.append(card('Features', h('p', {class: 'card-body muted', text: 'Only an owner can change features.'}))); return; }
+  const f = await api('features');
+  const ind = h('select', null, h('option', {value: '', text: 'Choose your industry'}), ...f.industries.map(i => h('option', {value: i.key, text: i.label})));
+  ind.value = f.industry || '';
+  const apply = h('input', {type: 'checkbox'});
+  root.append(card('Your industry', h('div', {class: 'card-body stack'},
+    h('p', {class: 'muted', text: 'Sets sensible defaults for your trade. Your existing clients, jobs and settings are kept.'}),
+    field('Industry', ind), h('label', {class: 'check-inline'}, apply, h('span', {text: 'Also update the service name and turn the trade-specific tools on or off to match'})),
+    h('div', null, btn('Save industry', () => act(async () => { if (!ind.value) throw new Error('Choose an industry'); await api('features', 'POST', {industry: ind.value, applyPreset: apply.checked}); toast('Industry saved'); route(); }), 'primary')))));
+  const list = h('div', {class: 'stack'});
+  for (const m of f.modules) {
+    const i = h('input', {type: 'checkbox', checked: m.on});
+    i.onchange = () => act(async () => { await api('features', 'POST', {modules: {[m.key]: i.checked}}); toast(m.label + (i.checked ? ' turned on' : ' turned off') + ' — reloading'); setTimeout(() => location.reload(), 700); });
+    list.append(h('label', {class: 'feature-row'}, i, h('span', null, h('strong', {text: m.label}), h('span', {class: 'cell-sub', text: m.hint}))));
+  }
+  const c = card('Features', h('div', {class: 'card-body stack'}, h('p', {class: 'muted', text: 'Turn off what your business doesn’t use to keep Jobfather simple. Turning something off hides it for everyone and blocks it on the server; nothing is deleted, and turning it back on brings everything back.'}), list));
+  c.style.marginTop = '18px'; root.append(c);
+  const p = card('Plan', h('div', {class: 'card-body'}, window.JF.props([['Plan', f.plan.name], ['Billing', 'Not active — Jobfather doesn’t charge for anything']])));
+  p.style.marginTop = '18px'; root.append(p);
+};
+
+/* ---------- Company: branding ---------- */
+const withNumbering = SETTINGS.company;
+SETTINGS.company = async root => {
+  await withNumbering(root);
+  const co = await getCompany();
+  const owner = isOwner();
+  const preview = h('img', {src: co.logoVersion ? '/brand/logo?v=' + encodeURIComponent(co.logoVersion) : '/gg-logo.png', alt: 'Current logo', class: 'brand-preview'});
+  const color = h('input', {type: 'color', value: /^#[0-9a-f]{6}$/i.test(co.brandColor || '') ? co.brandColor : '#c9a24a', disabled: !owner});
+  const upload = () => {
+    const input = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true});
+    input.onchange = () => act(async () => {
+      const file = input.files[0]; input.remove(); if (!file) return;
+      const bmp = await createImageBitmap(file).catch(() => null); if (!bmp) throw new Error('That file isn’t an image');
+      const s = Math.min(1, 512 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+      await api('brand/logo', 'POST', {data}); company = null; toast('Logo updated'); route();
+    });
+    document.body.append(input); input.click();
+  };
+  const b = card('Branding', h('div', {class: 'card-body stack'},
+    h('p', {class: 'muted', text: 'What clients see on their client hub, quotes, invoices, emails and payment pages. Jobfather’s own name is never shown to clients.'}),
+    h('div', {class: 'brand-row'}, preview, h('div', {class: 'stack'},
+      owner ? h('div', {class: 'actions'}, btn('Upload logo', upload, 'sm'), co.logoVersion ? btn('Use the original logo', () => act(async () => { await api('brand/logo', 'POST', {remove: true}); company = null; toast('Original logo restored'); route(); }), 'sm') : '') : '',
+      h('span', {class: 'cell-sub', text: 'PNG or JPEG, square works best. It’s resized to 512 px.'}))),
+    field('Brand color', color, 'Used for the header line on the client hub and the table headings on quotes and invoices.'),
+    owner ? h('div', {class: 'actions'}, btn('Save color', () => act(async () => { company = await api('company', 'POST', {brandColor: color.value}); toast('Brand color saved'); }), 'primary'), co.brandColor ? btn('Use default colors', () => act(async () => { company = await api('company', 'POST', {brandColor: ''}); toast('Default colors restored'); route(); }), 'sm') : '') : h('p', {class: 'cell-sub', text: 'Only an owner can change branding.'})));
+  b.style.marginBottom = '18px'; const tabs = root.querySelector('.tabs'); tabs ? tabs.after(b) : root.append(b);
 };

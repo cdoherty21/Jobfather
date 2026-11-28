@@ -7,10 +7,36 @@ import {escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
-const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',paymentTermsDays:'0',defaultServiceName:'Junk removal services',serviceAreas:''};
-const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,paymentTermsDays:3,defaultServiceName:100,serviceAreas:2000};
+const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',paymentTermsDays:'0',defaultServiceName:'Junk removal services',serviceAreas:'',brandColor:'',logoVersion:''};
+const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,paymentTermsDays:3,defaultServiceName:100,serviceAreas:2000,brandColor:7};
 
 export async function getCompany(env){return {...COMPANY_DEFAULTS,...(await getPlain(env,'company')||{})};}
+// Branding shown to customers. Without an uploaded logo the built-in one (/gg-logo.png) is used.
+export const brandLogo=co=>co?.logoVersion?'/brand/logo?v='+encodeURIComponent(co.logoVersion):'/gg-logo.png';
+// CSS that applies the brand color to customer pages; empty when no color is set (keeps the default look).
+// (Served as a stylesheet so customer pages keep a strict content security policy with no inline styles.)
+export const brandStyle=co=>/^#[0-9a-fA-F]{6}$/.test(co?.brandColor||'')?`<link rel="stylesheet" href="/brand/theme.css?c=${co.brandColor.slice(1)}">`:'';
+export async function themeResponse(env){
+ const co=await getCompany(env),c=/^#[0-9a-fA-F]{6}$/.test(co.brandColor||'')?co.brandColor:null;
+ return new Response(c?`:root{--brand:${c}}`:'',{headers:{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff'}});
+}
+export async function setLogo(env,user,b){
+ if(user.role!=='owner')throw httpError(403,'Only an owner can change the logo');
+ const co=await getCompany(env);
+ if(b?.remove){await env.DB.prepare("DELETE FROM brand_assets WHERE key='logo'").run();await setPlain(env,'company',{...co,logoVersion:''});await audit(env.DB,user.id,'brand.logo.removed','');return {logo:brandLogo({})};}
+ if(typeof b?.data!=='string'||b.data.length>700000)throw httpError(413,'Logo is too large (max 500 KB)');
+ const bin=atob(b.data),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+ const type=bytes[0]===0x89&&bytes[1]===0x50?'image/png':bytes[0]===0xFF&&bytes[1]===0xD8?'image/jpeg':bytes[0]===0x52&&bytes[8]===0x57?'image/webp':null;
+ if(!type)throw httpError(400,'Use a PNG, JPEG or WebP image');
+ await env.DB.prepare("INSERT INTO brand_assets(key,content_type,size,data) VALUES ('logo',?,?,?) ON CONFLICT(key) DO UPDATE SET content_type=excluded.content_type,size=excluded.size,data=excluded.data,updated_at=datetime('now')").bind(type,bytes.length,bytes).run();
+ const v=Date.now().toString(36);await setPlain(env,'company',{...co,logoVersion:v});await audit(env.DB,user.id,'brand.logo.updated',type+' '+bytes.length);
+ return {logo:brandLogo({logoVersion:v})};
+}
+export async function logoResponse(env){
+ const r=await env.DB.prepare("SELECT content_type,data FROM brand_assets WHERE key='logo'").first().catch(()=>null);
+ if(!r)return new Response(null,{status:302,headers:{Location:'/gg-logo.png'}});
+ return new Response(new Uint8Array(r.data),{headers:{'Content-Type':r.content_type,'Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
+}
 export async function saveCompany(env,user,body){
  const out=await getCompany(env);
  for(const [k,max] of Object.entries(LIMITS))if(k in body){
@@ -18,6 +44,7 @@ export async function saveCompany(env,user,body){
   out[k]=(body[k]||'').trim();
  }
  if(!out.name)throw httpError(400,'Company name is required');
+ if(out.brandColor&&!/^#[0-9a-fA-F]{6}$/.test(out.brandColor))throw httpError(400,'Brand color must look like #1f3f9c');
  if(!/^\d{1,3}$/.test(out.paymentTermsDays||'0')||Number(out.paymentTermsDays)>120)throw httpError(400,'Payment terms must be 0–120 days');
  await setPlain(env,'company',out);
  await audit(env.DB,user.id,'company.updated',Object.keys(body).join(','));
@@ -58,10 +85,10 @@ const qty=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
 
 function shell(title,co,docType,docNo,metaRows,party,body,terms){
  const contact=[co.phone,co.email,co.website].filter(Boolean).map(e).join(' · ');
- return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="stylesheet" href="/style.css"></head>
+ return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="stylesheet" href="/style.css">${brandStyle(co)}</head>
 <body class="doc-body"><div class="doc-toolbar"><button class="btn primary" id="print-btn" type="button">Print / Save as PDF</button><span>Tip: choose “Save as PDF” as the printer, then attach the file to your email or text.</span></div>
 <article class="doc">
-<header class="doc-head"><div class="doc-brand"><img src="/gg-logo.png" alt="" width="88" height="88"><div><strong>${e(co.name)}</strong>${co.tagline?`<span>${e(co.tagline)}</span>`:''}${co.address?`<span>${e(co.address)}</span>`:''}${contact?`<span>${contact}</span>`:''}</div></div>
+<header class="doc-head"><div class="doc-brand"><img src="${e(brandLogo(co))}" alt="" width="88" height="88"><div><strong>${e(co.name)}</strong>${co.tagline?`<span>${e(co.tagline)}</span>`:''}${co.address?`<span>${e(co.address)}</span>`:''}${contact?`<span>${contact}</span>`:''}</div></div>
 <div class="doc-title"><h1>${e(docType)}</h1><dl>${[['No.',docNo],...metaRows].map(([k,v])=>`<div><dt>${e(k)}</dt><dd>${e(v)}</dd></div>`).join('')}</dl></div></header>
 <section class="doc-party">${party}</section>
 ${body}

@@ -22,7 +22,7 @@ export async function saveJunkSettings(env,user,b){
  for(const [k,max] of [['defaultCrew',20],['milesToDump',500]])if(k in b)out[k]=num(b[k],k,{max});
  for(const k of ['targetMarginPct','minMarginPct'])if(k in b)out[k]=num(b[k],'margin',{max:90});
  if(out.minMarginPct>out.targetMarginPct)throw httpError(400,'Minimum margin can’t be above the target margin');
- await setPlain(env,'junk',out);await audit(env.DB,user.id,'junk.settings','');
+ await setPlain(env,'junk',out);(await import('./features.js')).resetFeatureCache();await audit(env.DB,user.id,'junk.settings','');
  return out;
 }
 

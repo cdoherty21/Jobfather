@@ -37,6 +37,8 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Universal search (top bar) | `src/search.js` (UI in `public/app.js`) |
 | Settings index, numbering, service areas, notification preferences | `public/admin.js`, `src/numbers.js`, `src/notify.js` |
 | Usage & health, error log, daily clean-up, scheduled-task tracking | `src/ops.js` (UI in `public/admin.js`) |
+| Features (module on/off, industry presets) | `src/features.js` (UI in `public/admin.js`) |
+| Branding (logo, color) for customer pages | `src/documents.js` (`brandLogo`, `brandStyle`, `/brand/logo`, `/brand/theme.css`) |
 | Junk removal module (estimator, trucks & maintenance, item library, inventory, dump-ticket photos, accuracy/truck reports) | `src/junk.js`, `public/junk.js` |
 | Catalog, packages, custom fields | `src/catalog.js`, `public/catalog.js` |
 | Automation engine (rules, runs, sweeps, defaults A–J) and tasks | `src/automations.js`, `public/automations.js` |
@@ -130,6 +132,13 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - the cron goes through `runScheduled()`: each task's result is stored in setting `ops_cron` (one write per run), plus a once-a-day `cleanup()` of log data only (expired sessions, login attempts, old activity log, notifications, automation history, optional email bodies, old errors). Business and financial records are never deleted.
   - `/api/ops/usage`: database size vs 500 MB, row counts, file storage, emails today/month vs Gmail's ~500/day, Stripe fee estimate, Twilio estimate (only when connected), AI status, cron health; warnings at 70%/90%, stale cron (>40 min), failing tasks, error bursts
   - Worker requests/CPU and D1 read/write counts aren't readable without a Cloudflare API token; the page points to the dashboard
+- **Phase 12C (commercial readiness):**
+  - migration 0021: `brand_assets` (uploaded logo). `/brand/logo` (falls back to `/gg-logo.png`) and `/brand/theme.css` (brand color as a stylesheet so customer pages keep `style-src 'self'`) are public
+  - hub, documents, quote/invoice emails, the Stripe pay page and the unsubscribe page use the company's name, logo and color; staff-screen text no longer names Garbage Gladiators (the sidebar shows the company name)
+  - `features` setting: modules phone, marketing, automations, timesheets, catalog (+ junk via its own switch). Switched-off modules return 404 on the server (check sits after the crew check in `src/index.js`) and are hidden in the app; `/api/auth/me` returns `featuresOff`. A 30-second per-isolate cache is reset on save.
+  - industry presets (service name + junk module), billing shown as off
+  - `docs/MULTI-TENANT.md`: database-per-company plan, what's ready, what's left
+  - regression test: crew still blocked from `/print` and `/oauth`
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
@@ -144,7 +153,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 8. **Phase 9 leftovers:** saved / emailed reports, emailing the daily briefing, sales tax report (after tax support), employee time off / availability calendar.
 9. **Phase 10 leftovers:** receiving email replies in Jobfather, referral rewards, open/click tracking (would need a tracking domain), collecting email consent on the website form.
 10. **Phase 11 leftovers:** photo-based volume guesses (would need an AI service, so only with approval and spending limits), per-dump-site rates, fuel log from receipts, separate truck/trailer combinations on one job.
-11. **Phase 12:** commercial readiness (multi-company). Billing must stay off unless the owner approves.
+11. **Phase 12 leftovers:** actual multi-company hosting (see docs/MULTI-TENANT.md), sales tax settings. Billing must stay off unless the owner approves.
 
 ## Known limitations
 - Phone features and texting need Twilio set up and A2P approval. See `docs/PHONE-SETUP.md`.

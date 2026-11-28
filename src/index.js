@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {getFeatures,saveFeatures,moduleBlocked,disabledModules} from './features.js';
 import {runScheduled,logError,usage,listErrors,clearErrors,retention,saveRetention} from './ops.js';
 import {getNumbering,saveNumbering} from './numbers.js';
 import {notificationPrefs,saveNotificationPrefs} from './notify.js';
@@ -24,7 +25,7 @@ import {calendarUrl,calendarFeed} from './calendar.js';
 import {googleStatus,saveGoogleConfig,saveGoogleOptions,googleStart,googleCallback,googleDisconnect,googleSync,googleRetry,googleScheduled,rememberOrigin} from './google.js';
 import {intakeStatus,rotateIntakeKey,websiteIntake,testIntake} from './intake.js';
 import {handleWebhook,commsApi,commsScheduled,afterMutation} from './comms/routes.js';
-import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument} from './documents.js';
+import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument,setLogo,logoResponse,themeResponse} from './documents.js';
 
 // Twilio's browser calling SDK (served from /vendor) talks to Twilio over secure websockets and plays ringtones.
 const CSP="default-src 'self'; connect-src 'self' https://*.twilio.com wss://*.twilio.com; media-src 'self' blob: https://sdk.twilio.com https://media.twiliocdn.com; img-src 'self' data: blob: https://tile.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -61,11 +62,14 @@ async function route(request,env,ctx){
 
  // On the customer-facing domain only payment pages exist; nothing reveals the internal app.
  const cust=customerOrigin(env);
- if(cust&&origin===cust&&!/^\/pay\/[A-Za-z0-9_-]+(\/checkout)?$/.test(path)&&!path.startsWith('/hub/')&&!path.startsWith('/u/')){
+ if(cust&&origin===cust&&!/^\/pay\/[A-Za-z0-9_-]+(\/checkout)?$/.test(path)&&!path.startsWith('/hub/')&&!path.startsWith('/u/')&&!path.startsWith('/brand/')){
   if(CUSTOMER_ASSETS.has(path)&&['GET','HEAD'].includes(method))return asset(request,env);
   return new Response('Not found',{status:404,headers:{'Content-Type':'text/plain; charset=utf-8','X-Robots-Tag':'noindex'}});
  }
  // Public, unauthenticated routes.
+ // Company logo and brand color: shown to customers on hub, documents, emails and payment pages.
+ if(path==='/brand/logo'&&['GET','HEAD'].includes(method))return logoResponse(env);
+ if(path==='/brand/theme.css'&&['GET','HEAD'].includes(method))return themeResponse(env);
  if(path==='/webhooks/stripe'&&method==='POST'){const r=await stripeWebhook(request,env);await background(ctx,afterAll(env));return r;}
  if(path==='/intake/website'&&method==='POST')return websiteIntake(request,env);
  // Customer Hub: secured by the unguessable, expiring link token (and same-origin checks on form posts).
@@ -107,6 +111,8 @@ async function route(request,env,ctx){
   if(path.startsWith('/api/')){if(!crewAllowed(path,method))return json({error:'Your crew account can’t open this. Ask an owner or office manager.'},403);}
   else if(!['GET','HEAD'].includes(method)||/^\/(print|oauth)\//.test(path))return json({error:'Not available for crew accounts'},403);
  }
+ // Switched-off modules (Settings → Features) are refused on the server, not just hidden.
+ if(path.startsWith('/api/')){const off=await moduleBlocked(env,path);if(off)return json({error:'This feature is turned off. An owner can turn it on in Settings → Features.',featureOff:off},404);}
  if(path==='/oauth/quickbooks/start'&&method==='GET')return redirect(await qbStart(env,origin));
  if(path==='/oauth/quickbooks/callback'&&method==='GET'){
   try{await qbCallback(env,origin,url,user);return redirect('/#/settings/integrations?qb=connected');}
@@ -130,7 +136,7 @@ async function route(request,env,ctx){
  m=/^\/api\/users\/([0-9a-f-]{36})\/mfa-reset$/.exec(path);
  if(m&&method==='POST'){await mfaDisable(env,user,{targetUserId:m[1]});return json({ok:true});}
  if(path==='/api/admin/export'&&method==='GET')return exportData(env,user);
- if(path==='/api/auth/me'&&method==='GET')return json(user);
+ if(path==='/api/auth/me'&&method==='GET'){const co=await getCompany(env);return json({...user,featuresOff:await disabledModules(env),companyName:co.name});}
  if(path==='/api/account'&&method==='PATCH'){await updateAccount(request,env,user);return json({ok:true});}
  if(path==='/api/account/password'&&method==='POST'){await changePassword(request,env,user);return json({ok:true});}
  if(path==='/api/users'&&method==='GET')return json(await listUsers(env,user));
@@ -263,6 +269,10 @@ async function route(request,env,ctx){
  m=/^\/api\/custom-values\/(customer|job|quote|invoice)\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return json(await getValues(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await setValues(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ // Features (module access, industry) and branding
+ if(path==='/api/features'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await getFeatures(env));}
+ if(path==='/api/features'&&method==='POST')return json(await saveFeatures(env,user,await request.json()));
+ if(path==='/api/brand/logo'&&method==='POST')return json(await setLogo(env,user,await request.json()));
  // Usage, health and data retention
  if(path==='/api/ops/usage'&&method==='GET')return json(await usage(env,user));
  if(path==='/api/ops/errors'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json(await listErrors(env));}

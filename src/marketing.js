@@ -3,7 +3,7 @@
 // by the phone module). Campaigns are never sent automatically — someone previews the recipients and clicks Send.
 // Sending is spread over small batches (Cloudflare's free plan allows ~50 outside calls per request).
 import {audit} from './auth.js';
-import {getCompany} from './documents.js';
+import {getCompany,brandLogo,brandStyle} from './documents.js';
 import {sendEmail,documentEmail,validEmail,emailStatus} from './email.js';
 import {randomToken,escapeHtml as e} from './security.js';
 import {getPlain,setPlain} from './settings.js';
@@ -78,7 +78,7 @@ export async function preferences(env,user,customerId){
 export async function unsubscribe(request,env,token){
  const co=await getCompany(env);
  const c=/^[A-Za-z0-9_-]{20,64}$/.test(token)?await env.DB.prepare('SELECT id,email_marketing FROM customers WHERE unsub_token=?').bind(token).first():null;
- const page=(body,status=200)=>new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Email preferences · ${e(co.name)}</title><link rel="stylesheet" href="/style.css"></head><body class="auth-body pay-body"><main class="auth-card pay-card"><div class="pay-brand"><img src="/gg-logo.png" alt="" width="96" height="96"><div><strong>${e(co.name)}</strong></div></div>${body}</main></body></html>`,
+ const page=(body,status=200)=>new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Email preferences · ${e(co.name)}</title><link rel="stylesheet" href="/style.css">${brandStyle(co)}</head><body class="auth-body pay-body"><main class="auth-card pay-card"><div class="pay-brand"><img src="${e(brandLogo(co))}" alt="" width="96" height="96"><div><strong>${e(co.name)}</strong></div></div>${body}</main></body></html>`,
   {status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
  if(!c)return page('<h1>Link not recognized</h1><p class="muted">Please contact us and we’ll update your preferences.</p>',404);
  if(request.method==='POST'){

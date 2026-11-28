@@ -508,7 +508,8 @@ async function route() {
   } catch (e) {
     if (seq !== renderSeq) return;
     const off = e.offline || !navigator.onLine;
-    view.replaceChildren(h('div', {class: 'card'}, h('div', {class: 'empty'}, h('strong', {text: off ? 'No connection' : 'Something went wrong'}), h('span', {text: off ? 'You’re offline or the signal dropped. Your work is safe — this page reloads by itself when you’re back online.' : e.message}), h('div', null, off ? btn('Try again', () => route(), 'primary') : h('a', {class: 'btn', href: '#/', text: 'Back to home'})))));
+    const featureOff = /feature is turned off/i.test(e.message || '');
+    view.replaceChildren(h('div', {class: 'card'}, h('div', {class: 'empty'}, h('strong', {text: off ? 'No connection' : featureOff ? 'This feature is turned off' : 'Something went wrong'}), h('span', {text: off ? 'You’re offline or the signal dropped. Your work is safe — this page reloads by itself when you’re back online.' : e.message}), h('div', null, off ? btn('Try again', () => route(), 'primary') : h('a', {class: 'btn', href: '#/', text: 'Back to home'})))));
   }
 }
 
@@ -739,7 +740,7 @@ async function quoteDetail(root, id) {
     items.length ? h('div', null, h('span', {class: 'muted', text: 'Line item subtotal'}), h('span', {class: 'mono', text: money(subtotal)})) : null,
     h('div', {class: 'grand'}, h('span', {text: 'Quote total'}), h('span', {class: 'mono', text: money(q.total_cents)})),
     mismatch && draft ? btn('Update total to ' + money(subtotal), () => act(async () => { await api('workflows/quote-recalculate', 'POST', {id: q.id}); toast('Quote total updated'); route(); }), 'sm gold') : null);
-  const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog ? btn('From catalog', () => window.JFCatalog.addFromCatalog('quote', q.id), 'sm', 'tag') : null, btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus')) : null), table, totals));
+  const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog && !(ME?.featuresOff || []).includes('catalog') ? btn('From catalog', () => window.JFCatalog.addFromCatalog('quote', q.id), 'sm', 'tag') : null, btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus')) : null), table, totals));
   const margin = q.total_cents ? Math.round((q.total_cents - q.estimated_cost_cents) / q.total_cents * 100) : 0;
   const side = h('div', {class: 'stack'},
     card('Quote details', h('div', {class: 'card-body'}, props([['Client', clientLink(q.customer_id, q.customer_name)], ['Property', q.property_address || '—'], ['Created', fmtDate(q.created_at)]]))),
@@ -769,7 +770,7 @@ function sendQuoteDrawer(q, kind = 'quote') {
     const mail = h('input', {type: 'checkbox', checked: opts.email.ready && !!c.email, disabled: !opts.email.ready || !c.email});
     const msg = h('textarea', {maxLength: 1000, value: q.message || '', placeholder: 'Optional note, e.g. “Thanks for having us out today!”'});
     const why = (ready, reason, has, what) => !has ? 'No ' + what + ' on file for this client.' : ready ? null : reason;
-    body.append(h('p', {class: 'muted', text: inv ? 'The client gets a secure link to their client hub (Garbage Gladiators branding) where they can see the invoice and pay by card' + (q.due_date ? '.' : '. The due date is set from your payment terms (Settings → Company).') + ' You’ll get a notification when they view or pay it.' : 'The client gets a secure link to their client hub (Garbage Gladiators branding). They can choose add-ons, sign to approve' + (q.deposit_cents ? ', pay the ' + money(q.deposit_cents) + ' deposit' : '') + ' or ask for changes. You’ll get a notification when they respond.'}),
+    body.append(h('p', {class: 'muted', text: inv ? 'The client gets a secure link to their client hub (with your branding) where they can see the invoice and pay by card' + (q.due_date ? '.' : '. The due date is set from your payment terms (Settings → Company).') + ' You’ll get a notification when they view or pay it.' : 'The client gets a secure link to their client hub (with your branding). They can choose add-ons, sign to approve' + (q.deposit_cents ? ', pay the ' + money(q.deposit_cents) + ' deposit' : '') + ' or ask for changes. You’ll get a notification when they respond.'}),
       h('label', {class: 'field check'}, sms, h('span', {text: 'Text it to ' + (c.phone || 'the client')})), why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number') ? h('div', {class: 'hint', text: why(opts.sms.ready, opts.sms.reason, !!c.phone, 'mobile number')}) : '',
       h('label', {class: 'field check'}, mail, h('span', {text: 'Email it to ' + (c.email || 'the client') + (opts.email.from ? ' from ' + opts.email.from : '')})), why(opts.email.ready, opts.email.reason, !!c.email, 'email address') ? h('div', {class: 'hint', text: why(opts.email.ready, opts.email.reason, !!c.email, 'email address')}) : '',
       field('Message (optional)', msg),
@@ -894,7 +895,7 @@ async function invoiceLines(inv) {
   const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
     : emptyState('No line items', draft ? 'Add what you did: truck loads, item fees, labor.' : 'This invoice was billed as a single total.');
   const note = draft && items.length && sum !== inv.total_cents ? h('div', {class: 'totals'}, btn('Update total to ' + money(sum), () => act(async () => { await api('workflows/invoice-recalculate', 'POST', {id: inv.id}); toast('Invoice total updated'); route(); }), 'sm gold')) : null;
-  return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog ? btn('From catalog', () => window.JFCatalog.addFromCatalog('invoice', inv.id), 'sm', 'tag') : null, btn('Add line item', () => invoiceItemForm(inv, null, items.length), 'sm', 'plus')) : null), table, note);
+  return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog && !(ME?.featuresOff || []).includes('catalog') ? btn('From catalog', () => window.JFCatalog.addFromCatalog('invoice', inv.id), 'sm', 'tag') : null, btn('Add line item', () => invoiceItemForm(inv, null, items.length), 'sm', 'plus')) : null), table, note);
 }
 function invoiceItemForm(inv, it, count) {
   openDrawer(it ? 'Edit line item' : 'Add line item', body => {
@@ -1098,7 +1099,7 @@ PAGES.settings = async (root, tab, params) => {
   if (!ME) await loadMe();
   const crew = ME?.role !== 'owner' && ME?.access === 'crew';
   if (!tab) tab = crew ? 'account' : 'all';
-  const tabs = crew ? [['account', 'Account']] : [['all', 'All settings'], ['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ['junk', 'Junk removal'], ['usage', 'Usage & health'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  const tabs = crew ? [['account', 'Account']] : [['all', 'All settings'], ['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ['junk', 'Junk removal'], ['usage', 'Usage & health'], ...(ME?.role === 'owner' ? [['features', 'Features']] : []), ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
   if (!tabs.some(([t]) => t === tab) || !SETTINGS[tab]) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';
@@ -1119,12 +1120,12 @@ SETTINGS.company = async root => {
     field('Invoice terms', inp('invoiceTerms', {area: true, max: 1500}), 'Printed at the bottom of every invoice.'),
     field('Payment due', (f.paymentTermsDays = select([['0', 'On receipt'], ['7', '7 days after sending'], ['15', '15 days after sending'], ['30', '30 days after sending']], co.paymentTermsDays || '0', 'Payment due')), 'Sets the due date when you send an invoice. Overdue invoices are flagged.'),
   ], 'Save company details', async () => { await api('company', 'POST', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); toast('Company details saved'); route(); });
-  root.append(card('Company details on quotes & invoices', h('div', {class: 'card-body'}, h('div', {class: 'note', text: 'Customers see these details and the Garbage Gladiators logo on printed quotes and invoices — never the Jobfather name.'}), form)));
+  root.append(card('Company details on quotes & invoices', h('div', {class: 'card-body'}, h('div', {class: 'note', text: 'Customers see these details and your logo on printed quotes and invoices — never the Jobfather name.'}), form)));
   root.lastChild.querySelector('.note').style.marginBottom = '16px';
   const hs = await api('hub/settings');
   const toggle = (k, label, hint) => { const i = h('input', {type: 'checkbox', checked: !!hs[k], onchange: () => act(async () => { await api('hub/settings', 'POST', {[k]: i.checked}); toast('Saved'); })}); return h('div', null, h('label', {class: 'field check'}, i, h('span', {text: label})), hint ? h('div', {class: 'hint', text: hint}) : null); };
   const hub = card('Client hub', h('div', {class: 'card-body stack'},
-    h('p', {class: 'muted', text: 'Each client gets a private Garbage Gladiators page (sent with quotes, or from their client page) to approve and sign quotes, pay deposits and invoices, see upcoming appointments and request new work.'}),
+    h('p', {class: 'muted', text: 'Each client gets a private page with your branding (sent with quotes, or from their client page) to approve and sign quotes, pay deposits and invoices, see upcoming appointments and request new work.'}),
     toggle('autoCreateJob', 'Create a job automatically when a client approves a quote', 'The job is created unscheduled, ready for you to book.'),
     toggle('allowRequests', 'Let clients request new work from their hub'),
     toggle('allowTips', 'Offer a tip (10%, 15%, 20% or custom) when clients pay online', 'Tips are recorded separately from the invoice and aren’t sent to QuickBooks.')));
@@ -1254,7 +1255,7 @@ SETTINGS.integrations = async (root, params) => {
   // Stripe
   if (s.stripe.connected) {
     stack.append(intCard('S', '#635bff', 'Stripe', 'Card payments on invoices. Paid invoices update automatically.', statusBadge(true, s.stripe.mode === 'live' ? 'Connected' : 'Connected · test mode'),
-      h('div', {class: 'note', text: 'Account: ' + s.stripe.account + '. On any sent invoice, click “Copy payment link” to get a Stripe link (buy.stripe.com) for the balance due, and text or email it to the client. They only see Stripe with your business name and logo, and the payment is recorded here automatically. Tip: in Stripe, Settings → Branding, upload the Garbage Gladiators logo so it shows on the payment page.'}),
+      h('div', {class: 'note', text: 'Account: ' + s.stripe.account + '. On any sent invoice, click “Copy payment link” to get a Stripe link (buy.stripe.com) for the balance due, and text or email it to the client. They only see Stripe with your business name and logo, and the payment is recorded here automatically. Tip: in Stripe, Settings → Branding, upload your logo so it shows on the payment page.'}),
       h('div', null, btn('Disconnect Stripe', () => { if (confirm('Disconnect Stripe? Existing payment links will stop accepting cards.')) act(async () => { await api('integrations/stripe/disconnect', 'POST', {}); toast('Stripe disconnected'); route(); }); }, 'sm danger'))));
   } else {
     const key = h('input', {type: 'password', placeholder: 'sk_live_…', autocomplete: 'off', spellcheck: false});
@@ -1395,6 +1396,11 @@ await import('/admin.js').catch(e => console.error('Settings module failed to lo
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);
+// Modules switched off in Settings → Features are hidden (the server refuses them too).
+const OFF_NAV = {phone: ['comms'], marketing: ['marketing'], automations: ['automations'], timesheets: ['time'], catalog: ['catalog']};
+const hiddenNav = new Set((ME?.featuresOff || []).flatMap(k => OFF_NAV[k] || []));
+for (let i = NAV.length - 1; i >= 0; i--) if (Array.isArray(NAV[i]) && hiddenNav.has(NAV[i][0])) NAV.splice(i, 1);
+if (ME?.companyName) { const sm = document.querySelector('.brand-text small'); if (sm) sm.textContent = ME.companyName; document.title = 'Jobfather · ' + ME.companyName; }
 buildNav();
 addEventListener('hashchange', () => { closeDrawer(); route(); window.scrollTo(0, 0); });
 addEventListener('online', () => { if (view.querySelector('.empty strong')?.textContent === 'No connection') { route(); if (!ME) loadMe(); } });

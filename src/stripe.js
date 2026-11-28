@@ -3,6 +3,7 @@ import {getSecret,setSecret,removeSetting} from './settings.js';
 import {hmacHex,safeEqual,randomToken,escapeHtml} from './security.js';
 import {audit} from './auth.js';
 import {notify} from './notify.js';
+import {getCompany,brandLogo,brandStyle} from './documents.js';
 
 const API='https://api.stripe.com/v1/';
 const WEBHOOK_EVENTS=['checkout.session.completed','checkout.session.async_payment_succeeded','charge.refunded'];
@@ -94,13 +95,14 @@ async function invoiceByToken(env,token){
 }
 const money=c=>'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const shortId=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,6).toUpperCase();
-function page(title,body,status=200){
- return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="apple-touch-icon" href="/gg-touch-icon.png"><link rel="stylesheet" href="/style.css"></head><body class="auth-body pay-body"><main class="auth-card pay-card"><div class="pay-brand"><img src="/gg-logo.png" alt="Garbage Gladiators" width="96" height="96"><div><strong>Garbage Gladiators</strong><small>Junk removal</small></div></div>${body}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"}});
+function page(co,title,body,status=200){
+ return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="apple-touch-icon" href="/gg-touch-icon.png"><link rel="stylesheet" href="/style.css">${brandStyle(co)}</head><body class="auth-body pay-body"><main class="auth-card pay-card"><div class="pay-brand"><img src="${escapeHtml(brandLogo(co))}" alt="${escapeHtml(co.name)}" width="96" height="96"><div><strong>${escapeHtml(co.name)}</strong><small>Junk removal</small></div></div>${body}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"}});
 }
 
 export async function payPage(env,token,url){
+ const co=await getCompany(env);
  const inv=await invoiceByToken(env,token);
- if(!inv||inv.status==='void'||inv.status==='draft')return page('Invoice not found','<h1>Invoice not available</h1><p class="muted">This payment link is no longer valid. Please contact us.</p>',404);
+ if(!inv||inv.status==='void'||inv.status==='draft')return page(co,'Invoice not found','<h1>Invoice not available</h1><p class="muted">This payment link is no longer valid. Please contact us.</p>',404);
  const balance=Math.max(0,inv.total_cents-inv.paid_cents),connected=!!(await getSecret(env,KEY));
  const just=url.searchParams.get('paid')==='1';
  let action;
@@ -108,7 +110,7 @@ export async function payPage(env,token,url){
  else if(just)action='<p class="pay-done">Thank you! Your payment is processing and will appear here shortly.</p>';
  else if(connected)action=`<form method="post" action="/pay/${escapeHtml(token)}/checkout"><button class="btn primary pay-btn" type="submit">Pay ${money(balance)} by card</button></form><p class="muted small">Secure payment by Stripe.</p>`;
  else action='<p class="muted">Online card payment isn’t available yet. Please contact us to pay.</p>';
- return page('Invoice #'+shortId(inv.id),`<h1>Invoice #${escapeHtml(shortId(inv.id))}</h1><p class="muted">For ${escapeHtml(inv.customer_name)} · ${escapeHtml(inv.job_title)}</p><dl class="pay-lines"><div><dt>Total</dt><dd>${money(inv.total_cents)}</dd></div><div><dt>Paid</dt><dd>${money(inv.paid_cents)}</dd></div><div class="grand"><dt>Balance due</dt><dd>${money(balance)}</dd></div></dl>${action}`);
+ return page(co,'Invoice #'+shortId(inv.id),`<h1>Invoice #${escapeHtml(shortId(inv.id))}</h1><p class="muted">For ${escapeHtml(inv.customer_name)} · ${escapeHtml(inv.job_title)}</p><dl class="pay-lines"><div><dt>Total</dt><dd>${money(inv.total_cents)}</dd></div><div><dt>Paid</dt><dd>${money(inv.paid_cents)}</dd></div><div class="grand"><dt>Balance due</dt><dd>${money(balance)}</dd></div></dl>${action}`);
 }
 
 export async function payCheckout(env,token,origin){

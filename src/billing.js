@@ -1,7 +1,7 @@
 // Invoice delivery (client hub link by text and/or Gmail), due dates from payment terms, and batch invoicing.
 import {num} from './numbers.js';
 import {audit} from './auth.js';
-import {getCompany} from './documents.js';
+import {getCompany,brandLogo} from './documents.js';
 import {createHubLink,hubOrigin} from './hub.js';
 import {sendEmail,documentEmail,validEmail} from './email.js';
 import {workflow} from './workflows.js';
@@ -38,7 +38,7 @@ export async function sendInvoice(env,user,origin,invoiceId,{sms=false,email=fal
  if(email){
   try{
    if(!validEmail(inv.email))throw new Error('The client has no valid email address');
-   const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+'/gg-logo.png',heading:'Invoice from '+co.name,
+   const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+brandLogo(co),heading:'Invoice from '+co.name,
     intro:`Hi ${first},\n\n${message?.trim()||inv.message||'Thank you for your business!'}\n\nInvoice #${num(inv)} for ${inv.job_title}: ${money(balance)}, ${dueText}.`,
     buttonLabel:'View & pay invoice',url,footer:[co.name,co.phone,co.website].filter(Boolean).join(' · ')});
    await sendEmail(env,{to:inv.email,subject:'Invoice #'+num(inv)+' from '+co.name,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:inv.customer_id,kind:'invoice',userId:user?.id}});

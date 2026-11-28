@@ -5,7 +5,7 @@
 import {num} from './numbers.js';
 import {randomToken,sha256,escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
-import {getCompany} from './documents.js';
+import {getCompany,brandLogo,brandStyle} from './documents.js';
 import {customerOrigin,stripeConnected,createCheckout} from './stripe.js';
 import {notify} from './notify.js';
 import {getPlain,setPlain} from './settings.js';
@@ -115,7 +115,7 @@ export async function sendQuote(env,user,origin,quoteId,{sms=false,email=false,m
  if(email){
   try{
    if(!validEmail(q.email))throw new Error('The client has no valid email address');
-   const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+'/gg-logo.png',heading:'Your quote from '+co.name,
+   const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+brandLogo(co),heading:'Your quote from '+co.name,
     intro:`Hi ${first},\n\n${message?.trim()||q.message||'Thanks for reaching out! Your quote is ready.'}\n\nQuote #${num(q)}: ${money(q.total_cents)}${q.deposit_cents?' (deposit '+money(q.deposit_cents)+')':''}. You can review it, choose add-ons and approve it online.`,
     buttonLabel:'View & approve quote',url,footer:[co.name,co.phone,co.website].filter(Boolean).join(' · ')});
    await sendEmail(env,{to:q.email,subject:'Your quote from '+co.name+' (#'+num(q)+')',fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:q.customer_id,kind:'quote',userId:user?.id}});
@@ -137,8 +137,8 @@ const CSP="default-src 'self'; img-src 'self' data:; style-src 'self'; script-sr
 function page(co,title,body,{status=200,token=null}={}){
  const nav=token?`<nav class="hub-nav"><a href="/hub/${e(token)}">Overview</a><a href="/hub/${e(token)}#quotes">Quotes</a><a href="/hub/${e(token)}#invoices">Invoices</a><a href="/hub/${e(token)}#request">Request work</a></nav>`:'';
  const contact=[co.phone?`<a href="tel:${e(co.phone.replace(/[^+0-9]/g,''))}">${e(co.phone)}</a>`:'',co.email?`<a href="mailto:${e(co.email)}">${e(co.email)}</a>`:'',co.website?e(co.website):''].filter(Boolean).join(' · ');
- return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${e(title)} · ${e(co.name)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="apple-touch-icon" href="/gg-touch-icon.png"><link rel="stylesheet" href="/style.css"><script src="/hub.js" defer></script></head>
-<body class="hub-body"><header class="hub-head"><a class="hub-brand" href="${token?'/hub/'+e(token):'#'}"><img src="/gg-logo.png" alt="" width="44" height="44"><span><strong>${e(co.name)}</strong><small>${e(co.tagline||'')}</small></span></a>${nav}</header>
+ return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${e(title)} · ${e(co.name)}</title><link rel="icon" href="/gg-favicon.ico"><link rel="apple-touch-icon" href="/gg-touch-icon.png"><link rel="stylesheet" href="/style.css"><script src="/hub.js" defer></script>${brandStyle(co)}</head>
+<body class="hub-body"><header class="hub-head"><a class="hub-brand" href="${token?'/hub/'+e(token):'#'}"><img src="${e(brandLogo(co))}" alt="" width="44" height="44"><span><strong>${e(co.name)}</strong><small>${e(co.tagline||'')}</small></span></a>${nav}</header>
 <main class="hub-main">${body}</main><footer class="hub-foot">${contact}</footer></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex','Content-Security-Policy':CSP}});
 }
 const notice=(kind,text)=>`<div class="hub-notice ${kind}">${e(text)}</div>`;
