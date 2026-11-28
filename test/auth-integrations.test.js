@@ -135,9 +135,13 @@ test('calendar feed lists scheduled jobs and rejects wrong tokens',async()=>{
 
 test('scheduled sync is a no-op when QuickBooks and Google are not connected',async()=>{
  const c=await signedIn();const waited=[];
- await worker.scheduled({},c.env,{waitUntil:p=>{waited.push(p);}});
- const [qb,google]=await Promise.all(waited);
- assert.equal(qb,null);assert.equal(google.skipped,true);
+ const {qbScheduled}=await import('../src/quickbooks.js');const {googleScheduled}=await import('../src/google.js');
+ assert.equal(await qbScheduled(c.env),null);assert.equal((await googleScheduled(c.env)).skipped,true);
+ const realFetch=globalThis.fetch;let calls=0;globalThis.fetch=async(...a)=>{calls++;return realFetch(...a);};
+ try{await worker.scheduled({},c.env,{waitUntil:p=>{waited.push(p);}});await Promise.all(waited);}finally{globalThis.fetch=realFetch;}
+ assert.equal(calls,0,'no outside calls when nothing is connected');
+ const {getPlain}=await import('../src/settings.js');const s=await getPlain(c.env,'ops_cron');
+ assert.equal(s.tasks.QuickBooks.ok,true);assert.equal(s.tasks['Google Calendar'].ok,true);
 });
 
 

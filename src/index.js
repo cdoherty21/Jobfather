@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {runScheduled,logError,usage,listErrors,clearErrors,retention,saveRetention} from './ops.js';
 import {getNumbering,saveNumbering} from './numbers.js';
 import {notificationPrefs,saveNotificationPrefs} from './notify.js';
 import {junkSettings,saveJunkSettings,listVehicles,saveVehicle,listMaintenance,addMaintenance,listItems,saveItem,addStarterItems,estimateJob,attachEstimate,getInventory,saveInventory,jobJunk,setJobVehicle,setReceipt,getReceipt} from './junk.js';
@@ -262,6 +263,12 @@ async function route(request,env,ctx){
  m=/^\/api\/custom-values\/(customer|job|quote|invoice)\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return json(await getValues(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await setValues(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ // Usage, health and data retention
+ if(path==='/api/ops/usage'&&method==='GET')return json(await usage(env,user));
+ if(path==='/api/ops/errors'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json(await listErrors(env));}
+ if(path==='/api/ops/errors/clear'&&method==='POST')return json(await clearErrors(env,user));
+ if(path==='/api/ops/retention'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await retention(env));}
+ if(path==='/api/ops/retention'&&method==='POST')return json(await saveRetention(env,user,await request.json()));
  // Universal search, numbering, notification preferences
  if(path==='/api/search'&&method==='GET')return json(await search(env,user,url.searchParams.get('q')));
  if(path==='/api/numbering'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await getNumbering(env));}
@@ -379,9 +386,10 @@ export default {
   try{return await route(request,env,ctx);}
   catch(e){
    const status=e.status||500;
-   if(status>=500&&!e.status)console.error(e);
+   if(status>=500&&!e.status){console.error(e);const u=new URL(request.url);const l=logError(env,request.method+' '+u.pathname,e);if(ctx?.waitUntil)ctx.waitUntil(l);}
    return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
   }
  },
- async scheduled(event,env,ctx){ctx.waitUntil(qbScheduled(env));ctx.waitUntil(googleScheduled(env).catch(e=>console.error('google sync',e)));ctx.waitUntil(commsScheduled(env).catch(e=>console.error('comms',e)));ctx.waitUntil(seriesScheduled(env).catch(e=>console.error('series',e)));ctx.waitUntil(stripeMaintenance(env).catch(e=>console.error('stripe',e)));ctx.waitUntil(automationsScheduled(env).catch(e=>console.error('automations',e)));ctx.waitUntil(processCampaigns(env).catch(e=>console.error('campaigns',e)));},
+ // Every 10 minutes. Each task's result is recorded for Settings → Usage & health; old logs are cleaned up daily.
+ async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env)}));},
 };

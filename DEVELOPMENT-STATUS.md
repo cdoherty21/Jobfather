@@ -36,6 +36,7 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
 | Reports, Home dashboard, daily briefing | `src/reports.js`, `public/insights.js` |
 | Universal search (top bar) | `src/search.js` (UI in `public/app.js`) |
 | Settings index, numbering, service areas, notification preferences | `public/admin.js`, `src/numbers.js`, `src/notify.js` |
+| Usage & health, error log, daily clean-up, scheduled-task tracking | `src/ops.js` (UI in `public/admin.js`) |
 | Junk removal module (estimator, trucks & maintenance, item library, inventory, dump-ticket photos, accuracy/truck reports) | `src/junk.js`, `public/junk.js` |
 | Catalog, packages, custom fields | `src/catalog.js`, `public/catalog.js` |
 | Automation engine (rules, runs, sweeps, defaults A–J) and tasks | `src/automations.js`, `public/automations.js` |
@@ -124,6 +125,11 @@ Last updated: 2026-11-27. Feature-by-feature status is in [FEATURE-PARITY.md](FE
   - company settings gained `defaultServiceName` (replaces hardcoded “Junk removal services” on quotes/hub) and `serviceAreas` (requests outside it are flagged)
   - Settings opens on an “All settings” index
   - fixed: sidebar `nav` CSS leaked into other menus (white text on hover in Reports and Phone settings)
+- **Phase 12B (usage, health, retention):**
+  - migration 0020: `app_errors` (unexpected 500s and failed background tasks; ids, emails and phone numbers are scrubbed; capped at ~200 rows) and clean-up indexes
+  - the cron goes through `runScheduled()`: each task's result is stored in setting `ops_cron` (one write per run), plus a once-a-day `cleanup()` of log data only (expired sessions, login attempts, old activity log, notifications, automation history, optional email bodies, old errors). Business and financial records are never deleted.
+  - `/api/ops/usage`: database size vs 500 MB, row counts, file storage, emails today/month vs Gmail's ~500/day, Stripe fee estimate, Twilio estimate (only when connected), AI status, cron health; warnings at 70%/90%, stale cron (>40 min), failing tasks, error bursts
+  - Worker requests/CPU and D1 read/write counts aren't readable without a Cloudflare API token; the page points to the dashboard
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

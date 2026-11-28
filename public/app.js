@@ -1098,7 +1098,7 @@ PAGES.settings = async (root, tab, params) => {
   if (!ME) await loadMe();
   const crew = ME?.role !== 'owner' && ME?.access === 'crew';
   if (!tab) tab = crew ? 'account' : 'all';
-  const tabs = crew ? [['account', 'Account']] : [['all', 'All settings'], ['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ['junk', 'Junk removal'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
+  const tabs = crew ? [['account', 'Account']] : [['all', 'All settings'], ['account', 'Account'], ['company', 'Company'], ['integrations', 'Integrations'], ['forms', 'Checklists'], ['fields', 'Custom fields'], ['junk', 'Junk removal'], ['usage', 'Usage & health'], ...(ME?.role === 'owner' ? [['team', 'Team'], ['activity', 'Activity']] : [])];
   if (!tabs.some(([t]) => t === tab) || !SETTINGS[tab]) tab = 'account';
   root.append(pageHead('Settings', 'Your account, team access and connected apps.'));
   const nav = h('div', {class: 'tabs card'}); nav.style.marginBottom = '18px';

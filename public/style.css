@@ -298,6 +298,7 @@ a.card:hover{border-color:var(--border-strong);box-shadow:0 4px 12px -4px rgba(1
 .int-body form{display:grid;gap:14px}
 .note{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;color:var(--text-2);font-size:13px}
 .note.warn{background:#fffaeb;border-color:#fedf89;color:#93370d}
+.note.ok{background:#ecfdf3;border-color:#abefc6;color:#05603a}.note.error{background:#fef3f2;border-color:#fecdca;color:#912018}
 .user-menu{position:relative}
 .user-menu .menu{left:auto;right:0;top:44px;min-width:220px}
 .user-menu .menu .who{padding:8px 10px 10px;border-bottom:1px solid var(--border);margin-bottom:4px}
@@ -833,3 +834,6 @@ li.link:hover{background:var(--surface-2)}
 .settings-index .list-plain a:hover{text-decoration:underline}
 .check-list{display:grid;gap:10px}
 .settings-index .card{margin:0}
+.meter{height:8px;border-radius:99px;background:var(--surface-2);overflow:hidden}.meter span{display:block;height:100%;background:#2e7d32;border-radius:99px}
+.meter.medium span{background:#d9a21b}.meter.high span{background:#d92d20}
+.kv-compact{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:0;font-size:14px}.kv-compact dt{color:var(--text-2)}.kv-compact dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
