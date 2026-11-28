@@ -4,78 +4,65 @@ const me = () => window.JF.me();
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const short = c => c == null ? '—' : new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 0}).format(c / 100);
 const change = (a, b) => { if (!b) return a ? 'new' : null; const p = Math.round((a - b) / b * 100); return (p >= 0 ? '▲ ' : '▼ ') + Math.abs(p) + '%'; };
-const HIDE_KEY = 'jf-home-hidden';
-const hidden = () => { try { return new Set(JSON.parse(localStorage.getItem(HIDE_KEY) || '[]')); } catch { return new Set(); } };
-const SECTIONS = [['briefing', 'Daily briefing'], ['actions', 'Action required'], ['revenue', 'Revenue'], ['goal', 'Monthly goal'], ['metrics', 'Key numbers'], ['today', 'Today’s visits & team'], ['activity', 'Recent activity']];
 
-/* ---------- Home ---------- */
+/* ---------- Home: today's operations ---------- */
 const legacyHome = PAGES[''];
+const SKIP_ACTIONS = new Set(['overdue', 'not_invoiced']); // shown as tiles above
 PAGES[''] = async root => {
   const u = me();
   if (u && u.role !== 'owner' && u.access === 'crew') return legacyHome(root);
-  const now = new Date(), startDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const [d, b, around] = await Promise.all([api('insights/dashboard?' + qs({tz: TZ})), api('insights/briefing?' + qs({tz: TZ})), api('jobs?' + qs({scheduled_start_from: new Date(startDay - 7 * 86400000).toISOString(), scheduled_start_to: new Date(startDay.getTime() + 2 * 86400000).toISOString(), limit: 100}))]);
-  const hide = hidden(), show = k => !hide.has(k);
+  const now = new Date(), day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()), day1 = new Date(day0.getTime() + 86400000);
+  const [d, jobs, tasks] = await Promise.all([api('insights/dashboard?' + qs({tz: TZ})), api('jobs?' + qs({scheduled_start_from: day0.toISOString(), scheduled_start_to: day1.toISOString(), limit: 50})), api('tasks').catch(() => [])]);
   const hr = now.getHours();
+  const create = (t, label, ic) => btn(label, () => recordForm(t, null, {}, id => go(({customers: 'clients'}[t] || t) + '/' + enc(id))), 'sm', ic);
   root.append(pageHead(hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening', now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}),
-    btn('Customize', customize, 'ghost'), h('a', {class: 'btn', href: '#/reports'}, icon('calc'), h('span', {text: 'Reports'})), h('a', {class: 'btn', href: '#/schedule'}, icon('calendar'), h('span', {text: 'Schedule'}))));
-  const top = h('div', {class: 'grid two home-top'});
-  if (show('briefing')) top.append(card('Daily briefing', h('ul', {class: 'briefing'}, ...b.lines.map(l => h('li', {text: l})))));
-  if (show('actions')) top.append(card('Action required', d.actions.length ? h('ul', {class: 'list-plain actions-list'}, ...d.actions.map(a => h('li', {class: a.urgent ? 'urgent' : ''}, h('a', {href: a.link}, h('span', {class: 'count-pill', text: String(a.count)}), h('span', {text: a.label}), icon('right')))))
-    : emptyState('All clear', 'Nothing needs your attention right now.')));
-  if (top.children.length) root.append(top);
-  if (show('revenue')) {
-    const box = h('div', {class: 'grid kpis'});
-    for (const [k, label, prev] of [['today', 'Today', 'yesterday'], ['week', 'This week', 'last week'], ['month', 'This month', 'last month'], ['year', 'This year', 'last year']]) {
-      const r = d.revenue[k], c = d.cash[k], ch = change(r.cents, r.prevCents);
-      box.append(h('a', {class: 'card kpi', href: '#/reports?r=revenue'}, h('span', {text: label + ' · invoiced'}), h('strong', {class: 'mono', text: short(r.cents)}),
-        h('small', null, h('span', {text: 'Collected ' + short(c.cents)}), ch ? h('span', {class: 'delta ' + (ch.startsWith('▼') ? 'down' : 'up'), text: ' · ' + ch + ' vs ' + prev}) : null)));
-    }
-    root.append(box);
-  }
-  if (show('goal')) {
-    const g = d.goal, m = d.revenue.month.cents, pct = g ? Math.min(100, Math.round(m / g * 100)) : 0;
-    const bar = h('div', {class: 'progress'}, h('span')); bar.firstChild.style.width = pct + '%';
-    const body = g ? h('div', {class: 'card-body'}, h('div', {class: 'goal-row'}, h('strong', {class: 'mono', text: short(m) + ' of ' + short(g)}), h('span', {class: 'cell-sub', text: pct + '%'})), bar,
-      h('p', {class: 'cell-sub', text: d.projection != null ? 'On pace for about ' + short(d.projection) + ' this month (projection from your month-to-date pace).' : 'A projection appears after the first few days of the month.'}))
-      : h('div', {class: 'card-body'}, h('p', {class: 'cell-sub', text: 'Set a monthly revenue goal to track progress and your projected month.'}));
-    root.append(card('Monthly goal', body, me()?.role === 'owner' ? btn(g ? 'Change' : 'Set goal', () => goalForm(g), 'sm') : null));
-  }
-  if (show('metrics')) {
-    const k = (label, value, sub, href) => h('a', {class: 'card kpi small', href}, h('span', {text: label}), h('strong', {class: 'mono', text: value}), h('small', {text: sub}));
-    const gp = d.grossProfit;
-    root.append(h('div', {class: 'grid kpis metrics'},
-      k('Outstanding', short(d.outstanding.cents), d.outstanding.count + ' unpaid invoice' + (d.outstanding.count === 1 ? '' : 's'), '#/invoices?status=sent'),
-      k('Overdue', short(d.overdue.cents), d.overdue.count ? d.overdue.count + ' past due' : 'Nothing overdue', '#/reports?r=aging'),
-      k('Quotes waiting', String(d.pendingQuotes.count), short(d.pendingQuotes.cents) + ' in value', '#/quotes?status=sent'),
-      k('Quote acceptance', d.acceptanceRate == null ? '—' : d.acceptanceRate + '%', d.acceptanceRate == null ? 'Not enough decided quotes yet' : 'Last 90 days · ' + d.acceptanceSample + ' decided', '#/reports?r=quotes'),
-      k('Average job', d.averageJob == null ? '—' : short(d.averageJob), d.averageJob == null ? 'Needs 3+ invoices' : 'Last 90 days', '#/reports?r=clients'),
-      k('Lead conversion', d.leadConversion == null ? '—' : d.leadConversion + '%', d.leadConversion == null ? 'Needs 3+ requests' : 'Requests quoted · 90 days', '#/reports?r=requests'),
-      k('Job completion', d.completionRate == null ? '—' : d.completionRate + '%', d.completionRate == null ? 'Needs 3+ jobs' : 'Scheduled jobs done · 30 days', '#/jobs?status=completed'),
-      k('Gross profit · month', gp.profitCents == null ? '—' : short(gp.profitCents) + (gp.marginPct != null ? ' · ' + gp.marginPct + '%' : ''), gp.jobs ? gp.jobsWithCosts + ' of ' + gp.jobs + ' jobs have costs' + (gp.jobsWithCosts < gp.jobs ? ' (incomplete)' : '') : 'No completed jobs yet', '#/reports?r=profit')));
-  }
-  if (show('today')) {
-    const key = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toDateString();
-    const today = around.filter(j => j.status !== 'cancelled' && j.scheduled_start && new Date(j.scheduled_start).toDateString() === key).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start));
-    const visits = today.length ? h('ul', {class: 'list-plain'}, ...today.map(j => h('li', null, h('a', {href: '#/jobs/' + enc(j.id)}, h('div', null, h('div', {class: 'cell-main', text: (j.all_day ? 'All day' : new Date(j.scheduled_start).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})) + ' · ' + j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.crew_names ? 'Crew: ' + j.crew_names : 'No crew'].join(' · ')}))), badge('jobs', j.status))))
-      : emptyState('No visits today', 'Jobs scheduled for today show here.', btn('Schedule a job', () => recordForm('jobs', null, {}, id => go('jobs/' + enc(id))), 'sm', 'plus'));
-    const team = d.team.length ? h('ul', {class: 'list-plain'}, ...d.team.map(t => h('li', null, h('span', {class: 'person'}, window.JF.initials(t.name), h('span', {text: t.name})), h('span', {class: 'badge ' + (t.clocked ? 'b-green' : t.jobs ? 'b-blue' : 'b-gray'), text: t.clocked ? 'Clocked in' : t.jobs ? t.jobs + ' job' + (t.jobs === 1 ? '' : 's') + ' today' : 'Available'}))))
-      : h('div', {class: 'card-body'}, h('p', {class: 'cell-sub', text: 'Add crew under Settings → Team to see who’s working today.'}));
-    const g = h('div', {class: 'grid two'}, card('Today’s visits', visits), card('Team today', team)); g.style.marginTop = '18px'; root.append(g);
-  }
-  if (show('activity')) {
-    const c = card('Recent activity', d.activity.length ? h('ul', {class: 'list-plain'}, ...d.activity.map(a => h('li', null, h('a', {href: a.link, text: a.label}), h('span', {class: 'cell-sub', text: new Date(/Z$/.test(a.at) ? a.at : a.at.replace(' ', 'T') + 'Z').toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}))))
-      : emptyState('Nothing yet', 'Payments, requests and quote responses show up here.'));
-    c.style.marginTop = '18px'; root.append(c);
-  }
+    create('requests', 'Request', 'inbox'), create('quotes', 'Quote', 'quote'), create('jobs', 'Job', 'truck'), create('invoices', 'Invoice', 'invoice')));
+  // What needs doing, in order of urgency.
+  const tile = (label, count, sub, href, urgent) => h('a', {class: 'tile' + (count ? (urgent ? ' hot' : ' on') : ''), href}, h('strong', {class: 'mono', text: String(count)}), h('span', {text: label}), sub ? h('small', {text: sub}) : '');
+  const ib = d.inbox;
+  root.append(h('div', {class: 'tiles'},
+    ...(ib ? [tile('Missed calls & voicemails', ib.missed + ib.voicemails, ib.voicemails ? ib.voicemails + ' voicemail' + (ib.voicemails === 1 ? '' : 's') : '', '#/comms?view=calls', true), tile('Unread conversations', ib.unread, '', '#/comms', true)] : []),
+    tile('New requests', d.newRequests, '', '#/requests?status=new', true),
+    tile('Quotes awaiting approval', d.pendingQuotes.count, d.pendingQuotes.count ? short(d.pendingQuotes.cents) : '', '#/quotes?status=sent'),
+    tile('Ready to invoice', d.readyToInvoice.count, d.readyToInvoice.count ? short(d.readyToInvoice.cents) : '', '#/invoices?view=uninvoiced'),
+    tile('Overdue invoices', d.overdue.count, d.overdue.count ? short(d.overdue.cents) : '', '#/reports?r=aging', true)));
+  // Today's jobs
+  const today = jobs.filter(j => j.status !== 'cancelled').sort((a, b) => String(a.scheduled_start).localeCompare(String(b.scheduled_start)));
+  const when = j => j.all_day ? 'All day' : new Date(j.scheduled_start).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'});
+  const maps = a => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(a);
+  const jobList = today.length ? h('ul', {class: 'list-plain today-jobs'}, ...today.map(j => h('li', null,
+    h('span', {class: 'when mono', text: when(j)}),
+    h('a', {class: 'grow', href: '#/jobs/' + enc(j.id)}, h('div', {class: 'cell-main', text: j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.property_address, j.crew_names ? 'Crew: ' + j.crew_names : 'No crew assigned'].filter(Boolean).join(' · ')})),
+    badge('jobs', j.status),
+    j.property_address ? h('a', {class: 'icon-btn', href: maps(j.property_address), target: '_blank', rel: 'noopener', 'aria-label': 'Directions to ' + j.property_address, title: 'Directions'}, icon('pin')) : '')))
+    : emptyState('No jobs today', 'Nothing is scheduled for today.', h('a', {class: 'btn sm', href: '#/schedule', text: 'Open the schedule'}));
+  // Needs attention + tasks
+  const actions = d.actions.filter(a => !SKIP_ACTIONS.has(a.kind));
+  const openTasks = (Array.isArray(tasks) ? tasks : []).slice(0, 6);
+  const taskList = openTasks.length ? h('ul', {class: 'list-plain task-mini'}, ...openTasks.map(t => {
+    const box = h('input', {type: 'checkbox', 'aria-label': 'Mark done: ' + t.title});
+    box.onchange = () => act(async () => { await api('tasks/' + t.id, 'PATCH', {status: 'done'}); toast('Task done'); route(); });
+    const late = t.due_at && new Date(t.due_at) < now;
+    return h('li', null, h('label', {class: 'check-inline grow'}, box, h('span', null, t.link ? h('a', {href: t.link, text: t.title}) : t.title, t.due_at ? h('small', {class: late ? 'late' : 'cell-sub', text: ' · ' + (late ? 'overdue' : 'due ' + new Date(t.due_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}))}) : '')));
+  })) : h('p', {class: 'card-body cell-sub', text: 'No open tasks.'});
+  const side = h('div', {class: 'stack'},
+    actions.length ? card('Needs attention', h('ul', {class: 'list-plain actions-list'}, ...actions.map(a => h('li', {class: a.urgent ? 'urgent' : ''}, h('a', {href: a.link}, h('span', {class: 'count-pill', text: String(a.count)}), h('span', {text: a.label})))))) : '',
+    card('Tasks', taskList, h('a', {class: 'btn sm', href: '#/tasks', text: 'All tasks'})));
+  const grid = h('div', {class: 'grid detail home-grid'}, card('Today’s jobs · ' + today.length, jobList, h('a', {class: 'btn sm', href: '#/schedule', text: 'Schedule'})), side);
+  root.append(grid);
+  // This month
+  const gp = d.grossProfit, m = d.revenue.month, g = d.goal, pct = g ? Math.min(100, Math.round(m.cents / g * 100)) : null;
+  const ch = change(m.cents, m.prevCents);
+  const stat = (label, value, sub) => h('div', {class: 'stat'}, h('span', {text: label}), h('strong', {class: 'mono', text: value}), sub ? h('small', {text: sub}) : '');
+  const month = card('This month', h('div', {class: 'card-body'}, h('div', {class: 'stats'},
+    stat('Invoiced', short(m.cents), ch ? ch + ' vs last month' : ''), stat('Collected', short(d.cash.month.cents), ''),
+    stat('Gross profit', gp.profitCents == null ? '—' : short(gp.profitCents), gp.profitCents == null ? 'Add job costs to see profit' : (gp.marginPct != null ? gp.marginPct + '% margin' : '') + (gp.jobsWithCosts < gp.jobs ? ' · ' + gp.jobsWithCosts + ' of ' + gp.jobs + ' jobs costed' : '')),
+    stat('Outstanding', short(d.outstanding.cents), d.outstanding.count + ' unpaid')),
+    g ? h('div', {class: 'goal'}, h('div', {class: 'goal-row'}, h('span', {class: 'cell-sub', text: 'Goal ' + short(g) + (d.projection != null ? ' · on pace for ' + short(d.projection) : '')}), h('span', {class: 'cell-sub', text: pct + '%'})), (() => { const b = h('div', {class: 'progress'}, h('span')); b.firstChild.style.width = pct + '%'; return b; })()) : ''),
+    h('a', {class: 'btn sm', href: '#/business', text: 'Business'}), me()?.role === 'owner' ? btn(g ? 'Goal' : 'Set goal', () => goalForm(g), 'sm') : '');
+  month.style.marginTop = '18px'; root.append(month);
 };
-function customize() {
-  openDrawer('Customize home', body => {
-    const hide = hidden(), boxes = SECTIONS.map(([k, l]) => { const i = h('input', {type: 'checkbox', checked: !hide.has(k)}); return [k, i, h('label', {class: 'field check'}, i, h('span', {text: l}))]; });
-    body.append(h('p', {class: 'muted', text: 'Choose what shows on your home page (saved on this device).'}), ...boxes.map(b => b[2]));
-    return async () => { localStorage.setItem(HIDE_KEY, JSON.stringify(boxes.filter(b => !b[1].checked).map(b => b[0]))); route(); };
-  }, 'Save');
-}
+
 function goalForm(g) {
   openDrawer('Monthly revenue goal', body => {
     const v = h('input', {type: 'number', min: '0', step: '100', value: g ? g / 100 : ''});
@@ -130,4 +117,22 @@ PAGES.reports = async (root, id, params) => {
   }
   if (r.notes.length) box.append(h('div', {class: 'card-body report-notes'}, ...r.notes.map(n => h('p', {class: 'cell-sub', text: n}))));
   root.append(h('div', {class: 'reports-layout'}, nav, box));
+};
+
+/* ---------- Business: overview of how the business is doing ---------- */
+PAGES.business = async root => {
+  const [b, d] = await Promise.all([api('business/insights?' + qs({tz: TZ})), api('insights/dashboard?' + qs({tz: TZ}))]);
+  root.append(pageHead('Business', 'How the business is doing, in plain numbers.', h('a', {class: 'btn', href: '#/reports'}, icon('chart'), h('span', {text: 'All reports'}))));
+  const k = (label, value, sub, href) => h('a', {class: 'card kpi small', href}, h('span', {text: label}), h('strong', {class: 'mono', text: value}), h('small', {text: sub}));
+  const y = d.revenue.year;
+  root.append(h('div', {class: 'grid kpis metrics'},
+    k('Invoiced this year', short(y.cents), change(y.cents, y.prevCents) ? change(y.cents, y.prevCents) + ' vs last year' : 'Year to date', '#/reports?r=revenue'),
+    k('Average job', d.averageJob == null ? '—' : short(d.averageJob), d.averageJob == null ? 'Needs 3+ invoices' : 'Last 90 days', '#/reports?r=clients'),
+    k('Quote acceptance', d.acceptanceRate == null ? '—' : d.acceptanceRate + '%', d.acceptanceRate == null ? 'Needs 3+ decided quotes' : 'Last 90 days', '#/reports?r=quotes'),
+    k('Lead conversion', d.leadConversion == null ? '—' : d.leadConversion + '%', d.leadConversion == null ? 'Needs 3+ requests' : 'Requests that got a quote', '#/reports?r=requests')));
+  const grid = h('div', {class: 'insights'});
+  for (const i of b.insights) grid.append(h('div', {class: 'card insight'}, h('div', {class: 'card-head'}, h('h3', {text: i.title}), h('a', {class: 'btn sm ghost', href: i.link, text: 'Report'})),
+    h('div', {class: 'card-body'}, h('p', {class: 'headline', text: i.headline}),
+      i.detail.length ? h('dl', {class: 'kv-compact'}, ...i.detail.flatMap(([a, v]) => [h('dt', {text: a}), h('dd', {text: v})])) : '')));
+  grid.style.marginTop = '18px'; root.append(grid);
 };

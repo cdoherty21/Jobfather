@@ -130,15 +130,7 @@ SETTINGS.junk = async root => {
       cached = null; toast('Rates saved');
     }), 'primary')) : h('p', {class: 'cell-sub', text: 'Only an owner can change rates.'}));
   root.append(card('Your rates', rates));
-  // Trucks & trailers
-  const vehicles = await api('junk/vehicles');
-  const vbox = h('div');
-  vbox.append(vehicles.length ? table([['Truck / trailer'], ['Capacity', 'hide-sm'], ['Per mile', 'num hide-sm'], ['Monthly', 'num hide-sm'], ['Maint. (12 mo)', 'num'], ['Next service', 'hide-sm'], ['']],
-    vehicles.map(v => h('tr', {class: v.active ? '' : 'muted'}, td(v.name + (v.active ? '' : ' (retired)')), td([v.capacity_cu_yd && v.capacity_cu_yd + ' cu yd', v.capacity_lb && v.capacity_lb.toLocaleString() + ' lb'].filter(Boolean).join(' · ') || '—', 'hide-sm'),
-      td(money(v.cost_per_mile_cents), 'num hide-sm'), td(money(v.monthly_fixed_cents), 'num hide-sm'), td(money(v.maintenance_12m_cents), 'num'), td(v.next_due || '—', 'hide-sm'),
-      h('td', {class: 'num'}, btn('Service log', () => maintenance(v), 'sm'), btn('Edit', () => vehicleForm(v), 'sm')))))
-    : emptyState('No trucks yet', 'Add your trucks and trailers to plan loads and see what each one earns.'));
-  root.append(card('Trucks & trailers', vbox, btn('Add truck or trailer', () => vehicleForm(null), 'sm', 'plus')));
+  root.append(await fleetCard());
   // Item library
   const items = await api('junk/items?all=1');
   const ibox = h('div');
@@ -148,6 +140,25 @@ SETTINGS.junk = async root => {
     : emptyState('No items yet', 'Add the things you haul most, with typical weights. Or start from a list of common items and adjust it.'));
   root.append(card('Item weights & volumes', h('div', null, h('p', {class: 'card-body cell-sub', text: 'Typical values used by the estimator. They’re estimates — adjust them to match your dump tickets.'}), ibox),
     btn('Add item', () => itemForm(null), 'sm', 'plus'), ...(items.length ? [] : [btn('Add common items list', () => act(async () => { const r = await api('junk/items/starter', 'POST', {}); toast(r.added + ' items added — edit any that don’t match your loads'); route(); }), 'sm')])));
+};
+async function fleetCard() {
+  const vehicles = await api('junk/vehicles');
+  const vbox = h('div');
+  vbox.append(vehicles.length ? table([['Truck / trailer'], ['Capacity', 'hide-sm'], ['Per mile', 'num hide-sm'], ['Monthly', 'num hide-sm'], ['Maint. (12 mo)', 'num'], ['Next service', 'hide-sm'], ['']],
+    vehicles.map(v => h('tr', {class: v.active ? '' : 'muted'}, td(v.name + (v.active ? '' : ' (retired)')), td([v.capacity_cu_yd && v.capacity_cu_yd + ' cu yd', v.capacity_lb && v.capacity_lb.toLocaleString() + ' lb'].filter(Boolean).join(' · ') || '—', 'hide-sm'),
+      td(money(v.cost_per_mile_cents), 'num hide-sm'), td(money(v.monthly_fixed_cents), 'num hide-sm'), td(money(v.maintenance_12m_cents), 'num'), td(v.next_due || '—', 'hide-sm'),
+      h('td', {class: 'num'}, btn('Service log', () => maintenance(v), 'sm'), btn('Edit', () => vehicleForm(v), 'sm')))))
+    : emptyState('No trucks yet', 'Add your trucks and trailers to plan loads and see what each one earns.'));
+  return card('Trucks & trailers', vbox, btn('Add truck or trailer', () => vehicleForm(null), 'sm', 'plus'));
+}
+/* ---------- Business → Fleet ---------- */
+PAGES.fleet = async root => {
+  root.append(pageHead('Fleet', 'Trucks and trailers, service history and what each one earns.', h('a', {class: 'btn', href: '#/reports?r=vehicles', text: 'Truck profitability report'})));
+  const s = await settings(true).catch(() => null);
+  if (!s?.enabled) { root.append(card('Fleet', emptyState('Junk removal tools are off', 'Turn them on in Settings → Features to track trucks.'))); return; }
+  root.append(await fleetCard());
+  const due = (await api('junk/vehicles')).filter(v => v.active && v.next_due);
+  if (due.length) { const c = card('Upcoming service', h('ul', {class: 'list-plain'}, ...due.sort((a, b) => a.next_due.localeCompare(b.next_due)).map(v => h('li', null, h('span', {class: 'grow', text: v.name}), h('span', {class: new Date(v.next_due) < new Date() ? 'late' : 'cell-sub', text: (new Date(v.next_due) < new Date() ? 'Overdue · ' : 'Due ') + v.next_due}))))); c.style.marginTop = '18px'; root.append(c); }
 };
 function vehicleForm(v) {
   openDrawer(v ? 'Edit ' + v.name : 'Add truck or trailer', body => {

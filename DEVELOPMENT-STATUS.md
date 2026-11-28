@@ -145,6 +145,18 @@ Last updated: 2026-11-28 (Phases 1–12 done; production migrations through 0021
   - `test/security-audit.test.js` collects every route from the router: signed-out requests get 401, crew get 403 outside `crewAllowed`, cross-site and non-JSON writes get 403, and security headers are checked on the app, API and hub.
   - The service worker's never-cache list now also covers `/u/` and `/brand/`. The QuickBooks fake moved to `test/qb-helpers.js`.
 
+## Upgrade 2 (usability, reliability, automation): in progress
+Audit result: most requested capabilities already existed, so this upgrade mostly reorganizes and extends them. Phases: U1 navigation/Home/Business → U2 invoicing & payments → U3 scheduling → U4 estimating/clients/jobs → U5 communications → U6 customer hub & booking → U7 automations & mobile → U8 polish & verification.
+- **U1 (done):**
+  - Sidebar has 10 destinations. `GROUPS`/`PARENT` in `public/app.js` map the older routes (which still work) to a destination plus a secondary tab:
+    - Home → Tasks
+    - Quotes → Job costing
+    - Invoices → Payments
+    - Business → Reports, Marketing, Timesheets, Expenses, Fleet
+    - Settings → Products & services, Automations
+  - Home (`public/insights.js`) puts action first: missed calls and unread messages (only for people with phone access), new requests, quotes awaiting approval, ready to invoice and overdue invoices. Then today's jobs with directions, Needs attention, tasks with one-tap done, this month's figures and the goal, and quick-create buttons.
+  - The Business overview (`src/business.js`) turns the existing reports into plain-English insights. `PAGES.fleet` lives in `public/junk.js`.
+
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
    - keep splitting `public/app.js` into modules (`public/team.js` is the pattern: import shared helpers from `window.JF`)

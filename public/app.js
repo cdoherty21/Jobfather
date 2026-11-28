@@ -17,6 +17,8 @@ function h(tag, attrs, ...kids) {
   return node;
 }
 const ICONS = {
+  briefcase: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM9 8V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M3 13h18',
+  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   calendar: 'M7 3v3M17 3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
   users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM22 19v-1a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.74',
@@ -422,16 +424,29 @@ function clientPicker({allowNew = true} = {}) {
 }
 
 /* ---------- Layout chrome ---------- */
+// Ten main destinations. Older pages keep their addresses (#/payments, #/reports…) and show up as tabs
+// inside the destination they belong to (see GROUPS).
 const NAV = [
-  ['', 'home', 'Home'], ['tasks', 'check', 'Tasks'], ['reports', 'chart', 'Reports'], ['comms', 'phone', 'Communications'], ['schedule', 'calendar', 'Schedule'], ['clients', 'users', 'Clients'],
-  null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'], ['payments', 'card', 'Payments'],
-  'Operations', ['time', 'clock', 'Timesheets'], ['automations', 'bolt', 'Automations'], ['catalog', 'tag', 'Products & services'], ['marketing', 'megaphone', 'Marketing'], ['expenses', 'expense', 'Expenses'], ['estimator', 'calc', 'Job costing'], ['settings', 'plug', 'Apps & settings'],
+  ['', 'home', 'Home'], ['schedule', 'calendar', 'Schedule'], ['comms', 'phone', 'Communications'], ['clients', 'users', 'Clients'],
+  null, ['requests', 'inbox', 'Requests'], ['quotes', 'quote', 'Quotes'], ['jobs', 'truck', 'Jobs'], ['invoices', 'invoice', 'Invoices'],
+  '', ['business', 'briefcase', 'Business'], ['settings', 'gear', 'Settings'],
 ];
+// Secondary tabs: [route, label, feature that can switch it off].
+const GROUPS = {
+  '': [['', 'Today'], ['tasks', 'Tasks']],
+  quotes: [['quotes', 'Quotes'], ['estimator', 'Job costing']],
+  invoices: [['invoices', 'Invoices'], ['payments', 'Payments']],
+  business: [['business', 'Overview'], ['reports', 'Reports'], ['marketing', 'Marketing', 'marketing'], ['time', 'Timesheets', 'timesheets'], ['expenses', 'Expenses'], ['fleet', 'Fleet', 'junk']],
+  settings: [['settings', 'Settings'], ['catalog', 'Products & services', 'catalog'], ['automations', 'Automations', 'automations']],
+};
+const PARENT = {};
+for (const [g, tabs] of Object.entries(GROUPS)) for (const [r] of tabs) PARENT[r.split('/')[0]] = g;
+
 function buildNav() {
   const nav = $('#nav');
   for (const item of NAV) {
     if (item === null) { nav.append(h('div', {class: 'nav-label', text: 'Workflow'})); continue; }
-    if (typeof item === 'string') { nav.append(h('div', {class: 'nav-label', text: item})); continue; }
+    if (typeof item === 'string') { nav.append(item ? h('div', {class: 'nav-label', text: item}) : h('div', {class: 'nav-gap'})); continue; }
     const [path, ic, label] = item;
     nav.append(h('a', {href: '#/' + path, 'data-path': path}, icon(ic), h('span', {text: label})));
   }
@@ -495,13 +510,16 @@ async function route() {
   const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const [section = '', id] = path.split('/').map(decodeURIComponent);
   const params = new URLSearchParams(query);
-  for (const a of $('#nav').querySelectorAll('a')) a.classList.toggle('active', a.dataset.path === section);
+  const crewMode = document.body.classList.contains('crew-mode');
+  const parent = crewMode ? section : (PARENT[section] ?? section);
+  for (const a of $('#nav').querySelectorAll('a')) a.classList.toggle('active', a.dataset.path === parent);
   const root = h('div');
   view.replaceChildren(h('div', {class: 'card card-body'}, h('div', {class: 'skeleton'}), h('div', {class: 'skeleton'}), h('div', {class: 'skeleton'})));
   try {
     const page = PAGES[section];
     if (!page) throw new Error('Page not found');
     await page(root, id, params);
+    if (!crewMode && GROUPS[parent] && !id) groupTabs(root, parent, section, params);
     if (seq !== renderSeq) return;
     view.replaceChildren(root);
     document.title = (root.querySelector('h1')?.textContent || 'Jobfather') + ' · Jobfather';
@@ -511,6 +529,17 @@ async function route() {
     const featureOff = /feature is turned off/i.test(e.message || '');
     view.replaceChildren(h('div', {class: 'card'}, h('div', {class: 'empty'}, h('strong', {text: off ? 'No connection' : featureOff ? 'This feature is turned off' : 'Something went wrong'}), h('span', {text: off ? 'You’re offline or the signal dropped. Your work is safe — this page reloads by itself when you’re back online.' : e.message}), h('div', null, off ? btn('Try again', () => route(), 'primary') : h('a', {class: 'btn', href: '#/', text: 'Back to home'})))));
   }
+}
+
+// Secondary tabs under a page title, e.g. Business → Overview · Reports · Marketing · Timesheets…
+function groupTabs(root, parent, section, params) {
+  const off = new Set(ME?.featuresOff || []);
+  const tabs = GROUPS[parent].filter(([, , f]) => !f || !off.has(f));
+  if (tabs.length < 2) return;
+  const bar = h('nav', {class: 'subtabs', 'aria-label': 'Sections'}, ...tabs.map(([r, label]) => h('a', {href: '#/' + r, class: r === section ? 'active' : '', 'aria-current': r === section ? 'page' : null, text: label})));
+  const head = root.querySelector('.page-head, .detail-head');
+  if (head) head.after(bar); else root.prepend(bar);
+  void params;
 }
 
 /* ---------- Shared page pieces ---------- */
@@ -855,6 +884,7 @@ PAGES.invoices = async (root, id, params) => {
   await listPage(root, params, {table: 'invoices', path: 'invoices', title: 'Invoices', newLabel: 'New invoice', tabs: ['draft', 'sent', 'partial', 'paid'], extra: () => btn('Invoice completed jobs', batchInvoiceDrawer, '', 'invoice'),
     emptyTitle: 'No invoices yet', emptyText: 'Create invoices from completed jobs.', href: r => '#/invoices/' + enc(r.id),
     cols: [{label: 'Client', render: r => h('div', {class: 'person'}, initials(r.customer_name), two(r.customer_name, 'Invoice #' + docNo(r)))}, {label: 'Job', hideSm: true, render: r => r.job_title}, {label: 'Status', render: r => r.due_date && ['sent', 'partial'].includes(r.status) && r.due_date < localYmd(new Date()) ? h('span', {class: 'badge b-red', text: 'Overdue'}) : badge('invoices', r.status)}, {label: 'Total', num: true, render: r => money(r.total_cents)}, {label: 'Balance', num: true, render: r => ['void', 'draft'].includes(r.status) ? '—' : money(r.total_cents - r.paid_cents)}]});
+  if (params.get('view') === 'uninvoiced') setTimeout(batchInvoiceDrawer, 0);
 };
 async function invoiceDetail(root, id) {
   const [inv, payments, ints] = await Promise.all([api('invoices/' + enc(id)), api('payments?' + qs({invoice_id: id, limit: 100})), api('integrations').catch(() => null)]);
@@ -1397,7 +1427,7 @@ await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);
 // Modules switched off in Settings → Features are hidden (the server refuses them too).
-const OFF_NAV = {phone: ['comms'], marketing: ['marketing'], automations: ['automations'], timesheets: ['time'], catalog: ['catalog']};
+const OFF_NAV = {phone: ['comms']};
 const hiddenNav = new Set((ME?.featuresOff || []).flatMap(k => OFF_NAV[k] || []));
 for (let i = NAV.length - 1; i >= 0; i--) if (Array.isArray(NAV[i]) && hiddenNav.has(NAV[i][0])) NAV.splice(i, 1);
 if (ME?.companyName) { const sm = document.querySelector('.brand-text small'); if (sm) sm.textContent = ME.companyName; document.title = 'Jobfather · ' + ME.companyName; }

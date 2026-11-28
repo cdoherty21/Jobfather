@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {businessInsights} from './business.js';
 import {getFeatures,saveFeatures,moduleBlocked,disabledModules} from './features.js';
 import {runScheduled,logError,usage,listErrors,clearErrors,retention,saveRetention} from './ops.js';
 import {getNumbering,saveNumbering} from './numbers.js';
@@ -273,6 +274,7 @@ async function route(request,env,ctx){
  if(path==='/api/features'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await getFeatures(env));}
  if(path==='/api/features'&&method==='POST')return json(await saveFeatures(env,user,await request.json()));
  if(path==='/api/brand/logo'&&method==='POST')return json(await setLogo(env,user,await request.json()));
+ if(path==='/api/business/insights'&&method==='GET')return json(await businessInsights(env,user,{tz:url.searchParams.get('tz')||'America/New_York'}));
  // Usage, health and data retention
  if(path==='/api/ops/usage'&&method==='GET')return json(await usage(env,user));
  if(path==='/api/ops/errors'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json(await listErrors(env));}

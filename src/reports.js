@@ -70,7 +70,13 @@ export async function dashboard(env,user,url){
  const team=(await D.prepare(`SELECT u.id,coalesce(u.name,u.username) name,(SELECT count(*) FROM job_assignments a JOIN jobs j ON j.id=a.job_id WHERE a.user_id=u.id AND j.status<>'cancelled' AND j.scheduled_start<? AND coalesce(j.scheduled_end,j.scheduled_start)>=?) jobs,
   (SELECT 1 FROM time_entries t WHERE t.user_id=u.id AND t.ended_at IS NULL) clocked FROM users u WHERE u.disabled=0 AND (u.access='crew' OR u.id IN (SELECT user_id FROM job_assignments)) ORDER BY name`).bind(iso(dayEnd),iso(dayStart)).all()).results;
  const acc=one(3),conv=one(5),comp=one(7);
- return {tz,revenue:rev,cash,goal:goals.monthlyRevenueCents||null,projection,
+ // Calls and texts waiting for someone (only for people who can use the phone system).
+ let inbox=null;
+ try{const {requireComm}=await import('./comms/core.js');await requireComm(env,user,'agent');
+  const ib=await D.prepare("SELECT (SELECT count(*) FROM comm_conversations WHERE unread>0) unread,(SELECT count(*) FROM comm_calls WHERE direction='in' AND outcome='missed' AND seen=0) missed,(SELECT count(*) FROM comm_calls WHERE direction='in' AND outcome='voicemail' AND seen=0) voicemails").first();
+  inbox={unread:ib.unread,missed:ib.missed,voicemails:ib.voicemails};}catch{}
+ const ready=await D.prepare("SELECT count(*) n,coalesce(sum((SELECT total_cents FROM quotes q WHERE q.id=j.quote_id)),0) v FROM jobs j WHERE j.status='completed' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id=j.id)").first();
+ return {tz,revenue:rev,cash,goal:goals.monthlyRevenueCents||null,projection,inbox,readyToInvoice:{count:ready.n,cents:ready.v},
   outstanding:{cents:one(0).bal,count:one(0).n},overdue:{cents:one(1).bal,count:one(1).n},pendingQuotes:{count:one(2).n,cents:one(2).v},
   acceptanceRate:(acc.a||0)+(acc.d||0)>=3?pct(acc.a||0,(acc.a||0)+(acc.d||0)):null,acceptanceSample:(acc.a||0)+(acc.d||0),
   newRequests:one(4).n,leadConversion:conv.n>=3?pct(conv.conv||0,conv.n):null,leadSample:conv.n,
@@ -117,7 +123,7 @@ async function recentActivity(env){
 }
 
 // ---------- Job profitability ----------
-async function jobProfit(env,from,to){
+export async function jobProfit(env,from,to){
  const rows=(await env.DB.prepare(`SELECT j.id,j.title,j.scheduled_start,c.name customer_name,
    (SELECT coalesce(sum(i.total_cents),0) FROM invoices i WHERE i.job_id=j.id AND i.status IN ('sent','partial','paid')) invoiced,
    (SELECT total_cents FROM quotes q WHERE q.id=j.quote_id) quoted,(SELECT estimated_cost_cents FROM quotes q WHERE q.id=j.quote_id) est_cost,
