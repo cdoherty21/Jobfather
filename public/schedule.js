@@ -40,10 +40,10 @@ PAGES.schedule = async (root, id, params) => {
   const view = params.get('view') === 'day' ? 'day' : 'week';
   const who = params.get('crew') || '';
   const members = await api('team/members').catch(() => []);
-  const link = o => '#/schedule?' + qs({view, crew: who, week: params.get('week'), day: params.get('day'), ...o});
+  const link = o => '#/schedule?' + qs({view, crew: who, week: params.get('week'), day: params.get('day'), mode: params.get('mode'), ...o});
   const crewSel = select(members.map(m => [m.id, m.name]), who, 'Everyone');
   crewSel.onchange = () => { location.hash = link({crew: crewSel.value}); };
-  const tabs = h('div', {class: 'seg'}, h('a', {href: link({view: 'week'}), class: view === 'week' ? 'on' : '', text: 'Week'}), h('a', {href: link({view: 'day'}), class: view === 'day' ? 'on' : '', text: 'Day & route'}));
+  const tabs = h('div', {class: 'seg'}, h('a', {href: link({view: 'day'}), class: view === 'day' ? 'on' : '', text: 'Day'}), h('a', {href: link({view: 'week'}), class: view === 'week' ? 'on' : '', text: 'Week'}), h('a', {href: link({view: 'month'}), text: 'Month'}), h('a', {href: link({view: 'dispatch'}), text: 'Dispatch'}));
   if (view === 'day') return dayView(root, params, {tabs, crewSel, who, link});
 
   const base = params.get('week') ? new Date(params.get('week') + 'T00:00:00') : new Date();
@@ -51,11 +51,14 @@ PAGES.schedule = async (root, id, params) => {
   const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
   const shift = n => link({week: ymd(new Date(start.getFullYear(), start.getMonth(), start.getDate() + n))});
   const [all, unscheduled] = await Promise.all([api('jobs?' + qs({scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 50})).then(r => r.filter(j => !j.scheduled_start))]);
+  const [crews, conflicts] = await Promise.all([api('crews').catch(() => []), api('schedule/conflicts?' + qs({from: start.toISOString(), to: end.toISOString()})).catch(() => ({}))]);
+  const crewColor = Object.fromEntries(crews.map(c => [c.id, c.color]));
   const mine = j => !who || (j.crew_ids || '').split(',').includes(who);
   const jobs = all.filter(mine), byId = Object.fromEntries([...all, ...unscheduled].map(j => [j.id, j]));
   const label = start.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ' – ' + new Date(end - 86400000).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
   root.append(pageHead('Schedule', label, tabs, crewSel,
     h('a', {class: 'btn', href: link({week: ''}), text: 'Today'}), h('a', {class: 'icon-btn', href: shift(-7), 'aria-label': 'Previous week'}, icon('left')), h('a', {class: 'icon-btn', href: shift(7), 'aria-label': 'Next week'}, icon('right')),
+    h('a', {class: 'btn', href: '#/schedule?view=crews', text: 'Crews'}), h('a', {class: 'btn', href: '#/schedule?view=timeoff', text: 'Time off'}),
     btn('New job', () => recordForm('jobs', null, {}, x => go('jobs/' + enc(x))), 'primary', 'plus')));
   const week = h('div', {class: 'week'}), today = ymd(new Date());
   for (let i = 0; i < 7; i++) {
@@ -63,7 +66,8 @@ PAGES.schedule = async (root, id, params) => {
     const dayJobs = jobs.filter(j => j.status !== 'cancelled' && covers(j, key)).sort((a, b) => (b.all_day || 0) - (a.all_day || 0) || a.scheduled_start.localeCompare(b.scheduled_start));
     const when = j => j.all_day ? 'All day' : firstDay(j) === key ? time(j.scheduled_start) : 'Cont.';
     const at9 = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9).toISOString();
-    const body = h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status + (j.all_day ? ' all-day' : ''), href: '#/jobs/' + enc(j.id), draggable: firstDay(j) === key ? 'true' : 'false', 'data-id': j.id, title: 'Drag to another day to move it'},
+    const body = h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status + (j.all_day ? ' all-day' : '') + (conflicts[j.id] ? ' conflict' : ''), style: j.crew_id && crewColor[j.crew_id] ? '--crew:' + crewColor[j.crew_id] : null, href: '#/jobs/' + enc(j.id), draggable: firstDay(j) === key ? 'true' : 'false', 'data-id': j.id, title: conflicts[j.id] ? '⚠ ' + conflicts[j.id].map(c => c.name + ': ' + c.detail).join('; ') : 'Drag to another day to move it'},
+      conflicts[j.id] ? h('span', {class: 'event-warn', text: '⚠ Conflict'}) : null,
       h('b', {text: when(j) + ' · ' + j.title}), h('span', {text: j.customer_name || ''}), j.crew_names ? h('span', {class: 'event-crew', text: initials(j.crew_names)}) : null, j.series_id ? h('span', {class: 'event-repeat', title: 'Recurring', text: '↻'}) : null)));
     body.addEventListener('dragover', e => { e.preventDefault(); body.classList.add('drop'); });
     body.addEventListener('dragleave', () => body.classList.remove('drop'));
@@ -86,7 +90,8 @@ PAGES.schedule = async (root, id, params) => {
 async function dayView(root, params, {tabs, crewSel, who, link}) {
   const key = params.get('day') || ymd(new Date());
   const [y, m, d] = key.split('-').map(Number), from = new Date(y, m - 1, d), to = new Date(y, m - 1, d + 1);
-  const r = await api('schedule/route?' + qs({from: from.toISOString(), to: to.toISOString(), user_id: who}));
+  const mode = params.get('mode') === 'times' ? 'times' : '';
+  const r = await api('schedule/route?' + qs({from: from.toISOString(), to: to.toISOString(), user_id: who, mode: mode || null}));
   const shift = n => link({day: ymd(new Date(y, m - 1, d + n))});
   root.append(pageHead('Schedule', from.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}), tabs, crewSel,
     h('a', {class: 'btn', href: link({day: ''}), text: 'Today'}), h('a', {class: 'icon-btn', href: shift(-1), 'aria-label': 'Previous day'}, icon('left')), h('a', {class: 'icon-btn', href: shift(1), 'aria-label': 'Next day'}, icon('right'))));
@@ -97,7 +102,8 @@ async function dayView(root, params, {tabs, crewSel, who, link}) {
     h('a', {href: '#/jobs/' + enc(j.id), class: 'grow'}, h('div', {class: 'cell-main', text: (j.all_day ? 'All day' : time(j.scheduled_start)) + ' · ' + j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.address, j.crew_names ? 'Crew: ' + j.crew_names : null].filter(Boolean).join(' · ')})),
     badge('jobs', j.status))));
   const summary = h('div', {class: 'card-body route-summary'},
-    h('div', null, h('strong', {text: order.length + ' stop' + (order.length === 1 ? '' : 's')}), h('span', {class: 'cell-sub', text: ' · about ' + r.estimatedMiles + ' miles driving (estimate)'})),
+    h('div', null, h('strong', {text: order.length + ' stop' + (order.length === 1 ? '' : 's')}), h('span', {class: 'cell-sub', text: ' · about ' + r.estimatedMiles + ' miles, ' + (r.estimatedDriveMinutes >= 60 ? Math.floor(r.estimatedDriveMinutes / 60) + ' h ' : '') + (r.estimatedDriveMinutes % 60) + ' min driving (estimate)'})),
+    h('div', {class: 'seg small'}, h('a', {href: link({view: 'day', day: key, mode: ''}), class: mode ? '' : 'on', text: 'Shortest drive'}), h('a', {href: link({view: 'day', day: key, mode: 'times'}), class: mode ? 'on' : '', text: 'Appointment order'})),
     r.mapsUrl ? h('a', {class: 'btn primary', href: r.mapsUrl, target: '_blank', rel: 'noopener'}, icon('pin'), h('span', {text: 'Open route in Google Maps'})) : null);
   const notes = [r.note, r.missing.length ? r.missing.length + ' job' + (r.missing.length === 1 ? '' : 's') + ' couldn’t be placed on the map (' + r.missing.map(x => x.address ? x.title : x.title + ': no address').join(', ') + '). Check the address spelling.' : null].filter(Boolean);
   const mapBox = h('div', {class: 'route-map', role: 'img', 'aria-label': 'Map of today’s stops'});
@@ -130,7 +136,7 @@ async function drawMap(box, r) {
 export async function seriesCard(j, side) {
   if (j.series_id) {
     const s = await api('series/' + j.series_id);
-    const what = FREQ[s.frequency] + (s.all_day ? ', all day' : ' at ' + new Date('2000-01-01T' + s.time_of_day).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})) + (s.until_date ? ' until ' + new Date(s.until_date + 'T12:00').toLocaleDateString() : '');
+    const what = (s.schedule || FREQ[s.frequency]) + (s.all_day ? ', all day' : ' at ' + new Date('2000-01-01T' + s.time_of_day).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})) + (s.until_date ? ' until ' + new Date(s.until_date + 'T12:00').toLocaleDateString() : '');
     side.prepend(card('Recurring', h('div', {class: 'card-body'}, h('p', {text: s.active ? what : 'Stopped. No more visits are created.'}), h('p', {class: 'cell-sub', text: s.visits + ' visits so far · new visits are added about 8 weeks ahead'})),
       s.active ? btn('Stop repeating', () => stopSeries(s), 'sm danger') : null));
   } else if (j.scheduled_start && ['scheduled', 'unscheduled'].includes(j.status)) {
@@ -141,14 +147,25 @@ function seriesForm(j) {
   openDrawer('Make “' + j.title + '” recurring', async body => {
     const allDay = !!j.all_day, s = parse(j.scheduled_start);
     const startDate = allDay ? utcYmd(j.scheduled_start) : ymd(s);
-    const freq = select(Object.entries(FREQ), 'weekly', 'How often');
+    const freq = select([...Object.entries(FREQ), ['custom', 'Custom…']], 'weekly', 'How often');
+    const every = h('input', {type: 'number', min: '1', max: '52', value: '1', step: '1'}), unit = select([['week', 'weeks'], ['day', 'days'], ['month', 'months']], 'week');
+    const W = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], dow0 = (allDay ? new Date(startDate + 'T00:00:00Z').getUTCDay() : s.getDay());
+    const days = W.map((n, i) => h('label', {class: 'chip-check'}, h('input', {type: 'checkbox', value: String(i), checked: i === dow0}), h('span', {text: n})));
+    const nth = select([['', 'On the same date each month'], ['1', 'On the 1st'], ['2', 'On the 2nd'], ['3', 'On the 3rd'], ['4', 'On the 4th'], ['-1', 'On the last']], '');
+    const wday = select(W.map((n, i) => [String(i), n]), String(dow0));
+    const weekRow = h('div', {class: 'chip-row'}, ...days), monthRow = h('div', {class: 'row2'}, field('Day of month', nth), field('Weekday', wday));
+    const custom = h('div', {class: 'stack', hidden: true}, h('div', {class: 'row2'}, field('Every', every), field('Unit', unit)), weekRow, monthRow);
+    const sync = () => { custom.hidden = freq.value !== 'custom'; weekRow.hidden = unit.value !== 'week'; monthRow.hidden = unit.value !== 'month'; wday.disabled = !nth.value; };
+    freq.onchange = unit.onchange = nth.onchange = sync; sync();
+    const crews = await api('crews').catch(() => []);
+    const crewSel = select(crews.map(c => [c.id, c.name + ' (' + c.members.map(m => m.name).join(', ') + ')']), '', 'No crew (keep this job’s people)');
     const until = h('input', {type: 'date', min: startDate});
     const dur = allDay ? null : Math.max(15, Math.round(((j.scheduled_end ? parse(j.scheduled_end) : new Date(s.getTime() + 7200000)) - s) / 60000));
     const crew = await api('jobs/' + enc(j.id) + '/crew');
-    body.append(h('p', {class: 'muted', text: 'Starting ' + jobWhen(j) + '. This job becomes the first visit.'}), field('Repeat', freq), field('End date (optional)', until, 'Leave empty to keep going until you stop it.'),
+    body.append(h('p', {class: 'muted', text: 'Starting ' + jobWhen(j) + '. This job becomes the first visit.'}), field('Repeat', freq), custom, crews.length ? field('Book a crew on every visit', crewSel) : '', field('End date (optional)', until, 'Leave empty to keep going until you stop it.'),
       h('div', {class: 'note', text: (j.quote_id ? 'Each visit is billed at the linked quote total.' : 'Tip: link an approved quote to the job first if each visit has a fixed price, so visits can be invoiced in one click.') + (crew.length ? ' Crew on every visit: ' + crew.map(c => c.name).join(', ') + '.' : '') + ' Clients don’t get a "booked" text for each visit; day-before reminders still go out if turned on.'}));
     return async () => {
-      const r = await api('series', 'POST', {customer_id: j.customer_id, property_id: j.property_id, quote_id: j.quote_id, title: j.title, frequency: freq.value, start_date: startDate, time_of_day: allDay ? null : pad(s.getHours()) + ':' + pad(s.getMinutes()), duration_minutes: dur, all_day: allDay, until_date: until.value || null, tz: TZ, crew: crew.map(c => c.id), from_job_id: j.id});
+      const r = await api('series', 'POST', {customer_id: j.customer_id, property_id: j.property_id, quote_id: j.quote_id, title: j.title, frequency: freq.value === 'custom' ? 'weekly' : freq.value, rule: freq.value === 'custom' ? {every: Number(every.value) || 1, unit: unit.value, weekdays: days.map(l => l.querySelector('input')).filter(x => x.checked).map(x => Number(x.value)), ...(unit.value === 'month' && nth.value ? {nth: Number(nth.value), weekday: Number(wday.value)} : {})} : null, crew_id: crewSel.value || null, start_date: startDate, time_of_day: allDay ? null : pad(s.getHours()) + ':' + pad(s.getMinutes()), duration_minutes: dur, all_day: allDay, until_date: until.value || null, tz: TZ, crew: crew.map(c => c.id), from_job_id: j.id});
       toast(r.created + ' upcoming visits added'); route();
     };
   }, 'Make recurring');

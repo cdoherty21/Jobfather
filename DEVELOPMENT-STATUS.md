@@ -176,6 +176,20 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
   - **Reconciliation:** `/api/billing/reconcile`, plus a "Check records" button on Payments.
   - **Tap to Pay:** not possible from a web app. Stripe Terminal's Tap to Pay needs a native iOS/Android app. Instead, "Collect on site" shows a QR code of the client's pay page (works with Apple Pay and Google Pay through Stripe Checkout).
   - **Recurring invoicing:** already handled by automation J (bills each recurring visit).
+- **U3 (done):** migration 0023.
+  - **Crews and time off:** `crews`/`crew_members`, `jobs.crew_id`, `time_off` (requested/approved/declined), `job_series.rule`/`crew_id`.
+  - **`src/dispatch.js`:**
+    - crew CRUD
+    - `assignCrew` (copies members into `job_assignments`, which stays the source of truth)
+    - time off: crew request their own, managers approve
+    - `jobConflicts` (overlapping jobs and time off), `rangeConflicts` (week badges), `availability` (free/booked/full/off per person per day)
+  - **Custom recurrence:** `parseRule`/`ruleOccurrences`/`describeRule` in `src/schedule.js` handle every N days, every N weeks on chosen weekdays, and every N months on the same date or the nth/last weekday. `frequency` keeps a compatible base value.
+  - **Routes:** "appointment order" mode, drive-time estimate and per-leg miles. Free: haversine × 1.3 at 30 mph; no paid maps API.
+  - **UI** (`public/dispatch.js`):
+    - schedule views Day / Week / Month / Dispatch, plus Crews and Time off pages
+    - crew colours and conflict flags on the week view
+    - a job page "Crew & availability" card
+    - crew members request time off from their timesheet page
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

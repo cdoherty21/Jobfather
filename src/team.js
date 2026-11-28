@@ -199,5 +199,5 @@ export function crewAllowed(path,method){
  if(path==='/api/forms/templates')return method==='GET';
  if(path==='/api/junk/settings'||path==='/api/junk/items')return method==='GET';
  if(/^\/api\/jobs\/[^/]+\/junk$/.test(path))return method==='GET';
- return /^\/api\/(search|auth\/(me|logout)|account(\/.*)?|notifications(\/read)?|time\/.*|crew\/.*|jobs\/[^/]+\/(crew|labor|forms|photos)|inventory\/job\/[^/]+|expenses\/[^/]+\/receipt|job-forms\/[^/]+|tasks(\/[0-9a-f-]{36})?|custom-values\/job\/[^/]+|photos\/[^/]+(\/delete)?|comms\/.*)$/.test(path);
+ return /^\/api\/(search|auth\/(me|logout)|account(\/.*)?|notifications(\/read)?|time\/.*|time-off(\/[0-9a-f-]{36}\/delete)?|crew\/.*|jobs\/[^/]+\/(crew|labor|forms|photos)|inventory\/job\/[^/]+|expenses\/[^/]+\/receipt|job-forms\/[^/]+|tasks(\/[0-9a-f-]{36})?|custom-values\/job\/[^/]+|photos\/[^/]+(\/delete)?|comms\/.*)$/.test(path);
 }

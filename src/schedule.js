@@ -25,8 +25,29 @@ function addMonths(date,n,day){
  const last=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()+1,0)).getUTCDate();
  return new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),Math.min(day,last))).toISOString().slice(0,10);
 }
+// Custom rule: every N days / weeks (on chosen weekdays) / months (same date, or the nth weekday, e.g. 2nd Tuesday;
+// nth -1 = last). Returns null for invalid input.
+export function parseRule(r){
+ if(r==null||r==='')return null;
+ if(typeof r==='string'){try{r=JSON.parse(r);}catch{return null;}}
+ if(!r||typeof r!=='object')return null;
+ const every=r.every==null?1:Number(r.every),unit=r.unit;
+ if(!Number.isInteger(every)||every<1||every>52||!['day','week','month'].includes(unit))return null;
+ const out={every,unit};
+ if(unit==='week'){const w=[...new Set((Array.isArray(r.weekdays)?r.weekdays:[]).map(Number))].filter(x=>Number.isInteger(x)&&x>=0&&x<=6).sort();out.weekdays=w;}
+ if(unit==='month'&&r.nth!=null){const n=Number(r.nth),wd=Number(r.weekday);if(![1,2,3,4,-1].includes(n)||!Number.isInteger(wd)||wd<0||wd>6)return null;out.nth=n;out.weekday=wd;}
+ return out;
+}
+const dow=d=>new Date(d+'T00:00:00Z').getUTCDay();
+function nthWeekday(y,m,nth,wd){
+ if(nth===-1){const last=new Date(Date.UTC(y,m+1,0));const back=(last.getUTCDay()-wd+7)%7;return new Date(last.getTime()-back*DAY).toISOString().slice(0,10);}
+ const first=new Date(Date.UTC(y,m,1));const fwd=(wd-first.getUTCDay()+7)%7;const d=new Date(first.getTime()+(fwd+(nth-1)*7)*DAY);
+ return d.getUTCMonth()===m?d.toISOString().slice(0,10):null;
+}
 // Occurrence dates from start up to (and including) `through`.
 export function occurrences(s,through){
+ const rule=parseRule(s.rule);
+ if(rule)return ruleOccurrences(s,rule,through);
  const out=[],day=Number(s.start_date.slice(8,10));
  for(let i=0;i<400;i++){
   const d=s.frequency==='monthly'?addMonths(s.start_date,i,day):addDays(s.start_date,i*(s.frequency==='biweekly'?14:7));
@@ -36,6 +57,34 @@ export function occurrences(s,through){
  return out;
 }
 
+function ruleOccurrences(s,rule,through){
+ const out=[],end=s.until_date&&s.until_date<through?s.until_date:through,push=d=>{if(d>=s.start_date&&d<=end)out.push(d);};
+ if(rule.unit==='day'){for(let i=0;i<400;i++){const d=addDays(s.start_date,i*rule.every);if(d>end)break;out.push(d);}return out;}
+ if(rule.unit==='week'){
+  const days=rule.weekdays?.length?rule.weekdays:[dow(s.start_date)];
+  const weekStart=addDays(s.start_date,-dow(s.start_date));
+  for(let w=0;w<400&&out.length<400;w+=rule.every){const base=addDays(weekStart,w*7);if(base>end)break;for(const wd of days)push(addDays(base,wd));}
+  return out;
+ }
+ const [y,m]=s.start_date.split('-').map(Number),day=Number(s.start_date.slice(8,10));
+ for(let i=0;i<240;i+=rule.every){
+  const t=new Date(Date.UTC(y,m-1+i,1));
+  const d=rule.nth!=null?nthWeekday(t.getUTCFullYear(),t.getUTCMonth(),rule.nth,rule.weekday):addMonths(s.start_date,i,day);
+  if(d&&d>end)break;if(d)push(d);
+ }
+ return out;
+}
+// Plain-English description of a series' schedule.
+export function describeRule(s){
+ const r=parseRule(s.rule);const W=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+ if(!r)return {weekly:'Every week',biweekly:'Every 2 weeks',monthly:'Every month'}[s.frequency]||s.frequency;
+ const ev=r.every===1?'Every ':'Every '+r.every+' ';
+ if(r.unit==='day')return r.every===1?'Every day':'Every '+r.every+' days';
+ if(r.unit==='week')return (r.every===1?'Every week':'Every '+r.every+' weeks')+(r.weekdays?.length?' on '+r.weekdays.map(d=>W[d]).join(', '):'');
+ if(r.nth!=null)return (r.every===1?'Monthly':'Every '+r.every+' months')+' on the '+({1:'1st',2:'2nd',3:'3rd',4:'4th','-1':'last'})[r.nth]+' '+W[r.weekday];
+ return r.every===1?'Every month':ev+'months';
+}
+
 // ---------- Recurring series ----------
 export async function createSeries(env,user,body){
  const b=body||{};
@@ -43,7 +92,13 @@ export async function createSeries(env,user,body){
  if(b.property_id){const p=await env.DB.prepare('SELECT customer_id FROM properties WHERE id=?').bind(b.property_id).first();if(!p||p.customer_id!==b.customer_id)throw httpError(400,'That property belongs to another client');}
  if(b.quote_id){const q=await env.DB.prepare('SELECT customer_id,status FROM quotes WHERE id=?').bind(b.quote_id).first();if(!q||q.customer_id!==b.customer_id||q.status!=='approved')throw httpError(400,'Link an approved quote for this client (its total is the price per visit)');}
  const title=typeof b.title==='string'?b.title.trim():'';if(!title||title.length>200)throw httpError(400,'Enter a job title');
+ const rule=b.rule!=null&&b.rule!==''?parseRule(b.rule):null;
+ if(b.rule!=null&&b.rule!==''&&!rule)throw httpError(400,'That repeat pattern isn’t valid');
+ if(rule?.unit==='week'&&!rule.weekdays.length)rule.weekdays=[new Date(b.start_date+'T00:00:00Z').getUTCDay()];
+ if(rule)b.frequency=rule.unit==='month'?'monthly':'weekly';
  if(!['weekly','biweekly','monthly'].includes(b.frequency))throw httpError(400,'Choose how often');
+ const crewId=typeof b.crew_id==='string'&&b.crew_id?b.crew_id:null;
+ if(crewId&&!await env.DB.prepare('SELECT 1 FROM crews WHERE id=? AND active=1').bind(crewId).first())throw httpError(400,'Unknown crew');
  if(!isDate(b.start_date))throw httpError(400,'Choose the first date');
  if(b.until_date!=null&&b.until_date!==''&&(!isDate(b.until_date)||b.until_date<b.start_date))throw httpError(400,'The end date must be after the first date');
  const allDay=!!b.all_day;
@@ -53,8 +108,8 @@ export async function createSeries(env,user,body){
  const crew=Array.isArray(b.crew)?[...new Set(b.crew.filter(x=>typeof x==='string'))].slice(0,20):[];
  if(crew.length){const n=(await env.DB.prepare(`SELECT count(*) n FROM users WHERE disabled=0 AND id IN (${crew.map(()=>'?').join(',')})`).bind(...crew).first()).n;if(n!==crew.length)throw httpError(400,'Unknown team member');}
  const id=crypto.randomUUID();
- await env.DB.prepare('INSERT INTO job_series(id,customer_id,property_id,quote_id,title,frequency,start_date,time_of_day,duration_minutes,all_day,until_date,tz,crew,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-  .bind(id,b.customer_id,b.property_id||null,b.quote_id||null,title,b.frequency,b.start_date,allDay?null:b.time_of_day,allDay?1440:dur,allDay?1:0,b.until_date||null,tz,JSON.stringify(crew),user.id).run();
+ await env.DB.prepare('INSERT INTO job_series(id,customer_id,property_id,quote_id,title,frequency,start_date,time_of_day,duration_minutes,all_day,until_date,tz,crew,created_by,rule,crew_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(id,b.customer_id,b.property_id||null,b.quote_id||null,title,b.frequency,b.start_date,allDay?null:b.time_of_day,allDay?1440:dur,allDay?1:0,b.until_date||null,tz,JSON.stringify(crew),user.id,rule?JSON.stringify(rule):null,crewId).run();
  // An existing job can become the first visit of the series.
  if(typeof b.from_job_id==='string')await env.DB.prepare("UPDATE jobs SET series_id=?,status=CASE WHEN status='unscheduled' AND scheduled_start IS NOT NULL THEN 'scheduled' ELSE status END WHERE id=? AND customer_id=? AND series_id IS NULL").bind(id,b.from_job_id,b.customer_id).run();
  const made=await generateSeries(env,id,{skipDates:b.from_job_id?await jobDates(env,b.from_job_id,tz):[]});
@@ -72,13 +127,14 @@ export async function generateSeries(env,id,{skipDates=[],now=Date.now()}={}){
  if(!s||!s.active)return 0;
  const through=new Date(now+HORIZON_DAYS*DAY).toISOString().slice(0,10),today=new Date(now-DAY).toISOString().slice(0,10);
  const dates=occurrences(s,through).filter(d=>d>=today&&!skipDates.includes(d)&&(!s.generated_through||d>s.generated_through));
- const crew=JSON.parse(s.crew||'[]');let made=0;
+ let crew=JSON.parse(s.crew||'[]');let made=0;
+ if(s.crew_id)crew=[...new Set([...crew,...(await env.DB.prepare('SELECT m.user_id FROM crew_members m JOIN users u ON u.id=m.user_id WHERE m.crew_id=? AND u.disabled=0').bind(s.crew_id).all()).results.map(r=>r.user_id)])];
  for(const d of dates){
   const start=s.all_day?new Date(d+'T00:00:00Z'):zonedToUtc(d,s.time_of_day,s.tz);
   const end=new Date(start.getTime()+(s.all_day?DAY:s.duration_minutes*60000));
   const jid='series:'+s.id+':'+d;
-  const r=await env.DB.prepare("INSERT OR IGNORE INTO jobs(id,customer_id,quote_id,property_id,title,scheduled_start,scheduled_end,all_day,status,series_id) VALUES (?,?,?,?,?,?,?,?,'scheduled',?)")
-   .bind(jid,s.customer_id,s.quote_id,s.property_id,s.title,start.toISOString(),end.toISOString(),s.all_day,s.id).run();
+  const r=await env.DB.prepare("INSERT OR IGNORE INTO jobs(id,customer_id,quote_id,property_id,title,scheduled_start,scheduled_end,all_day,status,series_id,crew_id) VALUES (?,?,?,?,?,?,?,?,'scheduled',?,?)")
+   .bind(jid,s.customer_id,s.quote_id,s.property_id,s.title,start.toISOString(),end.toISOString(),s.all_day,s.id,s.crew_id||null).run();
   if(r.meta.changes){made++;for(const u of crew)await env.DB.prepare('INSERT OR IGNORE INTO job_assignments(job_id,user_id,assigned_by) VALUES (?,?,?)').bind(jid,u,s.created_by).run();}
  }
  await env.DB.prepare('UPDATE job_series SET generated_through=? WHERE id=?').bind(through,s.id).run();
@@ -93,12 +149,12 @@ export async function getSeries(env,id){
  if(!s)throw httpError(404,'Series not found');
  const next=(await env.DB.prepare("SELECT id,scheduled_start,status FROM jobs WHERE series_id=? AND status IN ('scheduled','in_progress') ORDER BY scheduled_start LIMIT 5").bind(id).all()).results;
  const count=(await env.DB.prepare('SELECT count(*) n FROM jobs WHERE series_id=?').bind(id).first()).n;
- return {...s,crew:JSON.parse(s.crew||'[]'),upcoming:next,visits:count};
+ return {...s,crew:JSON.parse(s.crew||'[]'),rule:parseRule(s.rule),schedule:describeRule(s),upcoming:next,visits:count};
 }
 export async function listSeries(env,url){
  const cid=url.searchParams.get('customer_id');
- const rows=(await env.DB.prepare(`SELECT s.id,s.title,s.frequency,s.start_date,s.time_of_day,s.all_day,s.until_date,s.active,s.customer_id,c.name customer_name FROM job_series s JOIN customers c ON c.id=s.customer_id ${cid?'WHERE s.customer_id=?':''} ORDER BY s.active DESC,s.created_at DESC LIMIT 100`).bind(...(cid?[cid]:[])).all()).results;
- return rows;
+ const rows=(await env.DB.prepare(`SELECT s.id,s.title,s.frequency,s.rule,s.start_date,s.time_of_day,s.all_day,s.until_date,s.active,s.customer_id,c.name customer_name FROM job_series s JOIN customers c ON c.id=s.customer_id ${cid?'WHERE s.customer_id=?':''} ORDER BY s.active DESC,s.created_at DESC LIMIT 100`).bind(...(cid?[cid]:[])).all()).results;
+ return rows.map(r=>({...r,schedule:describeRule(r)}));
 }
 // Stopping removes future visits that haven't started (and have no invoice or time logged); history stays.
 export async function stopSeries(env,user,id,{removeFuture=true}={}){
@@ -171,13 +227,17 @@ export async function dayRoute(env,user,url){
   if(cached.lat!=null)start={label:co.name,address:co.address,lat:cached.lat,lon:cached.lon};
  }
  const located=jobs.filter(j=>j.lat!=null);
- const order=suggestOrder(start,located);
+ // "times": keep appointment order (timed visits first, by time); otherwise the shortest driving order.
+ const byTime=url.searchParams.get('mode')==='times';
+ const order=byTime?located.map((j,i)=>[j,i]).sort((a,b)=>(a[0].all_day-b[0].all_day)||String(a[0].scheduled_start).localeCompare(String(b[0].scheduled_start))).map(x=>x[1]):suggestOrder(start,located);
  const ordered=order.map(i=>located[i]);
  const pts=[...(start?[start]:[]),...ordered,...(start?[start]:[])];
  const straight=pts.slice(1).reduce((s,p,i)=>s+miles(pts[i],p),0);
  const stops=ordered.map(j=>j.address);
  const mapsUrl=stops.length?'https://www.google.com/maps/dir/?'+new URLSearchParams({api:'1',...(start?{origin:start.address,destination:start.address}:{destination:stops[stops.length-1]}),...(stops.length>(start?0:1)?{waypoints:(start?stops:stops.slice(0,-1)).slice(0,9).join('|')}:{}),travelmode:'driving'}):null;
  const strip=({geocoded_at,property_id,...j})=>j;
- return {start,jobs:jobs.map(strip),suggested:ordered.map(j=>j.id),estimatedMiles:Math.round(straight*1.3*10)/10,mapsUrl,missing:jobs.filter(j=>j.lat==null).map(j=>({id:j.id,title:j.title,address:j.address||null})),
+ // Road distance ≈ 1.3 × straight line; about 30 mph average in town, plus the legs between stops.
+ const legs=pts.slice(1).map((p,i)=>Math.round(miles(pts[i],p)*1.3*10)/10);
+ return {start,mode:byTime?'times':'shortest',jobs:jobs.map(strip),suggested:ordered.map(j=>j.id),estimatedMiles:Math.round(straight*1.3*10)/10,estimatedDriveMinutes:Math.round(straight*1.3/30*60),legs,mapsUrl,missing:jobs.filter(j=>j.lat==null).map(j=>({id:j.id,title:j.title,address:j.address||null})),
   note:start?null:'Add your business address in Settings → Company so routes start and end at the shop.'};
 }

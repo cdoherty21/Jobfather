@@ -886,6 +886,7 @@ async function jobDetail(root, id) {
   if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFJunk) await window.JFJunk.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFBilling) await window.JFBilling.jobCards(j, main, side).catch(e => console.error(e));
+  if (window.JFDispatch) await window.JFDispatch.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, side).catch(e => console.error(e));
 }
 
@@ -1428,6 +1429,7 @@ window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select,
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));
+await import('/dispatch.js').catch(e => console.error('Dispatch module failed to load', e));
 await import('/forms.js').catch(e => console.error('Forms module failed to load', e));
 await import('/automations.js').catch(e => console.error('Automations module failed to load', e));
 await import('/catalog.js').catch(e => console.error('Catalog module failed to load', e));

@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {listCrews,saveCrew,assignCrew,listTimeOff,addTimeOff,decideTimeOff,deleteTimeOff,jobConflicts,rangeConflicts,availability} from './dispatch.js';
 import {taxSettings,saveTaxSettings,setAutopay,chargeSavedCard,refundPayment,reconcile,receiptDocument} from './payments.js';
 import {businessInsights} from './business.js';
 import {getFeatures,saveFeatures,moduleBlocked,disabledModules} from './features.js';
@@ -196,6 +197,21 @@ async function route(request,env,ctx){
   if(m[2]==='/status'&&method==='POST'){const b=await request.json();if(b?.status==='completed'){const left=await incompleteRequired(env,jid);if(left.length)return json({error:'Finish the required checklist first: '+left.join(', ')},409);}const r=await crewJobStatus(env,user,jid,b);const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
   if(m[2]==='/expenses'&&method==='POST')return json(await crewExpense(env,user,jid,await request.json()),201);
  }
+ // Crews, time off, availability and conflicts
+ if(path==='/api/crews'&&method==='GET')return json(await listCrews(env,user,{all:url.searchParams.get('all')==='1'}));
+ if(path==='/api/crews'&&method==='POST')return json(await saveCrew(env,user,null,await request.json()),201);
+ m=/^\/api\/crews\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='PATCH')return json(await saveCrew(env,user,m[1],await request.json()));
+ m=/^\/api\/jobs\/([^/]+)\/(assign-crew|conflicts)$/.exec(path);
+ if(m&&m[2]==='assign-crew'&&method==='POST')return json(await assignCrew(env,user,decodeURIComponent(m[1]),await request.json()));
+ if(m&&m[2]==='conflicts'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await jobConflicts(env,decodeURIComponent(m[1])));}
+ if(path==='/api/time-off'&&method==='GET')return json(await listTimeOff(env,user,url));
+ if(path==='/api/time-off'&&method==='POST')return json(await addTimeOff(env,user,await request.json()),201);
+ m=/^\/api\/time-off\/([0-9a-f-]{36})(\/delete)?$/.exec(path);
+ if(m&&!m[2]&&method==='POST')return json(await decideTimeOff(env,user,m[1],await request.json()));
+ if(m&&m[2]&&method==='POST')return json(await deleteTimeOff(env,user,m[1]));
+ if(path==='/api/schedule/conflicts'&&method==='GET')return json(await rangeConflicts(env,user,url));
+ if(path==='/api/schedule/availability'&&method==='GET')return json(await availability(env,user,url));
  // Scheduling: recurring series and day routes (office and owners)
  if(path.startsWith('/api/series')||path==='/api/schedule/route'){
   if(levelOf(user)==='crew')return json({error:'Not available for crew accounts'},403);

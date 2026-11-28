@@ -868,3 +868,23 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .doc-party{margin:24px 0 0;line-height:1.5}
 .qr-big{width:260px;height:260px;image-rendering:pixelated;display:block;margin:12px auto;border:1px solid var(--border);border-radius:12px;padding:8px;background:#fff}
 .pay-list li{display:flex;align-items:center;gap:8px}
+/* Schedule: crews, conflicts, month, dispatch */
+.event{border-left:3px solid var(--crew,transparent)}
+.event.conflict{box-shadow:inset 0 0 0 1px #f04438}.event-warn{color:#b42318;font-weight:700;font-size:11px}
+.seg.small a{padding:4px 10px;font-size:12.5px}
+.route-summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.chip-row{display:flex;gap:6px;flex-wrap:wrap}.chip-check{display:inline-flex}.chip-check input{position:absolute;opacity:0;pointer-events:none}
+.chip-check span{padding:6px 12px;border:1px solid var(--border-strong);border-radius:999px;font-weight:600;font-size:13px;cursor:pointer}
+.chip-check input:checked+span{background:var(--ink);color:#fff;border-color:var(--ink)}.chip-check input:focus-visible+span{box-shadow:var(--focus)}
+.month-card{overflow-x:auto}.month{display:grid;grid-template-columns:repeat(7,minmax(110px,1fr));min-width:770px}
+.month-dow{padding:8px 10px;font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;border-bottom:1px solid var(--border)}
+.month-day{min-height:112px;padding:6px 8px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:3px}
+.month-day:nth-child(7n){border-right:0}.month-day.other{background:var(--surface-2)}.month-day.other .month-num{color:var(--muted)}
+.month-num{font-weight:700;font-size:13px;text-decoration:none;color:var(--text);align-self:flex-start;padding:2px 6px;border-radius:999px}
+.month-day.today .month-num{background:var(--ink);color:#fff}
+.month-job{display:block;font-size:12px;padding:3px 6px;border-radius:5px;background:var(--gold-soft);border-left:3px solid var(--crew,var(--gold));text-decoration:none;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.month-job.s-completed{opacity:.6}.month-more{font-size:12px;color:var(--text-2)}.month-off{font-size:11px;color:var(--muted)}
+.dispatch-job,.dispatch-person{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dispatch-job select{max-width:220px}
+.crew-dot{width:14px;height:14px;border-radius:50%;background:var(--crew);flex:none}
+@media (max-width:600px){.dispatch-job select{max-width:none;width:100%}}
+.dispatch-job select{min-height:40px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:0 10px;background:var(--surface);font:inherit;color:var(--text)}
