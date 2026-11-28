@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {bookingSettings,saveBooking} from './booking.js';
 import {syncReplies,inbox,markRead,replyTo} from './inbox.js';
 import {clientSummary,saveClientNotes} from './records.js';
 import {listCrews,saveCrew,assignCrew,listTimeOff,addTimeOff,decideTimeOff,deleteTimeOff,jobConflicts,rangeConflicts,availability} from './dispatch.js';
@@ -311,6 +312,13 @@ async function route(request,env,ctx){
  m=/^\/api\/inbox\/([0-9a-f-]{36})\/(read|reply)$/.exec(path);
  if(m&&m[2]==='read'&&method==='POST')return json(await markRead(env,user,m[1]));
  if(m&&m[2]==='reply'&&method==='POST')return json(await replyTo(env,user,m[1],await request.json(),origin),201);
+ // Online booking settings & sharing job photos with the client
+ if(path==='/api/booking'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await bookingSettings(env));}
+ if(path==='/api/booking'&&method==='POST')return json(await saveBooking(env,user,await request.json()));
+ m=/^\/api\/jobs\/([^/]+)\/share-photos$/.exec(path);
+ if(m&&method==='POST'){if(levelOf(user)==='crew')return json({error:'Not available'},403);const b=await request.json();const ids=Array.isArray(b?.photoIds)?b.photoIds.filter(x=>typeof x==='string').slice(0,200):null;
+  const r=ids?await env.DB.prepare(`UPDATE job_photos SET shared=? WHERE job_id=? AND id IN (${ids.map(()=>'?').join(',')||"''"})`).bind(b.shared?1:0,decodeURIComponent(m[1]),...ids).run():await env.DB.prepare('UPDATE job_photos SET shared=? WHERE job_id=?').bind(b?.shared?1:0,decodeURIComponent(m[1])).run();
+  await audit(env.DB,user.id,'photos.'+(b?.shared?'shared':'unshared'),decodeURIComponent(m[1]));return json({changed:r.meta.changes});}
  // Usage, health and data retention
  if(path==='/api/ops/usage'&&method==='GET')return json(await usage(env,user));
  if(path==='/api/ops/errors'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json(await listErrors(env));}

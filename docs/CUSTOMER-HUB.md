@@ -42,6 +42,10 @@ Email uses your existing Google Calendar connection. Jobfather can only *send* e
 
 If your Google app is set to *External* and still in *Testing*, Google may show a warning screen. Click **Advanced → Go to Jobfather**. With Google Workspace you can set the app to *Internal* instead, which avoids this.
 
+## Online booking and shared photos
+- **Booking** is off until an owner turns it on in Settings → Company → Online booking. Add the services clients may book. "Book instantly" puts the job straight on the schedule; "Estimate visit first" books a visit to look and quote (use this for larger jobs). Open times come from your business hours (Settings → Phone → Calls & voicemail), minus times already full. You're notified of every booking and can reschedule or cancel it like any job.
+- **Photos** stay private. On a job, "Share all with client" makes its photos appear in that client's hub; "Stop sharing" hides them again.
+
 ## Costs
 - The client hub, signatures, notifications and email: free.
 - Stripe card payments and deposits: Stripe's standard fees (2.9% + 30¢ per payment).

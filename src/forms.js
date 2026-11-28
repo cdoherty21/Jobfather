@@ -129,7 +129,7 @@ function sniff(bytes){
 }
 export async function listPhotos(env,user,jobId){
  await canSeeJob(env,user,jobId);
- return (await env.DB.prepare('SELECT p.id,p.kind,p.caption,p.size,p.width,p.height,p.created_at,coalesce(u.name,u.username) uploaded_by_name,p.uploaded_by FROM job_photos p LEFT JOIN users u ON u.id=p.uploaded_by WHERE p.job_id=? ORDER BY p.created_at').bind(jobId).all()).results;
+ return (await env.DB.prepare('SELECT p.id,p.kind,p.caption,p.shared,p.size,p.width,p.height,p.created_at,coalesce(u.name,u.username) uploaded_by_name,p.uploaded_by FROM job_photos p LEFT JOIN users u ON u.id=p.uploaded_by WHERE p.job_id=? ORDER BY p.created_at').bind(jobId).all()).results;
 }
 export async function addPhoto(env,user,jobId,b){
  await canSeeJob(env,user,jobId);

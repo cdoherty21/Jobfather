@@ -1,6 +1,6 @@
 // The complete client record (notes, lifetime numbers, payments, photos), job instructions for the crew, and the
 // estimator inside the quote workflow. Uses window.JF helpers.
-const {h, api, toast, card, props, PAGES, route, enc, act, money, fmtDate, btn} = window.JF;
+const {h, api, toast, card, props, PAGES, SETTINGS, route, enc, act, money, fmtDate, btn, field, select} = window.JF;
 const me = () => window.JF.me();
 const isCrew = () => me()?.role !== 'owner' && me()?.access === 'crew';
 const junkOn = () => !(me()?.featuresOff || []).includes('junk');
@@ -23,9 +23,17 @@ async function clientCards(c, main, side) {
   if (s.photos.length) main.append(card('Photos', h('div', {class: 'photo-strip'}, ...s.photos.map(p => h('a', {href: '#/jobs/' + enc(p.job_id), title: p.title + (p.caption ? ' · ' + p.caption : '')}, h('img', {src: '/api/photos/' + enc(p.id), alt: (p.kind === 'before' ? 'Before' : p.kind === 'after' ? 'After' : 'Photo') + ' · ' + p.title, loading: 'lazy'}))))));
 }
 
-/* ---------- Job instructions ---------- */
-async function jobCards(j, main) {
+/* ---------- Job instructions & photo sharing ---------- */
+async function jobCards(j, main, side) {
   if (isCrew()) return;
+  const photos = await api('jobs/' + enc(j.id) + '/photos').catch(() => []);
+  if (Array.isArray(photos) && photos.length) {
+    const shared = photos.filter(p => p.shared).length;
+    side.append(card('Photos in the client hub', h('div', {class: 'card-body stack'},
+      h('p', {class: 'cell-sub', text: shared ? shared + ' of ' + photos.length + ' photos are visible to the client in their hub.' : 'Photos are private until you share them. Shared photos appear in the client’s hub.'}),
+      h('div', {class: 'actions'}, shared < photos.length ? btn('Share all with client', () => act(async () => { await api('jobs/' + enc(j.id) + '/share-photos', 'POST', {shared: true}); toast('Photos shared'); route(); }), 'sm') : '',
+        shared ? btn('Stop sharing', () => act(async () => { await api('jobs/' + enc(j.id) + '/share-photos', 'POST', {shared: false}); toast('Photos hidden from the client'); route(); }), 'sm ghost') : ''))));
+  }
   const ta = h('textarea', {value: j.instructions || '', rows: 3, maxLength: 4000, placeholder: 'Gate code, where to park, stairs, what stays, who to call on arrival…', 'aria-label': 'Instructions for the crew'});
   const saved = h('span', {class: 'cell-sub', 'aria-live': 'polite'});
   ta.addEventListener('change', () => act(async () => { await api('jobs/' + enc(j.id), 'PATCH', {instructions: ta.value.trim() || null}); saved.textContent = 'Saved — the crew sees this on their phone'; }));
@@ -42,6 +50,35 @@ PAGES.quotes = async (root, id, params) => {
   if (!id) { head.prepend(h('a', {class: 'btn', href: '#/estimator', text: 'Estimate a job'})); return; }
   const q = await api('quotes/' + enc(id)).catch(() => null);
   if (q?.status === 'draft') head.prepend(h('a', {class: 'btn', href: '#/estimator?quote=' + enc(id), text: q.estimate ? 'Re-estimate' : 'Estimate with items'}));
+};
+
+/* ---------- Settings → Company → Online booking ---------- */
+const baseCompany = SETTINGS.company;
+SETTINGS.company = async root => {
+  await baseCompany(root);
+  const b = await api('booking'), owner = me()?.role === 'owner';
+  const on = h('input', {type: 'checkbox', checked: b.enabled, disabled: !owner});
+  const n = (v, min, max) => h('input', {type: 'number', min: String(min), max: String(max), step: '1', value: v, disabled: !owner});
+  const slot = n(b.slotMinutes, 30, 480), notice = n(b.noticeHours, 0, 336), ahead = n(b.daysAhead, 1, 60), cap = n(b.capacity, 1, 20);
+  const rows = b.services.map(x => ({...x}));
+  const list = h('div', {class: 'stack'});
+  const draw = () => list.replaceChildren(...rows.map((x, i) => {
+    const name = h('input', {value: x.name, maxLength: 80, placeholder: 'e.g. Single item pickup', disabled: !owner}), dur = n(x.durationMinutes, 15, 720);
+    const mode = select([['instant', 'Book instantly'], ['estimate', 'Estimate visit first']], x.mode, 'How it’s booked'); mode.disabled = !owner;
+    const note = h('input', {value: x.note || '', maxLength: 200, placeholder: 'Shown to the client (optional)', disabled: !owner});
+    name.oninput = () => { x.name = name.value; }; dur.oninput = () => { x.durationMinutes = Number(dur.value); }; mode.onchange = () => { x.mode = mode.value; }; note.oninput = () => { x.note = note.value; };
+    return h('div', {class: 'junk-item'}, field('Service', name), field('Minutes', dur), field('Booking', mode), field('Note', note), owner ? btn('Remove', () => { rows.splice(i, 1); draw(); }, 'sm') : '');
+  }));
+  draw();
+  const c = card('Online booking', h('div', {class: 'card-body stack'},
+    h('label', {class: 'check-inline'}, on, h('span', {text: 'Let clients book from their hub'})),
+    h('p', {class: 'cell-sub', text: 'Clients pick an open time within your business hours (Phone → Calls & voicemail). “Book instantly” puts the job on the schedule; “Estimate visit first” books a visit to look and quote. You’re notified either way.'}),
+    h('div', {class: 'row2'}, field('Time between start times (minutes)', slot), field('Jobs at the same time', cap, 'How many crews you can send out at once')),
+    h('div', {class: 'row2'}, field('Minimum notice (hours)', notice), field('Days ahead shown', ahead)),
+    h('div', {class: 'field'}, h('label', {text: 'Bookable services'}), list),
+    owner ? h('div', {class: 'actions'}, btn('Add service', () => { rows.push({name: '', durationMinutes: 120, mode: 'instant', note: ''}); draw(); }, 'sm', 'plus'),
+      btn('Save booking settings', () => act(async () => { await api('booking', 'POST', {enabled: on.checked, slotMinutes: Number(slot.value), noticeHours: Number(notice.value), daysAhead: Number(ahead.value), capacity: Number(cap.value), services: rows.filter(r => r.name.trim())}); toast('Booking settings saved'); route(); }), 'primary')) : h('p', {class: 'cell-sub', text: 'Only an owner can change booking.'})));
+  c.style.marginTop = '18px'; root.append(c);
 };
 
 window.JFRecords = {clientCards, jobCards};

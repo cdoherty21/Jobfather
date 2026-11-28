@@ -893,3 +893,8 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .card-body textarea{width:100%;min-height:76px;box-sizing:border-box}
 .email-list li{align-items:flex-start;gap:12px}.email-list li.unread{box-shadow:inset 3px 0 0 var(--gold)}
 .email-subject{font-weight:600;margin-top:2px}.email-body{white-space:pre-line;margin:4px 0 0;color:var(--text-2);font-size:14px;max-height:9em;overflow:hidden}
+.hub-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}.hub-photos a{display:grid;gap:4px;text-decoration:none;color:inherit}.hub-photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;border:1px solid #e4e4e0}.hub-photos small{font-size:12px;color:#667085}
+.slot-day{border:0;padding:0;margin:0 0 14px}.slot-day legend{font-weight:700;margin-bottom:8px}.slot-row{display:flex;flex-wrap:wrap;gap:8px}
+.slot input{position:absolute;opacity:0}.slot span{display:inline-block;padding:10px 14px;border:1px solid #d0d5dd;border-radius:10px;font-weight:600;cursor:pointer;min-width:86px;text-align:center}
+.slot input:checked+span{background:#141414;color:#fff;border-color:#141414}.slot input:focus-visible+span{outline:2px solid #c9a24a;outline-offset:2px}
+.hub-list .pill.blue{background:#eff6ff;color:#175cd3}

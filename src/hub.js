@@ -175,6 +175,17 @@ export async function hubRequest(request,env,url){
   if(!action&&method==='GET')return invoicePage(env,link,token,inv,url);
   if(action==='pay'&&method==='POST')return invoiceCheckout(env,link,token,inv,form,url);
  }
+ // Online booking.
+ if(section==='book'&&method==='GET')return bookPage(env,link,token,url);
+ if(section==='book'&&method==='POST')return bookSubmit(env,link,token,form,url);
+ // A job photo the business shared with this client.
+ if(section==='photos'&&id&&method==='GET'){
+  const ph=await env.DB.prepare('SELECT p.content_type,p.storage,p.data,p.id FROM job_photos p JOIN jobs j ON j.id=p.job_id WHERE p.id=? AND j.customer_id=? AND p.shared=1').bind(id,link.customer_id).first();
+  if(!ph)return new Response('Not found',{status:404});
+  let body=ph.storage==='r2'?(await env.PHOTOS?.get('jobs/'+ph.id))?.body:new Uint8Array(ph.data);
+  if(!body)return new Response('Not found',{status:404});
+  return new Response(body,{headers:{'Content-Type':ph.content_type,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
+ }
  // Printable receipt for one of this client's payments.
  if(section==='receipts'&&id&&method==='GET'){const {receiptDocument}=await import('./payments.js');return receiptDocument(env,id,{forCustomerId:link.customer_id});}
  if(section==='request'&&method==='POST')return newRequest(env,link,token,form,url);
@@ -197,6 +208,10 @@ async function overview(env,link,token,url){
  body+=`<section class="hub-card" id="quotes"><h2>Quotes</h2>${quotes.results.length?`<ul class="hub-list">${quotes.results.map(q=>`<li><a href="/hub/${e(token)}/quotes/${enc(q.id)}"><div><strong>Quote #${e(num(q))}</strong><small>${e(fmtDate(q.sent_at||q.created_at))}</small></div><div class="hub-right"><span class="mono">${money(q.total_cents)}</span>${pill(expired(q)?statusLabel.expired:statusLabel[q.status]||[q.status,'gray'])}</div></a></li>`).join('')}</ul>`:'<p class="muted">No quotes yet.</p>'}</section>`;
  const payable=await stripeConnected(env);
  body+=`<section class="hub-card" id="invoices"><h2>Invoices</h2>${invoices.results.length?`<ul class="hub-list">${invoices.results.map(i=>{const bal=i.total_cents-i.paid_cents;return `<li><a href="/hub/${e(token)}/invoices/${enc(i.id)}"><div><strong>Invoice #${e(num(i))}</strong><small>${e(i.title)} · ${e(fmtDate(i.created_at))}</small></div><div class="hub-right"><span class="mono">${money(bal>0?bal:i.total_cents)}</span>${pill(invLabel[i.status]||[i.status,'gray'])}${bal>0&&payable?'<span class="btn primary sm">Pay</span>':''}</div></a></li>`;}).join('')}</ul>`:'<p class="muted">No invoices yet.</p>'}${invoices.results.some(i=>i.total_cents>i.paid_cents)&&!payable?'<p class="muted small">To pay, please contact us.</p>':''}</section>`;
+ const {bookingSettings}=await import('./booking.js');const bk=await bookingSettings(env);
+ if(bk.enabled&&bk.services.length)body+=`<section class="hub-card" id="book"><h2>Book a visit</h2><p class="muted">Pick a service and a time that suits you.</p><ul class="hub-list">${bk.services.map(x=>`<li><a href="/hub/${e(token)}/book?service=${enc(x.id)}"><div><strong>${e(x.name)}</strong><small>${x.mode==='estimate'?'Free estimate visit':'About '+(x.durationMinutes>=60?Math.round(x.durationMinutes/6)/10+' hours':x.durationMinutes+' minutes')}${x.note?' · '+e(x.note):''}</small></div><span class="pill blue">Choose a time</span></a></li>`).join('')}</ul></section>`;
+ const photos=(await env.DB.prepare("SELECT p.id,p.kind,p.caption,j.title FROM job_photos p JOIN jobs j ON j.id=p.job_id WHERE j.customer_id=? AND p.shared=1 ORDER BY p.created_at DESC LIMIT 24").bind(link.customer_id).all()).results;
+ if(photos.length)body+=`<section class="hub-card" id="photos"><h2>Photos from your jobs</h2><div class="hub-photos">${photos.map(p=>`<a href="/hub/${e(token)}/photos/${enc(p.id)}" target="_blank" rel="noopener"><img src="/hub/${e(token)}/photos/${enc(p.id)}" alt="${e((p.kind==='before'?'Before':p.kind==='after'?'After':'Photo')+' · '+p.title)}" loading="lazy"><small>${e(p.kind==='before'?'Before':p.kind==='after'?'After':'')} ${e(p.title)}</small></a>`).join('')}</div></section>`;
  if(settings.allowRequests)body+=`<section class="hub-card" id="request"><h2>Request more work</h2><form method="post" action="/hub/${e(token)}/request" class="hub-form"><label for="desc">What do you need removed?</label><textarea id="desc" name="description" required maxlength="2000" rows="4" placeholder="Items, rough volume, stairs or access notes, preferred dates…"></textarea><button class="btn primary" type="submit">Send request</button></form></section>`;
  return page(co,'Your account',body,{token});
 }
@@ -321,6 +336,28 @@ async function respond(env,link,token,q,form,kind){
 // Relative redirect keeps the client on whichever domain they used (customer domain or app domain).
 const redirectTo=(env,token,q,params)=>new Response(null,{status:303,headers:{Location:'/hub/'+token+'/quotes/'+enc(q.id)+'?'+new URLSearchParams(params),'Cache-Control':'no-store'}});
 
+async function bookPage(env,link,token,url){
+ const co=await getCompany(env);const {bookingSettings,availableSlots}=await import('./booking.js');
+ const bk=await bookingSettings(env);
+ const back=`<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p>`;
+ if(!bk.enabled)return page(co,'Book a visit',back+`<section class="hub-card"><h1>Online booking isn’t available</h1><p class="muted">Please contact us${co.phone?' at '+e(co.phone):''} to schedule.</p></section>`,{token});
+ const sid=url.searchParams.get('service');
+ if(!sid)return Response.redirect(url.origin+'/hub/'+token+'#book',303);
+ let r;try{r=await availableSlots(env,sid);}catch{return Response.redirect(url.origin+'/hub/'+token+'#book',303);}
+ const err=url.searchParams.get('error')?notice('warn',url.searchParams.get('error').slice(0,200)):'';
+ const days=r.days.map(d=>`<fieldset class="slot-day"><legend>${e(d.label)}</legend><div class="slot-row">${d.slots.map(x=>`<label class="slot"><input type="radio" name="start" value="${e(x.start)}" required><span>${e(x.label)}</span></label>`).join('')}</div></fieldset>`).join('');
+ const body=`${err}${back}<section class="hub-card"><h1>${e(r.service.name)}</h1><p class="muted">${r.service.mode==='estimate'?'We’ll come out, look at what needs to go and give you a price on the spot.':'Choose a start time. We’ll confirm by text or email.'}${r.service.note?' '+e(r.service.note):''}</p>
+${r.days.length?`<form method="post" action="/hub/${e(token)}/book" class="hub-form"><input type="hidden" name="service" value="${e(r.service.id)}">${days}<label for="notes">Anything we should know? (optional)</label><textarea id="notes" name="notes" rows="3" maxlength="1000" placeholder="What’s going, stairs, gate code…"></textarea><button class="btn primary pay-btn" type="submit">Book this time</button></form>`:`<p>No open times in the next ${bk.daysAhead} days. Please contact us${co.phone?' at '+e(co.phone):''}.</p>`}</section>`;
+ return page(co,'Book '+r.service.name,body,{token});
+}
+async function bookSubmit(env,link,token,form,url){
+ const {book}=await import('./booking.js');
+ const sid=String(form.get('service')||''),start=String(form.get('start')||'');
+ try{const r=await book(env,link,{serviceId:sid,start,notes:form.get('notes')});
+  const co=await getCompany(env);
+  return page(co,'Booked',`<p><a class="hub-back" href="/hub/${e(token)}">← Back to your account</a></p><section class="hub-card"><h1>You’re booked</h1><p><strong>${e(r.title)}</strong><br>${e(r.when)}</p><p class="muted">We’ll be in touch to confirm. If you need to change it, just reply or call us${co.phone?' at '+e(co.phone):''}.</p></section>`,{token});}
+ catch(x){return Response.redirect(url.origin+'/hub/'+token+'/book?'+new URLSearchParams({service:sid,error:x.message||'Please pick another time.'}),303);}
+}
 async function newRequest(env,link,token,form,url){
  const settings=await getHubSettings(env);
  const desc=String(form.get('description')||'').trim();

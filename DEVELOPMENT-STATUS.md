@@ -214,6 +214,10 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
     - the client page lists received replies.
   - **Twilio:** the setup wizard has a progress summary. Conversation → client/request/quote/job already existed.
   - **Google caveat:** `gmail.readonly` is a restricted scope. With a Google Workspace account, set the OAuth app to *Internal* (no Google review, tokens don't expire). With a personal Gmail in "Testing" mode, Google expires the sign-in every 7 days, so reconnect weekly or publish the app (restricted scopes then need Google's paid security review).
+- **U6 (done):** migration 0026 (`job_photos.shared`, `jobs.booked_online`).
+  - **Online booking** (`src/booking.js`, off by default): Settings → Company → Online booking (owner only) sets bookable services, each "Book instantly" or "Estimate visit first", slot spacing, minimum notice, days ahead and how many jobs can run at once. Slots come from the business hours in the phone settings and skip times already at capacity. Booking re-checks the slot (a taken slot is refused), creates a request plus a scheduled job marked booked online, and notifies the team.
+  - **Shared photos:** job photos are private until "Share all with client" on the job page; the hub shows shared photos only to that job's client (`/hub/:token/photos/:id`).
+  - Receipts, autopay, quote approval with optional items and deposits in the hub came from U2 and earlier phases.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
@@ -221,7 +225,7 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
    - custom fields and multi-tenant preparation in the database
 2. **Phase 3 leftovers:** custom permission sets, optional GPS clock-in location (needs consent).
 3. **Phase 4 leftovers:** custom recurrence rules, a time-grid day view with drag to change time, live-traffic routing (would need a paid maps API, so not without approval).
-4. **Phase 5 leftovers:** signature question type, conditional questions, sharing photos in the client hub. To move photos to R2: the owner enables R2 in the Cloudflare dashboard (needs a payment method; 10 GB free), creates a bucket and adds a `PHOTOS` binding in `wrangler.toml`. New photos then go to R2 automatically.
+4. **Phase 5 leftovers:** signature question type, conditional questions. To move photos to R2: the owner enables R2 in the Cloudflare dashboard (needs a payment method; 10 GB free), creates a bucket and adds a `PHOTOS` binding in `wrangler.toml`. New photos then go to R2 automatically.
 5. **Phase 6 leftovers:** saved cards / autopay, late fees, in-app refunds, invoice reminder emails (with the automation engine).
 6. **Phase 7 leftovers:** "employee running late" (needs GPS/arrival data), "payment failed" (Stripe `payment_intent.payment_failed`), email review requests with unsubscribe (Phase 10).
 7. **Phase 8 leftovers:** sales tax on quotes/invoices (with QuickBooks tax codes), custom fields on printed documents and in search, mapping catalog items to separate QuickBooks products.
