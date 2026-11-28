@@ -22,6 +22,7 @@ PAGES[''] = async root => {
   const ib = d.inbox;
   root.append(h('div', {class: 'tiles'},
     ...(ib ? [tile('Missed calls & voicemails', ib.missed + ib.voicemails, ib.voicemails ? ib.voicemails + ' voicemail' + (ib.voicemails === 1 ? '' : 's') : '', '#/comms?view=calls', true), tile('Unread conversations', ib.unread, '', '#/comms', true)] : []),
+    ...(d.emailsUnread ? [tile('Client emails', d.emailsUnread, 'Unread replies', '#/comms?view=email', true)] : []),
     tile('New requests', d.newRequests, '', '#/requests?status=new', true),
     tile('Quotes awaiting approval', d.pendingQuotes.count, d.pendingQuotes.count ? short(d.pendingQuotes.cents) : '', '#/quotes?status=sent'),
     tile('Ready to invoice', d.readyToInvoice.count, d.readyToInvoice.count ? short(d.readyToInvoice.cents) : '', '#/invoices?view=uninvoiced'),

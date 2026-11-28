@@ -34,13 +34,15 @@ export async function emailClient(env,user,customerId,b,base){
  const co=await getCompany(env),ctx={first_name:first(c.name),customer_name:c.name,company:co.name,company_phone:co.phone,review_link:co.reviewLink||co.website||''};
  const text=render(body,ctx),subj=render(subject,ctx);
  const msg=documentEmail({company:co.name,logoUrl:null,heading:subj,intro:text,buttonLabel:'',url:null,footer:[co.name,co.phone].filter(Boolean).join(' · ')});
- const r=await sendEmail(env,{to:c.email,subject:subj,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:c.id,kind:'manual',userId:user.id}});
+ // Replies stay in the client's Gmail thread.
+ const thread=typeof b.threadId==='string'&&/^[A-Za-z0-9_-]{6,40}$/.test(b.threadId)?b.threadId:null,inReplyTo=typeof b.inReplyTo==='string'&&/^<[^<>\s]{3,300}>$/.test(b.inReplyTo)?b.inReplyTo:null;
+ const r=await sendEmail(env,{to:c.email,subject:subj,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,threadId:thread,headers:inReplyTo?{'In-Reply-To':inReplyTo,References:inReplyTo}:undefined,log:{customerId:c.id,kind:'manual',userId:user.id}});
  await audit(env.DB,user.id,'email.sent',c.id);
  return {id:r.id};
 }
 export async function clientEmails(env,user,customerId){
  requireManager(user);
- return (await env.DB.prepare("SELECT l.id,l.to_email,l.subject,l.kind,l.status,l.error,l.created_at,coalesce(u.name,u.username) by_name FROM email_log l LEFT JOIN users u ON u.id=l.user_id WHERE l.customer_id=? ORDER BY l.created_at DESC LIMIT 50").bind(customerId).all()).results;
+ return (await env.DB.prepare("SELECT l.id,l.to_email,l.from_email,l.direction,l.body,l.read_at,l.subject,l.kind,l.status,l.error,l.created_at,coalesce(u.name,u.username) by_name FROM email_log l LEFT JOIN users u ON u.id=l.user_id WHERE l.customer_id=? ORDER BY l.created_at DESC LIMIT 50").bind(customerId).all()).results;
 }
 
 // ---------- Preferences & consent ----------

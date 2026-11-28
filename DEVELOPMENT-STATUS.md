@@ -201,6 +201,19 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
   - **Jobs:** truck, trailer and disposal site on each job; the truck report splits a shared job between truck and trailer. Instructions for the crew are editable on the job page and shown on the crew's phone.
   - **Clients** (`src/records.js`, `public/records.js`): `/api/customers/:id/summary` (lifetime revenue, paid, balance, jobs, average, first/last job, referrals, payments, photos across jobs) and internal notes.
   - **Privacy:** costs stay staff-only, since crew can't open quotes, summaries or sites.
+- **U5 (done):** migration 0025.
+  - **Database:** `email_log` gained direction, thread_id, message_id, from_email and read_at, plus a unique index on provider_id. The old CHECK limits on kind/status mean inbound rows use kind 'manual', status 'sent', direction 'in'.
+  - **Gmail reply sync** (`src/inbox.js`):
+    - opt-in through `/oauth/google/start?replies=1` (adds the `gmail.readonly` scope; owner only).
+    - the cron task "Email replies" uses Gmail's history API and handles at most 15 messages a run, with a `seen` list so non-client mail can't stall it.
+    - keeps mail only from known clients (matched by our thread first, then the sender's address) and strips quoted text.
+  - **Replying:** `/api/inbox/:id/reply` sends in the same Gmail thread (threadId and In-Reply-To). Sent emails now record their Gmail threadId.
+  - **UI:**
+    - Communications → Email (`public/inbox.js`) works without Twilio or phone access, and Communications stays in the sidebar even when the phone module is off.
+    - Home shows a "Client emails" tile, plus a new notification group for email replies.
+    - the client page lists received replies.
+  - **Twilio:** the setup wizard has a progress summary. Conversation → client/request/quote/job already existed.
+  - **Google caveat:** `gmail.readonly` is a restricted scope. With a Google Workspace account, set the OAuth app to *Internal* (no Google review, tokens don't expire). With a personal Gmail in "Testing" mode, Google expires the sign-in every 7 days, so reconnect weekly or publish the app (restricted scopes then need Google's paid security review).
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

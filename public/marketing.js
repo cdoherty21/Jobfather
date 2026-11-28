@@ -16,8 +16,8 @@ export async function clientCards(c, main, side) {
     prefs.referrals.length ? ['Has referred', prefs.referrals.map(r => r.name).join(', ')] : null]),
     h('div', {class: 'actions', style: 'margin-top:12px'}, c.email ? btn('Email', () => emailDrawer(c), 'sm', 'mail') : null, btn('Ask for review', () => reviewDrawer(c), 'sm'), btn('Edit', () => prefsDrawer(c, prefs), 'sm ghost', 'edit'))));
   side.append(sideCard);
-  main.append(card('Emails', emails.length ? h('ul', {class: 'list-plain'}, ...emails.map(e => h('li', null, h('div', null, h('div', {class: 'cell-main', text: e.subject}), h('div', {class: 'cell-sub', text: [KIND[e.kind], e.to_email, e.by_name ? 'by ' + e.by_name : null, when(e.created_at)].filter(Boolean).join(' · ')})),
-    h('span', {class: 'badge ' + (e.status === 'sent' ? 'b-green' : 'b-red'), text: e.status === 'sent' ? 'Sent' : 'Failed', title: e.error || ''}))))
+  main.append(card('Emails', emails.length ? h('ul', {class: 'list-plain'}, ...emails.map(e => h('li', null, h('div', null, h('div', {class: 'cell-main', text: e.subject}), h('div', {class: 'cell-sub', text: (e.direction === 'in' ? ['From ' + (e.from_email || 'client'), when(e.created_at)] : [KIND[e.kind], e.to_email, e.by_name ? 'by ' + e.by_name : null, when(e.created_at)]).filter(Boolean).join(' · ')})),
+    e.direction === 'in' ? h('a', {class: 'badge b-blue', href: '#/comms?view=email', text: e.read_at ? 'Received' : 'New reply'}) : h('span', {class: 'badge ' + (e.status === 'sent' ? 'b-green' : 'b-red'), text: e.status === 'sent' ? 'Sent' : 'Failed', title: e.error || ''}))))
     : emptyState('No emails yet', c.email ? 'Emails you send from Jobfather (quotes, invoices, messages) are listed here.' : 'Add an email address to this client to send emails.')));
 }
 function emailDrawer(c) {

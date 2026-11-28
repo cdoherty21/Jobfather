@@ -75,8 +75,9 @@ export async function dashboard(env,user,url){
  try{const {requireComm}=await import('./comms/core.js');await requireComm(env,user,'agent');
   const ib=await D.prepare("SELECT (SELECT count(*) FROM comm_conversations WHERE unread>0) unread,(SELECT count(*) FROM comm_calls WHERE direction='in' AND outcome='missed' AND seen=0) missed,(SELECT count(*) FROM comm_calls WHERE direction='in' AND outcome='voicemail' AND seen=0) voicemails").first();
   inbox={unread:ib.unread,missed:ib.missed,voicemails:ib.voicemails};}catch{}
+ const emailsUnread=(await D.prepare("SELECT count(*) n FROM email_log WHERE direction='in' AND read_at IS NULL").first()).n;
  const ready=await D.prepare("SELECT count(*) n,coalesce(sum((SELECT total_cents FROM quotes q WHERE q.id=j.quote_id)),0) v FROM jobs j WHERE j.status='completed' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id=j.id)").first();
- return {tz,revenue:rev,cash,goal:goals.monthlyRevenueCents||null,projection,inbox,readyToInvoice:{count:ready.n,cents:ready.v},
+ return {tz,revenue:rev,cash,goal:goals.monthlyRevenueCents||null,projection,inbox,emailsUnread,readyToInvoice:{count:ready.n,cents:ready.v},
   outstanding:{cents:one(0).bal,count:one(0).n},overdue:{cents:one(1).bal,count:one(1).n},pendingQuotes:{count:one(2).n,cents:one(2).v},
   acceptanceRate:(acc.a||0)+(acc.d||0)>=3?pct(acc.a||0,(acc.a||0)+(acc.d||0)):null,acceptanceSample:(acc.a||0)+(acc.d||0),
   newRequests:one(4).n,leadConversion:conv.n>=3?pct(conv.conv||0,conv.n):null,leadSample:conv.n,

@@ -8,6 +8,7 @@ import {emailClient,clientEmails,setPreferences,preferences,unsubscribe,audience
 import {dashboard,saveGoals,runReport,reportCsv,briefing,REPORTS} from './reports.js';
 import {listCatalog,saveCatalogItem,addCatalogLines,quoteCatalogCost,setCatalogImage,catalogImage,listFields,saveField,getValues,setValues} from './catalog.js';
 import {search} from './search.js';
+import {syncReplies,inbox,markRead,replyTo} from './inbox.js';
 import {clientSummary,saveClientNotes} from './records.js';
 import {listCrews,saveCrew,assignCrew,listTimeOff,addTimeOff,decideTimeOff,deleteTimeOff,jobConflicts,rangeConflicts,availability} from './dispatch.js';
 import {taxSettings,saveTaxSettings,setAutopay,chargeSavedCard,refundPayment,reconcile,receiptDocument} from './payments.js';
@@ -122,7 +123,7 @@ async function route(request,env,ctx){
   try{await qbCallback(env,origin,url,user);return redirect('/#/settings/integrations?qb=connected');}
   catch(e){return redirect('/#/settings/integrations?qb_error='+encodeURIComponent(e.message));}
  }
- if(path==='/oauth/google/start'&&method==='GET')return redirect(await googleStart(env,origin));
+ if(path==='/oauth/google/start'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return redirect(await googleStart(env,origin,{replies:url.searchParams.get('replies')==='1'}));}
  if(path==='/oauth/google/callback'&&method==='GET'){
   try{await googleCallback(env,origin,url,user);await googleSync(env,origin).catch(()=>{});return redirect('/#/settings/integrations?google=connected');}
   catch(e){return redirect('/#/settings/integrations?google_error='+encodeURIComponent(e.message));}
@@ -305,6 +306,11 @@ async function route(request,env,ctx){
  if(m&&method==='POST'){const r=await chargeSavedCard(env,user,decodeURIComponent(m[1]));const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
  m=/^\/api\/customers\/([^/]+)\/autopay$/.exec(path);
  if(m&&method==='POST')return json(await setAutopay(env,user,decodeURIComponent(m[1]),await request.json()));
+ // Email inbox (client replies from Gmail)
+ if(path==='/api/inbox'&&method==='GET')return json(await inbox(env,user,url));
+ m=/^\/api\/inbox\/([0-9a-f-]{36})\/(read|reply)$/.exec(path);
+ if(m&&m[2]==='read'&&method==='POST')return json(await markRead(env,user,m[1]));
+ if(m&&m[2]==='reply'&&method==='POST')return json(await replyTo(env,user,m[1],await request.json(),origin),201);
  // Usage, health and data retention
  if(path==='/api/ops/usage'&&method==='GET')return json(await usage(env,user));
  if(path==='/api/ops/errors'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json(await listErrors(env));}
@@ -441,5 +447,5 @@ export default {
   }
  },
  // Every 10 minutes. Each task's result is recorded for Settings → Usage & health; old logs are cleaned up daily.
- async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env)}));},
+ async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env)}));},
 };

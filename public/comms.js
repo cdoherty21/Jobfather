@@ -440,6 +440,12 @@ const check = (label, checked, hint) => { const i = h('input', {type: 'checkbox'
 
 PHONE.setup = async (body, st) => {
   const step = (n, title, done, ...content) => h('div', {class: 'card wizard-step' + (done ? ' done' : '')}, h('div', {class: 'card-head'}, h('h3', null, h('span', {class: 'step-num', text: done ? '✓' : String(n)}), h('span', {text: title}))), h('div', {class: 'card-body stack-sm'}, ...content));
+  // Progress at a glance: what's done and what's next.
+  const done = [!!st.connected, !!st.number, !!st.texting?.ready];
+  const next = ['Connect your Twilio account', 'Choose the business phone number', 'Register for business texting', 'Test a call and a text'][done.indexOf(false) === -1 ? 3 : done.indexOf(false)];
+  const bar = h('div', {class: 'progress'}, h('span')); bar.firstChild.style.width = Math.round(done.filter(Boolean).length / 3 * 100) + '%';
+  body.append(card('Phone setup', h('div', {class: 'card-body stack'}, h('div', {class: 'goal-row'}, h('strong', {text: done.filter(Boolean).length + ' of 3 steps done'}), h('span', {class: 'cell-sub', text: 'Next: ' + next})), bar,
+    h('p', {class: 'cell-sub', text: 'Calls work as soon as a number is chosen; texts start once carriers approve your registration. Moving the Grasshopper number is a separate step you start yourself when ready (Settings → Phone → Grasshopper move) — Jobfather never starts a transfer or buys anything.'}))));
   // 1. Account
   const sid = h('input', {autocomplete: 'off', spellcheck: false, placeholder: 'AC…', maxLength: 34}), tok = h('input', {type: 'password', autocomplete: 'off', placeholder: '32-character Auth Token', maxLength: 32});
   const connectForm = simpleForm([h('div', {class: 'row2'}, field('Account SID', sid), field('Auth Token', tok, 'Stored encrypted. Never shown again.'))], st.connected ? 'Reconnect' : 'Connect Twilio', async () => {

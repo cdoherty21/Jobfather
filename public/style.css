@@ -891,3 +891,5 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .photo-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:14px 18px}.photo-strip img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid var(--border)}
 .comparables{margin:4px 0}.comparables summary{cursor:pointer;font-weight:600;font-size:13.5px}
 .card-body textarea{width:100%;min-height:76px;box-sizing:border-box}
+.email-list li{align-items:flex-start;gap:12px}.email-list li.unread{box-shadow:inset 3px 0 0 var(--gold)}
+.email-subject{font-weight:600;margin-top:2px}.email-body{white-space:pre-line;margin:4px 0 0;color:var(--text-2);font-size:14px;max-height:9em;overflow:hidden}

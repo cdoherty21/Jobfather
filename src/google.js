@@ -10,6 +10,8 @@ const API='https://www.googleapis.com/calendar/v3';
 // gmail.send lets Jobfather email quotes and invoices from the connected Google account (send only; it can't read mail).
 const SCOPE='https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.send openid email';
 export const GMAIL_SCOPE='https://www.googleapis.com/auth/gmail.send';
+// Optional: read client replies (asked for only when the owner turns on “Bring email replies into Jobfather”).
+export const GMAIL_READ_SCOPE='https://www.googleapis.com/auth/gmail.readonly';
 const KEY='google_calendar',STATE='google_oauth_state',LAST='google_calendar_last_sync';
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 export const googleRedirectUri=origin=>origin+'/oauth/google/callback';
@@ -24,7 +26,7 @@ export async function googleStatus(env,origin){
   errors=(await env.DB.prepare('SELECT id,title,gcal_error error FROM jobs WHERE gcal_error IS NOT NULL LIMIT 10').all()).results;
   pending=(await env.DB.prepare('SELECT count(*) n FROM jobs WHERE gcal_sync_needed=1').first()).n;
  }
- return {configured:!!s?.clientId,connected:!!s?.tokens,email:s?.email||null,canEmail:!!s?.tokens&&String(s.scope||'').includes(GMAIL_SCOPE),calendarId:s?.calendarId||'primary',
+ return {configured:!!s?.clientId,connected:!!s?.tokens,email:s?.email||null,canEmail:!!s?.tokens&&String(s.scope||'').includes(GMAIL_SCOPE),canReadReplies:!!s?.tokens&&String(s.scope||'').includes(GMAIL_READ_SCOPE),calendarId:s?.calendarId||'primary',
   clientIdHint:s?.clientId?s.clientId.slice(0,8)+'…':null,redirectUri:googleRedirectUri(origin),lastSync:await getPlain(env,LAST),errors,pending};
 }
 export async function saveGoogleConfig(env,user,body){
@@ -47,12 +49,12 @@ export async function saveGoogleOptions(env,user,body){
   await audit(env.DB,user.id,'integration.google.calendar',calendarId);
  }
 }
-export async function googleStart(env,origin){
+export async function googleStart(env,origin,{replies=false}={}){
  const s=await getSecret(env,KEY);
  if(!s?.clientId)throw httpError(400,'Save your Google Client ID and secret first');
  const state=randomToken(24);
  await setPlain(env,STATE,{state,expires:Date.now()+10*60*1000});
- const q=new URLSearchParams({client_id:s.clientId,response_type:'code',scope:SCOPE,redirect_uri:googleRedirectUri(origin),state,access_type:'offline',prompt:'consent',include_granted_scopes:'true'});
+ const q=new URLSearchParams({client_id:s.clientId,response_type:'code',scope:SCOPE+(replies||String(s.scope||'').includes(GMAIL_READ_SCOPE)?' '+GMAIL_READ_SCOPE:''),redirect_uri:googleRedirectUri(origin),state,access_type:'offline',prompt:'consent',include_granted_scopes:'true'});
  return AUTH_URL+'?'+q;
 }
 async function tokenRequest(s,params){

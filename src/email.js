@@ -38,20 +38,20 @@ export function buildMime({from,fromName,to,subject,text,html,replyTo,headers={}
 }
 
 // log: {customerId, kind, userId, campaignId} records the email (sent or failed) in the client's history.
-export async function sendEmail(env,{to,subject,text,html,fromName,replyTo,headers,log}){
- const record=(status,error,providerId)=>log?env.DB.prepare('INSERT INTO email_log(id,customer_id,to_email,subject,body,kind,status,error,provider_id,campaign_id,user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-  .bind(crypto.randomUUID(),log.customerId||null,String(to||'').slice(0,200),String(subject).slice(0,300),String(text||'').slice(0,5000),log.kind||'manual',status,error?String(error).slice(0,300):null,providerId||null,log.campaignId||null,log.userId||null).run().catch(e=>console.error('email log',e)):null;
+export async function sendEmail(env,{to,subject,text,html,fromName,replyTo,headers,log,threadId}){
+ const record=(status,error,providerId,thread)=>log?env.DB.prepare('INSERT INTO email_log(id,customer_id,to_email,subject,body,kind,status,error,provider_id,campaign_id,user_id,thread_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(crypto.randomUUID(),log.customerId||null,String(to||'').slice(0,200),String(subject).slice(0,300),String(text||'').slice(0,5000),log.kind||'manual',status,error?String(error).slice(0,300):null,providerId||null,log.campaignId||null,log.userId||null,thread||threadId||null).run().catch(e=>console.error('email log',e)):null;
  try{
   if(!validEmail(to))throw httpError(400,'The client has no valid email address');
   const st=await emailStatus(env);
   if(!st.ready)throw httpError(400,st.reason);
   const s=await accessToken(env);
   const raw=b64url(new TextEncoder().encode(buildMime({from:st.from,fromName,to:to.trim(),subject,text,html,replyTo,headers})));
-  const res=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',headers:{Authorization:'Bearer '+s.tokens.accessToken,'Content-Type':'application/json'},body:JSON.stringify({raw})});
+  const res=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',headers:{Authorization:'Bearer '+s.tokens.accessToken,'Content-Type':'application/json'},body:JSON.stringify(threadId?{raw,threadId}:{raw})});
   const data=await res.json().catch(()=>({}));
   if(!res.ok)throw httpError(res.status===403?400:502,'Gmail: '+(data.error?.message||'send failed ('+res.status+')'));
-  await record('sent',null,data.id);
-  return {id:data.id,from:st.from};
+  await record('sent',null,data.id,data.threadId);
+  return {id:data.id,threadId:data.threadId||null,from:st.from};
  }catch(e){
   // Only log real attempts (a missing setup isn't an email that failed to send).
   if(validEmail(to)&&!/Connect Google|Reconnect Google/.test(e.message))await record('failed',e.message,null);

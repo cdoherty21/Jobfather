@@ -85,6 +85,9 @@ New client (type the address and pick it from the list; job notes become a reque
 - **Features** (Settings, owner): turn off parts you don't use. Nothing is deleted.
 - **Branding** (Settings → Company): upload a logo and pick a color for what customers see.
 
+## Email replies (optional)
+Communications → Email → **Turn on email replies**. Google asks to let Jobfather read your email. Only replies from your clients are kept; everything else stays in Gmail. Replies appear within about 10 minutes, and you answer from Jobfather in the same Gmail conversation. Use the same address for Settings → Company → Email as your connected Gmail. If your Google account is Google Workspace (garbagegladiators.org mail), set the Google Cloud OAuth app's user type to **Internal**, so Google doesn't sign you out every 7 days.
+
 ## Good to know
 - **Card payments:** recorded automatically. Refunds are done in Stripe and are not yet reflected here.
 - **Sync problems:** QuickBooks errors (e.g. a duplicate invoice number) appear on the QuickBooks card under **Needs attention**. Fix the cause, then click **Retry failed items**. Editing the record also retries it.

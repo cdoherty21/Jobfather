@@ -1441,11 +1441,12 @@ await import('/junk.js').catch(e => console.error('Junk removal module failed to
 await import('/admin.js').catch(e => console.error('Settings module failed to load', e));
 await import('/billing.js').catch(e => console.error('Billing module failed to load', e));
 await import('/records.js').catch(e => console.error('Records module failed to load', e));
+await import('/inbox.js').catch(e => console.error('Inbox module failed to load', e));
 await loadMe();
 // Crew accounts get a field view: their jobs and their time only (the server enforces the same limits).
 if (team && team.level(ME) === 'crew') team.setupCrew(NAV);
 // Modules switched off in Settings → Features are hidden (the server refuses them too).
-const OFF_NAV = {phone: ['comms']};
+const OFF_NAV = {};
 const hiddenNav = new Set((ME?.featuresOff || []).flatMap(k => OFF_NAV[k] || []));
 for (let i = NAV.length - 1; i >= 0; i--) if (Array.isArray(NAV[i]) && hiddenNav.has(NAV[i][0])) NAV.splice(i, 1);
 if (ME?.companyName) { const sm = document.querySelector('.brand-text small'); if (sm) sm.textContent = ME.companyName; document.title = 'Jobfather · ' + ME.companyName; }
