@@ -27,13 +27,13 @@ svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .btn-create{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;background:var(--gold);color:#1a1306;border:0;border-radius:var(--radius-sm);padding:10px 12px;font-weight:650;cursor:pointer;transition:background .15s}
 .btn-create:hover{background:#ddb062}
 .btn-create:focus-visible{outline:none;box-shadow:var(--focus)}
-nav{display:flex;flex-direction:column;gap:2px}
-nav .nav-label{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--side-muted);padding:14px 10px 6px}
-nav a{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:var(--radius-sm);text-decoration:none;color:var(--side-text);font-weight:500;position:relative}
-nav a:hover{background:var(--side-2);color:#fff}
-nav a.active{background:var(--side-2);color:#fff}
-nav a.active::before{content:"";position:absolute;left:-14px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--gold)}
-nav a.active svg{color:var(--gold)}
+#nav{display:flex;flex-direction:column;gap:2px}
+#nav .nav-label{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--side-muted);padding:14px 10px 6px}
+#nav a{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:var(--radius-sm);text-decoration:none;color:var(--side-text);font-weight:500;position:relative}
+#nav a:hover{background:var(--side-2);color:#fff}
+#nav a.active{background:var(--side-2);color:#fff}
+#nav a.active::before{content:"";position:absolute;left:-14px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--gold)}
+#nav a.active svg{color:var(--gold)}
 .sidebar-foot{margin-top:auto;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--side-muted);padding:10px 8px;border-top:1px solid #222a33}
 .env-dot{width:7px;height:7px;border-radius:50%;background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.18)}
 .main{min-width:0;display:flex;flex-direction:column}
@@ -406,7 +406,7 @@ html,body{overscroll-behavior-y:none}
 
 /* Tap behavior: no grey flash, no 300ms delay, no long-press callouts on controls. */
 a,button,summary,label,select,[role=option],[role=menuitem],[role=tab],tr.link{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-button,.btn,.icon-btn,.btn-create,nav a,.avatar,img{-webkit-touch-callout:none}
+button,.btn,.icon-btn,.btn-create,#nav a,.avatar,img{-webkit-touch-callout:none}
 img{-webkit-user-drag:none}
 
 /* UI chrome isn't selectable (feels native); real content and form fields stay selectable/copyable. */
@@ -414,9 +414,9 @@ button,.btn,.icon-btn,.btn-create,nav,.brand,.sidebar-foot,.tabs,.toolbar,.pager
 input,textarea,select,[contenteditable],dd,td,p,.request-text,.cell-main,.cell-sub,.copy-row input,textarea.code{-webkit-user-select:text;user-select:text}
 
 /* Press feedback. */
-.btn,.icon-btn,.btn-create,nav a,.tabs a,.menu button,.ac-list [role=option],a.card,.visit,.event,tr.link td,.list-plain li,.avatar{transition:transform .08s ease,background-color .12s ease,filter .12s ease}
+.btn,.icon-btn,.btn-create,#nav a,.tabs a,.menu button,.ac-list [role=option],a.card,.visit,.event,tr.link td,.list-plain li,.avatar{transition:transform .08s ease,background-color .12s ease,filter .12s ease}
 .btn:active:not(:disabled),.icon-btn:active,.btn-create:active,.avatar:active{transform:scale(.96);filter:brightness(.94)}
-nav a:active{background:var(--side-2);transform:scale(.98)}
+#nav a:active{background:var(--side-2);transform:scale(.98)}
 .tabs a:active{color:var(--text)}
 .menu button:active,.ac-list [role=option]:active{background:#e9ecf0}
 a.card:active,.visit:active,.event:active{transform:scale(.985);filter:brightness(.97)}
@@ -789,7 +789,7 @@ a.kpi{text-decoration:none;color:inherit}
 .goal-row{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
 .reports-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:18px;align-items:start}
 .report-nav{display:flex;flex-direction:column;gap:2px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:8px}
-.report-nav a{color:var(--text-2);padding:8px 10px;border-radius:var(--radius-sm);font-size:14px;font-weight:500}
+.report-nav a{color:var(--text-2);text-decoration:none;padding:8px 10px;border-radius:var(--radius-sm);font-size:14px;font-weight:500}
 .report-nav a:hover{background:var(--surface-2)}
 .report-nav a.on{background:var(--ink);color:#fff}
 .report-bar{justify-content:space-between;flex-wrap:wrap}
