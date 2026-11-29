@@ -56,8 +56,9 @@ export async function addCatalogLines(env,user,b){
  const target=b?.quote_id?'quote':b?.invoice_id?'invoice':null;
  if(!target)throw httpError(400,'Choose a quote or invoice');
  const parentId=b.quote_id||b.invoice_id;
- const parent=await env.DB.prepare(`SELECT status FROM ${target==='quote'?'quotes':'invoices'} WHERE id=?`).bind(parentId).first();
- if(!parent||parent.status!=='draft')throw httpError(409,'Only drafts can be changed');
+ const {editableQuote}=await import('./workflows.js');
+ const parent=await env.DB.prepare(target==='quote'?'SELECT 1 FROM quotes q WHERE q.id=? AND '+editableQuote('q'):"SELECT 1 FROM invoices WHERE id=? AND status='draft'").bind(parentId).first();
+ if(!parent)throw httpError(409,target==='quote'?'Only draft quotes, or approved quotes not billed yet, can be changed':'Only drafts can be changed');
  const lines=await catalogLines(env,b.item_id,b.quantity??1);
  let pos=(await env.DB.prepare(`SELECT coalesce(max(position)+1,0) n FROM ${target}_line_items WHERE ${target}_id=?`).bind(parentId).first()).n;
  for(const l of lines){
