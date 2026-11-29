@@ -245,6 +245,11 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
     - The cron task "Addresses" splits older one-line sites into parts and fills empty billing addresses for existing clients.
     - QuickBooks protection: a defaulted billing address gives way to QuickBooks' own, and is never pushed over an existing QuickBooks customer's billing address.
   - **Price → invoice:** changing `jobs.price_cents` on a job without a quote updates its draft invoice's single line and recalculates tax. Sent invoices and hand-edited (multi-line) ones are left alone, and the response reports them.
+- **Team accounts (done):** migration 0032 adds `users.email` (unique, case-insensitive), `users.approved` and `password_resets` (token hashes only; reset 1 h, invite 7 d; single use).
+  - **Sign-in and sign-up:** sign in with email or username. Self sign-up (`/api/auth/signup`) creates crew accounts that need owner approval, is rate-limited per IP, and gives the same answer for existing emails.
+  - **Password links:** forgot-password (`/api/auth/forgot`) never reveals who has an account. If email can't be sent, it tells the owners. A reset signs the person out everywhere.
+  - **Owner tools:** add by email with an invite link, email or copy reset links, and approve or decline sign-ups.
+  - **Backups and setup:** backups include emails but never reset links. The first owner bootstrap now only checks that no owner exists, so pending sign-ups can't block it.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

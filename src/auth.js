@@ -1,6 +1,7 @@
 // Accounts, sessions and login rate limiting.
 import {hashPassword,verifyPassword,randomToken,sha256,safeEqual} from './security.js';
 import {createChallenge} from './mfa.js';
+import {cleanEmail} from './accounts.js';
 
 export const COOKIE='__Host-jf_session';
 const SESSION_DAYS=30, WINDOW_MIN=15, MAX_USER_FAILS=5, MAX_IP_FAILS=25;
@@ -20,7 +21,7 @@ export async function audit(db,userId,action,detail){
 export async function currentUser(request,env){
  const token=cookieValue(request,COOKIE);
  if(!token||token.length>100)return null;
- return await env.DB.prepare("SELECT u.id,u.username,u.name,u.role,u.access FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND u.disabled=0").bind(await sha256(token)).first();
+ return await env.DB.prepare("SELECT u.id,u.username,u.name,u.email,u.role,u.access FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND u.disabled=0 AND u.approved=1").bind(await sha256(token)).first();
 }
 
 async function tooMany(db,key,max){
@@ -34,13 +35,15 @@ async function fail(db,key){
 export async function login(request,env){
  const body=await request.json().catch(()=>null);
  const username=typeof body?.username==='string'?body.username.trim():'',password=typeof body?.password==='string'?body.password:'';
- if(!username||!password||username.length>64||password.length>200)throw httpError(400,'Enter your username and password');
+ if(!username||!password||username.length>200||password.length>200)throw httpError(400,'Enter your email and password');
  const db=env.DB,ip=request.headers.get('CF-Connecting-IP')||'unknown',ukey='u:'+username.toLowerCase(),ikey='ip:'+ip;
  if(await tooMany(db,ukey,MAX_USER_FAILS)||await tooMany(db,ikey,MAX_IP_FAILS))throw httpError(429,'Too many attempts. Wait 15 minutes and try again.');
- let user=await db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE').bind(username).first();
+ // Sign in with email address or username.
+ let user=await db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE OR (email IS NOT NULL AND lower(email)=lower(?)) ORDER BY username=? COLLATE NOCASE DESC LIMIT 1').bind(username,username,username).first();
  // First sign-in: with no accounts yet, "owner" + the DEV_PASSWORD secret creates the owner account.
  if(!user){
-  const count=(await db.prepare('SELECT count(*) n FROM users').first()).n;
+  // (Self sign-ups waiting for approval don't count: they can't stop the owner from setting up.)
+  const count=(await db.prepare("SELECT count(*) n FROM users WHERE role='owner'").first()).n;
   if(count===0&&username.toLowerCase()==='owner'&&env.DEV_PASSWORD&&env.DEV_PASSWORD.length>=24&&safeEqual(password,env.DEV_PASSWORD)){
    const id=crypto.randomUUID();
    await db.prepare("INSERT OR IGNORE INTO users(id,username,name,password_hash,role) VALUES (?,?,?,?,'owner')").bind(id,'owner','Owner',await hashPassword(password)).run();
@@ -56,7 +59,8 @@ export async function login(request,env){
   await audit(db,user.id,'account.restored','Owner account reclaimed after a restore');
  }
  const ok=user&&!user.disabled&&await verifyPassword(password,user.password_hash);
- if(!ok){await fail(db,ukey);await fail(db,ikey);await audit(db,user?.id,'login.failed',username);throw httpError(401,'Incorrect username or password');}
+ if(!ok){await fail(db,ukey);await fail(db,ikey);await audit(db,user?.id,'login.failed',username);throw httpError(401,'Incorrect email or password');}
+ if(!user.approved)throw httpError(403,'Your account is waiting for an owner to approve it. You’ll be able to sign in once they do.');
  await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(ukey).run();
  await db.prepare("DELETE FROM sessions WHERE expires_at<=datetime('now')").run();
  // Two-step sign-in: the password alone doesn't create a session; the authenticator code finishes it.
@@ -64,7 +68,7 @@ export async function login(request,env){
  const token=randomToken(32);
  await db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,datetime('now',?))").bind(await sha256(token),user.id,'+'+SESSION_DAYS+' days').run();
  await audit(db,user.id,'login','');
- return {user:{id:user.id,username:user.username,name:user.name,role:user.role,access:user.access},cookie:sessionCookie(token,SESSION_DAYS*86400)};
+ return {user:{id:user.id,username:user.username,name:user.name,email:user.email,role:user.role,access:user.access},cookie:sessionCookie(token,SESSION_DAYS*86400)};
 }
 
 export async function logout(request,env){
@@ -94,25 +98,35 @@ export async function updateAccount(request,env,user){
  const body=await request.json();const sets=[],args=[];
  if('username' in body){checkUsername(body.username);sets.push('username=?');args.push(body.username);}
  if('name' in body){sets.push('name=?');args.push(cleanName(body.name));}
+ if('email' in body){sets.push('email=?');args.push(body.email?cleanEmail(body.email):null);}
  if(!sets.length)throw httpError(400,'Nothing to update');
  try{await env.DB.prepare('UPDATE users SET '+sets.join(',')+' WHERE id=?').bind(...args,user.id).run();}
- catch(e){if(/UNIQUE/i.test(e.message))throw httpError(409,'That username is taken');throw e;}
+ catch(e){if(/UNIQUE/i.test(e.message))throw httpError(409,'That username or email is already used by another account');throw e;}
  await audit(env.DB,user.id,'account.updated',Object.keys(body).join(','));
 }
 
 const requireOwner=user=>{if(user.role!=='owner')throw httpError(403,'Only an owner can manage team members');};
 export async function listUsers(env,user){
  requireOwner(user);
- return (await env.DB.prepare('SELECT id,username,name,role,access,hourly_rate_cents,disabled,created_at,totp_enabled_at IS NOT NULL AS mfa FROM users ORDER BY created_at').all()).results;
+ return (await env.DB.prepare("SELECT id,username,name,email,role,access,hourly_rate_cents,disabled,approved,password_hash='!invite' AS invited,created_at,totp_enabled_at IS NOT NULL AS mfa FROM users ORDER BY approved,created_at").all()).results;
 }
-export async function createUser(request,env,user){
+// Owners add people by email (they get a "set your password" link) or with a username + temporary password.
+export async function createUser(request,env,user,origin){
  requireOwner(user);
- const b=await request.json();checkUsername(b.username);checkNewPassword(b.password);
+ const b=await request.json();
+ const email=b.email?cleanEmail(b.email):null,username=b.username?String(b.username).trim():email;
+ if(!username)throw httpError(400,'Enter their email address');
+ checkUsername(username);
+ const invite=!b.password;if(!invite)checkNewPassword(b.password);
  const role=b.role==='owner'?'owner':'member',access=b.access==='crew'?'crew':'office',id=crypto.randomUUID();
- try{await env.DB.prepare('INSERT INTO users(id,username,name,password_hash,role,access) VALUES (?,?,?,?,?,?)').bind(id,b.username,cleanName(b.name),await hashPassword(b.password),role,access).run();}
- catch(e){if(/UNIQUE/i.test(e.message))throw httpError(409,'That username is taken');throw e;}
- await audit(env.DB,user.id,'user.created',b.username+' ('+(role==='owner'?role:access)+')');
- return {id};
+ try{await env.DB.prepare('INSERT INTO users(id,username,name,email,password_hash,role,access) VALUES (?,?,?,?,?,?,?)').bind(id,username,cleanName(b.name),email,invite?'!invite':await hashPassword(b.password),role,access).run();}
+ catch(e){if(/UNIQUE/i.test(e.message))throw httpError(409,'That email or username is already used by another account');throw e;}
+ await audit(env.DB,user.id,'user.created',username+' ('+(role==='owner'?role:access)+')');
+ if(!invite)return {id};
+ // A new account by email: send the setup link (or hand it back to copy when email isn't working).
+ const {sendLink}=await import('./accounts.js');
+ try{return {id,...await sendLink(env,user,id,{},origin)};}
+ catch(e){const r=await sendLink(env,user,id,{copy:true},origin);return {id,emailError:e.message,...r};}
 }
 export async function updateUser(request,env,user,id){
  requireOwner(user);
@@ -129,9 +143,11 @@ export async function updateUser(request,env,user,id){
   if(disabled)stmts.push(env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));
  }
  if('access' in b){if(!['office','crew'].includes(b.access))throw httpError(400,'Access must be office or crew');stmts.push(env.DB.prepare('UPDATE users SET access=? WHERE id=?').bind(b.access,id),env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));}
+ if('email' in b)stmts.push(env.DB.prepare('UPDATE users SET email=? WHERE id=?').bind(b.email?cleanEmail(b.email):null,id));
+ if('name' in b)stmts.push(env.DB.prepare('UPDATE users SET name=? WHERE id=?').bind(cleanName(b.name),id));
  if('hourlyRateCents' in b){if(!Number.isSafeInteger(b.hourlyRateCents)||b.hourlyRateCents<0||b.hourlyRateCents>100000)throw httpError(400,'Enter an hourly rate');stmts.push(env.DB.prepare('UPDATE users SET hourly_rate_cents=? WHERE id=?').bind(b.hourlyRateCents,id));}
  if('password' in b){checkNewPassword(b.password);stmts.push(env.DB.prepare("UPDATE users SET password_hash=?,password_changed_at=datetime('now') WHERE id=?").bind(await hashPassword(b.password),id),env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));}
  if(!stmts.length)throw httpError(400,'Nothing to update');
- await env.DB.batch(stmts);
+ try{await env.DB.batch(stmts);}catch(e){if(/UNIQUE/i.test(e.message))throw httpError(409,'That email is already used by another account');throw e;}
  await audit(env.DB,user.id,'user.updated',target.username+': '+Object.keys(b).join(','));
 }

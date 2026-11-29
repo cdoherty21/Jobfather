@@ -14,7 +14,8 @@ const patterns=[...new Set([...src.matchAll(/\/\^\\\/api\\\/([^$]+)\$\//g)].map(
  .replace(/\(\[0-9a-f-\]\{36\}\)|\(\[\^\/\]\+\)|\[\^\/\]\+|\(\[A-Za-z0-9_-\]\+\)/g,ID).replace(/\((?:\\\/)?([a-z-]+)(?:\|[^)]*)?\)\??/g,(m,a)=>m.includes('\\/')?'/'+a:a).replace(/\\\//g,'/').replace(/\\\./g,'.').replace(/[()?]/g,''))
  .filter(p=>/^[\/a-z0-9._-]+$/i.test(p));
 const routes=[...new Set([...literal,...patterns,'/api/customers','/api/jobs','/api/invoices','/api/payments','/api/expenses','/api/quotes'])];
-const PUBLIC=new Set(['/api/auth/login','/api/auth/mfa']);
+// Sign-in, sign-up, forgot password and the reset/invite link work without a session (by design).
+const PUBLIC=new Set(['/api/auth/login','/api/auth/mfa','/api/auth/signup','/api/auth/forgot','/api/auth/reset','/api/auth/link']);
 
 test('the sweep found the app’s routes',()=>{
  assert.ok(routes.length>80,'found '+routes.length+' routes');

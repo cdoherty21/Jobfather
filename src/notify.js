@@ -10,7 +10,7 @@ export async function notify(env,{kind,title,body=null,link=null,userId=null,ded
 export const NOTIFY_GROUPS={request:['New requests',['request']],quote_viewed:['A client opened a quote',['quote_viewed']],quote_approved:['A client approved a quote',['quote_approved']],
  quote_declined:['A client declined a quote or asked for changes',['quote_declined','quote_changes']],invoice_viewed:['A client opened an invoice',['invoice_viewed']],
  payment:['Payments, deposits and refunds',['payment','deposit','refund']],approval:['Automations waiting for approval',['approval']],escalation:['Follow-ups and overdue alerts',['escalation','automation']],
- assigned:['Jobs assigned to me',['assigned']],rescheduled:['Job time changes',['rescheduled']],conversation:['Conversations assigned to me',['conversation']],email:['Client email replies',['email']]};
+ assigned:['Jobs assigned to me',['assigned']],rescheduled:['Job time changes',['rescheduled']],conversation:['Conversations assigned to me',['conversation']],email:['Client email replies',['email']],team:['Team sign-ups and password help',['team']]};
 const offKinds=user=>{let g=[];try{g=JSON.parse(user.notify_off||'[]');}catch{}return JSON.stringify(g.flatMap(k=>NOTIFY_GROUPS[k]?.[1]||[]));};
 export async function notificationPrefs(env,user){
  const u=await env.DB.prepare('SELECT notify_off FROM users WHERE id=?').bind(user.id).first();

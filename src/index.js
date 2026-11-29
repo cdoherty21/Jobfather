@@ -24,6 +24,7 @@ import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incomple
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
 import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense,setLocationConsent} from './team.js';
 import * as ER from './emailrequests.js';
+import * as ACCOUNTS from './accounts.js';
 import {backfillAddresses} from './address.js';
 import * as DRIVE from './drive.js';
 import {pushKey,subscribe as pushSubscribe,unsubscribe as pushUnsubscribe,status as pushStatus,testPush,pushPending} from './webpush.js';
@@ -106,6 +107,14 @@ async function route(request,env,ctx){
   if(r.mfaRequired)return json({mfaRequired:true,challenge:r.challenge});
   return json({user:r.user},200,{'Set-Cookie':r.cookie});
  }
+ // Self sign-up, forgot password and the reset/invite link: no session needed (same-site JSON requests only).
+ if(['/api/auth/signup','/api/auth/forgot','/api/auth/reset'].includes(path)&&method==='POST'){
+  if(!sameOrigin(request,url)||!jsonBody(request))return json({error:'Invalid request'},403);
+  if(path==='/api/auth/signup')return json(await ACCOUNTS.signup(request,env));
+  if(path==='/api/auth/forgot')return json(await ACCOUNTS.forgotPassword(request,env,origin));
+  return json(await ACCOUNTS.resetPassword(request,env));
+ }
+ if(path==='/api/auth/link'&&method==='GET')return json(await ACCOUNTS.linkInfo(env,url));
  if(path==='/api/auth/mfa'&&method==='POST'){
   if(!sameOrigin(request,url)||!jsonBody(request))return json({error:'Invalid request'},403);
   const r=await completeChallenge(env,await request.json().catch(()=>({})));return json({user:r.user},200,{'Set-Cookie':r.cookie});
@@ -153,7 +162,9 @@ async function route(request,env,ctx){
  if(path==='/api/account'&&method==='PATCH'){await updateAccount(request,env,user);return json({ok:true});}
  if(path==='/api/account/password'&&method==='POST'){await changePassword(request,env,user);return json({ok:true});}
  if(path==='/api/users'&&method==='GET')return json(await listUsers(env,user));
- if(path==='/api/users'&&method==='POST')return json(await createUser(request,env,user),201);
+ if(path==='/api/users'&&method==='POST')return json(await createUser(request,env,user,origin),201);
+ m=/^\/api\/users\/([0-9a-f-]{36})\/(link|decide)$/.exec(path);
+ if(m&&method==='POST'){const b=await request.json();return json(m[2]==='link'?await ACCOUNTS.sendLink(env,user,m[1],b,origin):await ACCOUNTS.decideSignup(env,user,m[1],b));}
  m=/^\/api\/users\/([0-9a-f-]{36})$/.exec(path);
  if(m&&method==='PATCH'){await updateUser(request,env,user,m[1]);return json({ok:true});}
  if(path==='/api/audit'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json((await env.DB.prepare('SELECT a.action,a.detail,a.created_at,u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100').all()).results);}

@@ -941,3 +941,7 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .doc-party-col{min-width:200px}
 .warn-note{background:#fffaeb;border-color:#fedf89;color:#93370d}
 .warn-note .actions{margin-top:10px}
+.auth-links{margin:10px 0 0;text-align:right;font-size:14px}
+.auth-done{background:#ecfdf3;border:1px solid #abefc6;color:#05603a;border-radius:10px;padding:14px 16px;line-height:1.5;margin-top:6px}
+.pw-alt{margin-top:18px}
+.card-attention{border-color:#fedf89;box-shadow:0 0 0 3px #fffaeb}

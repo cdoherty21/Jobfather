@@ -114,6 +114,12 @@ Settings → Integrations → **Google Drive storage**. First enable the free "G
 - **Only if you use them:** Stripe card fees per payment; Twilio per text/minute plus a phone number once you set it up. Usage & health (Settings) shows both.
 - **Not done because it would cost money or needs your OK:** Tap to Pay on a phone (needs a native app and Stripe Terminal — use the “Collect on site” QR code instead), live-traffic routing, AI photo estimates, the AI receptionist, paid Google review for permanent Gmail-reading access with a personal Gmail.
 
+## Team accounts
+- **Sign in with email** (usernames still work). Owners: everything. Office: everything except team and pay. Crew: their own jobs and time.
+- **New employees** tap **Create an account** on the sign-in page, then enter their name, email and a password. They can't sign in until an owner approves them: **Settings → Team → Waiting for approval → Approve as crew** (or office). Owners get a notification for each sign-up.
+- **Forgot password?** on the sign-in page emails a link to choose a new password. It works once and expires in 1 hour. The emails go out from the connected Gmail, so the Gmail API must be switched on (see Quote requests by email). If email isn't working, owners are notified and can help from **Settings → Team → Reset password**: email a link, copy a link to text them, or set a temporary password.
+- **Adding someone yourself:** Settings → Team → **Add team member** with their email. They get a "set your password" link, valid for 7 days. If email can't be sent, you get the link to copy.
+
 ## Job price and the invoice
 The price on a job (without a quote) is what the job's invoice charges, with sales tax added if it's on. Changing the price on the job page updates a **draft** invoice straight away. A **sent** invoice isn't changed, since the client already has it; change that one on the invoice itself. The same goes for an invoice whose line items you edited by hand.
 
