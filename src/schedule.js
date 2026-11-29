@@ -221,10 +221,12 @@ export async function dayRoute(env,user,url){
   for(const x of jobs)if(x.property_id===j.property_id){x.lat=g?.lat??null;x.lon=g?.lon??null;}
  }
  const co=await getCompany(env);let start=null;
- if(co.address){
+ // Routes start and end at the home base (where the trucks are kept), else the business address.
+ const base=(co.homeBase||co.address||'').trim();
+ if(base){
   let cached=await getPlain(env,'company_geo');
-  if(!cached||cached.address!==co.address){const g=await geocode(co.address);cached={address:co.address,...(g||{lat:null,lon:null})};await setPlain(env,'company_geo',cached);}
-  if(cached.lat!=null)start={label:co.name,address:co.address,lat:cached.lat,lon:cached.lon};
+  if(!cached||cached.address!==base){const g=await geocode(base);cached={address:base,...(g||{lat:null,lon:null})};await setPlain(env,'company_geo',cached);}
+  if(cached.lat!=null)start={label:co.homeBase?'Home base':co.name,address:base,lat:cached.lat,lon:cached.lon};
  }
  const located=jobs.filter(j=>j.lat!=null);
  // "times": keep appointment order (timed visits first, by time); otherwise the shortest driving order.
@@ -239,5 +241,5 @@ export async function dayRoute(env,user,url){
  // Road distance ≈ 1.3 × straight line; about 30 mph average in town, plus the legs between stops.
  const legs=pts.slice(1).map((p,i)=>Math.round(miles(pts[i],p)*1.3*10)/10);
  return {start,mode:byTime?'times':'shortest',jobs:jobs.map(strip),suggested:ordered.map(j=>j.id),estimatedMiles:Math.round(straight*1.3*10)/10,estimatedDriveMinutes:Math.round(straight*1.3/30*60),legs,mapsUrl,missing:jobs.filter(j=>j.lat==null).map(j=>({id:j.id,title:j.title,address:j.address||null})),
-  note:start?null:'Add your business address in Settings → Company so routes start and end at the shop.'};
+  note:start?null:'Add your home base in Settings → Company so routes start and end where the trucks are kept.'};
 }

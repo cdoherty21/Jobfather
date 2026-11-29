@@ -93,8 +93,12 @@ export function calculate(i){
  const trips=volume>0||weight>0?Math.max(1,tripsBy.volume,tripsBy.weight):0;
  const limitedBy=tripsBy.weight>tripsBy.volume?'weight':'volume';
  const loadPlan=Array.from({length:trips},(_,k)=>({trip:k+1,volume_cu_yd:Math.round(volume/trips*100)/100,weight_lb:Math.round(weight/trips)}));
- // Route: shop → job → dump (and back to the job for each extra load) → shop. Approximate.
- const miles=Math.round(((Number(i.milesToJob)||0)*2+(Number(i.milesToDump)||0)*2*trips)*10)/10;
+ // Route: home base → job → dump (and back to the job for each extra load) → home base.
+ // With the dump → home leg known: home→job + (2×loads − 1)×job↔dump + dump→home. Otherwise the older approximation.
+ const back=Number(i.milesDumpToHome);
+ const miles=Math.round((Number.isFinite(back)&&back>0&&trips
+  ?(Number(i.milesToJob)||0)+(2*trips-1)*(Number(i.milesToDump)||0)+back
+  :(Number(i.milesToJob)||0)*2+(Number(i.milesToDump)||0)*2*trips)*10)/10;
  const perMile=cap.cost_per_mile_cents||i.fuelCentsPerMile||0;
  const laborCents=Math.round((Number(i.crew)||0)*(Number(i.hours)||0)*(Number(i.wageCents)||0));
  const disposalCents=trips?Math.max(trips*(i.minDumpFeeCents||0),Math.round(weight/2000*(i.disposalCentsPerTon||0))):0;
@@ -139,7 +143,7 @@ export async function estimateJob(env,user,b){
  const equipCents=chosen.reduce((n,e)=>n+e.costCents,0)+num(b?.equipmentCents??(chosen.length?0:s.equipmentCentsPerJob),'Equipment',{max:1e7,int:true});
  const input={crew:num(b?.crew??s.defaultCrew,'Crew size',{min:0,max:20}),hours:num(b?.hours??0,'Hours',{max:200}),wageCents:num(b?.wageCents??s.wageCents,'Wage',{max:100000,int:true}),
   items:Array.isArray(b?.items)?b.items.slice(0,200):[],extraVolume:num(b?.extraVolume??0,'Volume',{max:1000}),extraWeight:num(b?.extraWeight??0,'Weight',{max:500000}),
-  milesToJob:num(b?.milesToJob??0,'Miles',{max:1000}),milesToDump:num(b?.milesToDump??site?.miles_from_shop??s.milesToDump,'Miles to dump',{max:1000}),
+  milesToJob:num(b?.milesToJob??0,'Miles',{max:1000}),milesToDump:num(b?.milesToDump??site?.miles_from_shop??s.milesToDump,'Miles to dump',{max:1000}),milesDumpToHome:num(b?.milesDumpToHome??0,'Miles back',{max:1000}),
   disposalCentsPerTon:site?site.rate_per_ton_cents:s.disposalCentsPerTon,minDumpFeeCents:site?site.min_fee_cents:s.minDumpFeeCents,fuelCentsPerMile:s.fuelCentsPerMile,overheadCentsPerJob:s.overheadCentsPerJob,equipmentCentsPerJob:equipCents,
   equipmentItems:chosen.map(e=>e.name),site:site?{id:site.id,name:site.name}:null,vehicles:vs.map(v=>({id:v.id,name:v.name,kind:v.kind})),
   targetMarginPct:num(b?.targetMarginPct??s.targetMarginPct,'Margin',{max:90}),minMarginPct:s.minMarginPct,
@@ -217,6 +221,8 @@ export async function listSites(env,user){requireManager(user);return (await env
 export async function saveSite(env,user,id,b){
  requireManager(user);
  const vals=[str(b?.name,80,'Name',true),str(b.address,300,'Address'),num(b.rate_per_ton_cents??0,'Rate per ton',{max:1e7,int:true}),num(b.min_fee_cents??0,'Minimum fee',{max:1e7,int:true}),num(b.miles_from_shop,'Miles',{max:1000,optional:true}),str(b.accepts,300,'Accepts'),b.is_default?1:0,b.active===false?0:1];
+ // No mileage typed: work it out from the home base (free map lookup).
+ if(vals[4]==null&&vals[1]){const {driveMiles,homeBase}=await import('./distance.js');const d=await driveMiles(env,await homeBase(env),vals[1]).catch(()=>null);if(d)vals[4]=d.miles;}
  if(vals[6])await env.DB.prepare('UPDATE disposal_sites SET is_default=0').run();
  if(id){const r=await env.DB.prepare('UPDATE disposal_sites SET name=?,address=?,rate_per_ton_cents=?,min_fee_cents=?,miles_from_shop=?,accepts=?,is_default=?,active=? WHERE id=?').bind(...vals,id).run();if(!r.meta.changes)throw httpError(404,'Site not found');}
  else{id=crypto.randomUUID();await env.DB.prepare('INSERT INTO disposal_sites(name,address,rate_per_ton_cents,min_fee_cents,miles_from_shop,accepts,is_default,active,id) VALUES (?,?,?,?,?,?,?,?,?)').bind(...vals,id).run();}

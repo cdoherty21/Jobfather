@@ -250,6 +250,8 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
   - **Password links:** forgot-password (`/api/auth/forgot`) never reveals who has an account. If email can't be sent, it tells the owners. A reset signs the person out everywhere.
   - **Owner tools:** add by email with an invite link, email or copy reset links, and approve or decline sign-ups.
   - **Backups and setup:** backups include emails but never reset links. The first owner bootstrap now only checks that no owner exists, so pending sign-ups can't block it.
+- **Home base, dump site and mileage (done):** migration 0033 (geo/drive caches). Company `homeBase` (truck yard) starts and ends day routes and job mileage. `src/distance.js` uses Photon for addresses and OSRM for road miles (free, cached), and falls back to straight-line × 1.3. The estimator's Job address fills home base → job → dump → home base: miles = home→job + (2×loads−1)×job↔dump + dump→home. Dump sites get their miles from the home base automatically.
+  - **Key locations:** home base 160 Crescent Rd, Fairport, NY 14450. Dump: Alpco, 846 Macedon Center Rd, Macedon, NY 14502.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

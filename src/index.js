@@ -421,6 +421,7 @@ async function route(request,env,ctx){
  }
  if(path.startsWith('/api/comms/'))return commsApi(request,env,ctx,user,url,origin);
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});
+ if(path==='/api/distance/trip'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available for crew accounts'},403);const {tripLegs}=await import('./distance.js');return json(await tripLegs(env,(url.searchParams.get('address')||'').slice(0,300),url.searchParams.get('siteId')||null));}
  if(path==='/api/drive'&&method==='GET')return json(await DRIVE.driveStatus(env,user));
  if(path==='/api/drive'&&method==='POST')return json(await DRIVE.saveDrive(env,user,await request.json()));
  if(path==='/api/drive/move'&&method==='POST')return json(await DRIVE.moveToDrive(env,user));
@@ -491,5 +492,5 @@ export default {
   }
  },
  // Every 10 minutes. Each task's result is recorded for Settings → Usage & health; old logs are cleaned up daily.
- async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env),Addresses:()=>backfillAddresses(env),Alerts:()=>pushPending(env,{limit:50})}));},
+ async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env),Addresses:async()=>({...await backfillAddresses(env),...await (await import('./distance.js')).fillSiteMiles(env)}),Alerts:()=>pushPending(env,{limit:50})}));},
 };
