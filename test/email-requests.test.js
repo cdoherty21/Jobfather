@@ -21,10 +21,10 @@ ${row('How did you find us?','Search Engine')}</table></td></tr></table></body><
 
 function fakeGmail(){
  const state={history:'100',messages:{},added:[]};
- const add=(id,{from='WordPress <wordpress@garbagegladiators.org>',subject='New submission from Get A Quote',html=GF_HTML,plain,attach=false,replyTo}={})=>{
+ const add=(id,{from='WordPress <wordpress@garbagegladiators.org>',subject='New submission from Get A Quote',html=GF_HTML,plain,attach=false,replyTo,labels}={})=>{
   const parts=[];if(plain)parts.push({partId:'0',mimeType:'text/plain',filename:'',body:{data:b64u(plain)}});if(html)parts.push({partId:'1',mimeType:'text/html',filename:'',body:{data:b64u(html)}});
   if(attach)parts.push({partId:'2',mimeType:'image/jpeg',filename:'garage.jpg',body:{attachmentId:'ATT-'+Math.random(),size:JPEG.length}});
-  state.messages[id]={id,threadId:'t'+id,labelIds:['INBOX'],internalDate:String(Date.now()),snippet:'New submission',payload:{mimeType:'multipart/mixed',headers:[{name:'From',value:from},{name:'Subject',value:subject},{name:'Date',value:new Date().toUTCString()},...(replyTo?[{name:'Reply-To',value:replyTo}]:[])],parts}};
+  state.messages[id]={id,threadId:'t'+id,labelIds:labels||['INBOX'],internalDate:String(Date.now()),snippet:'New submission',payload:{mimeType:'multipart/mixed',headers:[{name:'From',value:from},{name:'Subject',value:subject},{name:'Date',value:new Date().toUTCString()},...(replyTo?[{name:'Reply-To',value:replyTo}]:[])],parts}};
   state.added.push(id);
  };
  globalThis.fetch=async(url,init={})=>{const u=new URL(String(url));
@@ -141,4 +141,16 @@ test('a Gmail API that isn’t switched on is explained plainly, with the link t
  // Working Gmail: no problem shown.
  fakeGmail();
  assert.equal((await c.call('email-requests')).body.gmailProblem,null);
+});
+
+test('form emails sent from the business’s own Gmail address to itself (labelled Sent and Inbox) are still read',async()=>{
+ const c=makeClient();await c.signIn();
+ await setSecret(c.env,'google_calendar',G);const g=fakeGmail();
+ await c.call('email-requests','POST',{enabled:true,from:'office@garbagegladiators.org',subject:'New Garbage Gladiators Contact'});
+ await syncReplies(c.env);
+ g.add('own1',{from:'Garbage Gladiators <office@garbagegladiators.org>',subject:'New Garbage Gladiators Contact',labels:['SENT','INBOX','UNREAD']});
+ g.add('own2',{from:'office@garbagegladiators.org',subject:'Re: your quote',html:'<p>our reply</p>',labels:['SENT']});
+ assert.equal((await syncReplies(c.env)).requests,1);
+ const reqs=(await c.call('requests?limit=10')).body;assert.equal(reqs.length,1);assert.equal(reqs[0].customer_name,'Rosa Delgado');
+ assert.equal((await c.call('inbox')).body.items.length,0,'our own sent mail is still not stored as a client reply');
 });
