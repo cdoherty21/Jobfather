@@ -114,8 +114,12 @@ Settings → Integrations → **Google Drive storage**. First enable the free "G
 - **Only if you use them:** Stripe card fees per payment; Twilio per text/minute plus a phone number once you set it up. Usage & health (Settings) shows both.
 - **Not done because it would cost money or needs your OK:** Tap to Pay on a phone (needs a native app and Stripe Terminal — use the “Collect on site” QR code instead), live-traffic routing, AI photo estimates, the AI receptionist, paid Google review for permanent Gmail-reading access with a personal Gmail.
 
+## Job price and the invoice
+The price on a job (without a quote) is what the job's invoice charges, with sales tax added if it's on. Changing the price on the job page updates a **draft** invoice straight away. A **sent** invoice isn't changed, since the client already has it; change that one on the invoice itself. The same goes for an invoice whose line items you edited by hand.
+
 ## Billing and site addresses
 - **New client:** one **Billing & Site Address** section (street, apt/suite/unit, city, state, ZIP; start typing the street to pick a suggestion). If the work happens somewhere else, tick **Site address is different from billing address** and fill in both.
+- **No separate billing address?** It defaults to the site address. The first site added to a client without a billing address becomes their billing address too. After that the two are independent: changing one never changes the other.
 - **Client page:** **Contact information** shows the name, phone, email and billing address. The **Properties** card lists every site address; a client can have several. **Edit** on the client changes only the billing address, and **Edit** on a property changes only that site.
 - **Jobs and quotes:** pick the **Service location** (if a client has only one site, it's picked for you). Jobs, the schedule, crew phones, Google Calendar, directions, maps and dispatch use the site address.
 - **Invoices and quotes:** these show the billing address under "Bill to". When the work site is different, they also show a separate **Service location**. Older clients without a billing address show the site as before.

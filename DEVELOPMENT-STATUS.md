@@ -240,6 +240,11 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
     - "Service location" pickers;
     - a Contact information card;
     - "Instructions for the crew" renamed to **Job Description** (same `jobs.instructions` field), now on the Create/Edit job form too.
+- **Billing defaults to site; price drives the invoice (done):** migration 0031.
+  - **Billing default:** a trigger copies a client's first site into an empty billing address and sets `billing_from_site=1`. Typing a billing address clears the flag.
+    - The cron task "Addresses" splits older one-line sites into parts and fills empty billing addresses for existing clients.
+    - QuickBooks protection: a defaulted billing address gives way to QuickBooks' own, and is never pushed over an existing QuickBooks customer's billing address.
+  - **Price → invoice:** changing `jobs.price_cents` on a job without a quote updates its draft invoice's single line and recalculates tax. Sent invoices and hand-edited (multi-line) ones are left alone, and the response reports them.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

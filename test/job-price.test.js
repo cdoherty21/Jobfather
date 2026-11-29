@@ -55,3 +55,31 @@ test('jobs are named after the client: no title needed, renaming the client rena
  const qj=(await c.call('workflows/quote-to-job','POST',{id:q})).body.id;
  assert.equal((await c.call('jobs/'+encodeURIComponent(qj))).body.title,'Maria Lopez-Garcia');
 });
+
+test('changing the job price updates its draft invoice (with tax); sent invoices and hand-edited ones are left alone',async()=>{
+ const c=makeClient();await c.signIn();
+ await c.call('billing/tax','POST',{enabled:true,rateBps:800});
+ const cust=(await c.call('customers','POST',{name:'Adam P'})).body.id;
+ const job=(await c.call('jobs','POST',{customer_id:cust,price_cents:50000,status:'completed'})).body.id,J=encodeURIComponent(job);
+ const inv=(await c.call('workflows/job-to-invoice','POST',{id:job})).body.id,I=encodeURIComponent(inv);
+ assert.equal((await c.call('invoices/'+I)).body.total_cents,54000);
+ let r=(await c.call('jobs/'+J,'PATCH',{price_cents:45000})).body;
+ assert.deepEqual(r.invoiceUpdated,[{id:inv,total_cents:48600}]);
+ let i=(await c.call('invoices/'+I)).body;assert.deepEqual([i.subtotal_cents,i.tax_cents,i.total_cents],[45000,3600,48600]);
+ assert.deepEqual((await c.call('invoice_line_items?invoice_id='+I)).body.map(l=>[l.description,l.unit_price_cents]),[['Junk removal',45000]]);
+ // A $0 draft (made before a price was set) gets its line when the price is set.
+ const job2=(await c.call('jobs','POST',{customer_id:cust,status:'completed'})).body.id;
+ const inv2=(await c.call('workflows/job-to-invoice','POST',{id:job2})).body.id;
+ assert.equal((await c.call('jobs/'+encodeURIComponent(job2),'PATCH',{price_cents:20000})).body.invoiceUpdated[0].total_cents,21600);
+ assert.equal((await c.call('invoice_line_items?invoice_id='+encodeURIComponent(inv2))).body.length,1);
+ // Hand-edited invoice (two lines): not changed, reported.
+ await c.call('invoice_line_items','POST',{invoice_id:inv,description:'Mattress fee',quantity:1,unit_price_cents:2500,position:1});
+ r=(await c.call('jobs/'+J,'PATCH',{price_cents:40000})).body;assert.deepEqual(r.invoiceManual,[inv]);
+ // Sent invoice: locked, reported.
+ await c.call('invoice_line_items/'+encodeURIComponent(inv)+'%3A1','PATCH',{unit_price_cents:40000}).catch(()=>{});
+ await c.call('workflows/invoice-recalculate','POST',{id:inv});
+ await c.call('invoices/'+I,'PATCH',{status:'sent'});
+ const before=(await c.call('invoices/'+I)).body.total_cents;
+ r=(await c.call('jobs/'+J,'PATCH',{price_cents:99900})).body;assert.deepEqual(r.invoiceLocked,[inv]);
+ assert.equal((await c.call('invoices/'+I)).body.total_cents,before,'a sent invoice never changes on its own');
+});

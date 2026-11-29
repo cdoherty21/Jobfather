@@ -40,6 +40,7 @@ function addressFields(table,body,old={}){
  if(table==='customers'&&BILL.some(k=>k in body)){
   const p=cleanParts(Object.fromEntries(PARTS.map((k,i)=>[k,BILL[i] in body?body[BILL[i]]:old[BILL[i]]])));
   PARTS.forEach((k,i)=>{body[BILL[i]]=p?p[k]:null;});
+  body.billing_from_site=0;// typed by a person: their own billing address
  }
  if(table==='properties'){
   if(PARTS.some(k=>k in body)){
@@ -79,6 +80,27 @@ async function checkLinks(db,table,row){
  if(row.property_id){const p=await db.prepare('SELECT customer_id FROM properties WHERE id=?').bind(row.property_id).first();if(!p||p.customer_id!==row.customer_id)throw new Error('Property belongs to another customer');}
  if(table==='jobs'&&row.quote_id){const q=await db.prepare('SELECT customer_id,property_id FROM quotes WHERE id=?').bind(row.quote_id).first();if(!q||q.customer_id!==row.customer_id||(q.property_id&&q.property_id!==row.property_id))throw new Error('Quote belongs to another customer or property');}
 }
+// A job's price drives its invoice: a draft invoice for a job without a quote follows the price (one line, sales tax
+// recalculated). Invoices with lines someone added by hand, and invoices already sent, are left alone and reported.
+async function priceToInvoice(db,jobId){
+ const j=await db.prepare('SELECT j.title,j.price_cents,c.name FROM jobs j JOIN customers c ON c.id=j.customer_id WHERE j.id=?').bind(jobId).first();
+ const invs=(await db.prepare("SELECT id,status FROM invoices WHERE job_id=? AND kind<>'progress' AND status<>'void'").bind(jobId).all()).results;
+ const out={invoiceUpdated:[],invoiceLocked:[],invoiceManual:[]};
+ for(const i of invs){
+  if(i.status!=='draft'){out.invoiceLocked.push(i.id);continue;}
+  const lines=(await db.prepare('SELECT id FROM invoice_line_items WHERE invoice_id=?').bind(i.id).all()).results;
+  if(lines.length>1){out.invoiceManual.push(i.id);continue;}
+  const price=j.price_cents||0;
+  if(lines.length)await db.prepare('UPDATE invoice_line_items SET quantity=1,unit_price_cents=? WHERE id=?').bind(price,lines[0].id).run();
+  else if(price>0){
+   const svc=j.title&&j.title!==j.name?j.title:((await db.prepare("SELECT json_extract(value,'$.defaultServiceName') s FROM settings WHERE key='company'").first())?.s||'Junk removal');
+   await db.prepare('INSERT INTO invoice_line_items(id,invoice_id,description,quantity,unit_price_cents,position) VALUES (?,?,?,1,?,0)').bind(i.id+':1',i.id,svc,price).run();
+  }
+  const r=await workflow(db,'invoice-recalculate',{id:i.id});
+  if(r.status===200)out.invoiceUpdated.push({id:i.id,total_cents:r.body.total_cents});
+ }
+ return out;
+}
 // Data API for signed-in users. Routing, auth and origin checks happen in index.js.
 export async function dataApi(request,env,url){
  if(!env.DB)return json({error:'Development database not configured'},503);
@@ -108,7 +130,7 @@ export async function dataApi(request,env,url){
   if(table==='properties'){const key=addressKey(body.address);const dup=(await env.DB.prepare('SELECT id,address FROM properties WHERE customer_id=?').bind(body.customer_id).all()).results.find(p=>addressKey(p.address)===key);if(dup)return json({id:dup.id,existing:true},200);}
   // A job is named after its client unless a title is given.
   if(table==='jobs'&&!body.title)body.title=(await env.DB.prepare('SELECT name FROM customers WHERE id=?').bind(body.customer_id).first())?.name||'Job';const keys=Object.keys(body),newId=crypto.randomUUID();await env.DB.prepare('INSERT INTO '+table+' (id,'+keys.join(',')+') VALUES (?,'+keys.map(()=>'?').join(',')+')').bind(newId,...Object.values(body)).run();return json({id:newId},201);}
- if(request.method==='PATCH'&&id){const body=validate(table,await request.json(),true);const old=await env.DB.prepare('SELECT * FROM '+table+' WHERE id=?').bind(id).first();if(!old)return json({error:'Not found'},404);addressFields(table,body,old);for(const key of ['customer_id','job_id','property_id','quote_id'])if(key in body&&body[key]!==old[key])return json({error:'Linked record cannot be reassigned'},400);if(table==='invoices'&&['partial','paid'].includes(old.status))return json({error:'Invoices with recorded payments cannot be edited'},409);await checkLinks(env.DB,table,{...old,...body});const keys=Object.keys(body);const r=await env.DB.prepare('UPDATE '+table+' SET '+keys.map(k=>k+'=?').join(',')+' WHERE id=?'+(updateGuards[table]||'')).bind(...Object.values(body),id).run();if(!r.meta.changes)return json({error:'Record changed; reload and try again'},409);return json({id});}
+ if(request.method==='PATCH'&&id){const body=validate(table,await request.json(),true);const old=await env.DB.prepare('SELECT * FROM '+table+' WHERE id=?').bind(id).first();if(!old)return json({error:'Not found'},404);addressFields(table,body,old);for(const key of ['customer_id','job_id','property_id','quote_id'])if(key in body&&body[key]!==old[key])return json({error:'Linked record cannot be reassigned'},400);if(table==='invoices'&&['partial','paid'].includes(old.status))return json({error:'Invoices with recorded payments cannot be edited'},409);await checkLinks(env.DB,table,{...old,...body});const keys=Object.keys(body);const r=await env.DB.prepare('UPDATE '+table+' SET '+keys.map(k=>k+'=?').join(',')+' WHERE id=?'+(updateGuards[table]||'')).bind(...Object.values(body),id).run();if(!r.meta.changes)return json({error:'Record changed; reload and try again'},409);if(table==='jobs'&&'price_cents' in body&&body.price_cents!==old.price_cents&&!old.quote_id)return json({id,...await priceToInvoice(env.DB,id)});return json({id});}
  return json({error:'Method not allowed'},405);
  }catch(e){return json({error:e.status===400?e.message:'Invalid record or operation'},400);}
 }
