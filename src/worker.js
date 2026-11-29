@@ -4,7 +4,7 @@ const specs={
  customers:{fields:['name','email','phone','tax_exempt','tax_exempt_id'],required:['name']},
  properties:{fields:['customer_id','address'],required:['customer_id','address']},
  requests:{fields:['customer_id','description','status'],required:['customer_id','description'],status:['new','reviewing','quoted','closed']},
- quotes:{fields:['customer_id','property_id','status','total_cents','estimated_cost_cents','deposit_cents','deposit_pct_bps','message'],required:['customer_id','total_cents'],status:['draft','sent','approved','declined','expired']},
+ quotes:{fields:['customer_id','property_id','request_id','status','total_cents','estimated_cost_cents','deposit_cents','deposit_pct_bps','message'],required:['customer_id','total_cents'],status:['draft','sent','approved','declined','expired']},
  jobs:{fields:['customer_id','quote_id','property_id','title','scheduled_start','scheduled_end','all_day','status','instructions'],required:['customer_id','title'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
  invoices:{fields:['job_id','total_cents','status','due_date','message'],required:['job_id','total_cents'],status:['draft','sent','void'],filters:['job_id']},
  expenses:{fields:['job_id','category','amount_cents','weight_lb'],required:['job_id','category','amount_cents'],filters:['job_id']},

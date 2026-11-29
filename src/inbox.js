@@ -11,7 +11,7 @@ const API='https://gmail.googleapis.com/gmail/v1/users/me/';
 const STATE='gmail_sync';
 const PER_RUN=15;
 
-async function gmail(env,path){
+export async function gmail(env,path){
  const s=await accessToken(env);
  const res=await fetch(API+path,{headers:{Authorization:'Bearer '+s.tokens.accessToken}});
  const data=await res.json().catch(()=>({}));
@@ -49,7 +49,8 @@ export async function syncReplies(env){
  const ids=[...new Set((h.history||[]).flatMap(x=>(x.messagesAdded||[]).map(m=>m.message.id)))];
  // Message ids already looked at (stored or not), so a batch of non-client mail can't stall the sync.
  const seen=new Set(st.seen||[]);
- let saved=0,done=0,left=0;
+ const er=await import('./emailrequests.js');const reqCfg=await er.emailRequestSettings(env);
+ let saved=0,done=0,left=0,requests=0;
  for(const id of ids){
   if(seen.has(id))continue;
   if(done>=PER_RUN){left++;continue;}
@@ -57,6 +58,9 @@ export async function syncReplies(env){
   if(await env.DB.prepare('SELECT 1 FROM email_log WHERE provider_id=?').bind(id).first())continue;
   const m=await gmail(env,'messages/'+encodeURIComponent(id)+'?format=full');
   if((m.labelIds||[]).some(l=>['SENT','DRAFT','SPAM','TRASH'].includes(l)))continue;
+  // The website form's notification email → a new client request (checked before the "from me" rule,
+  // since some forms send from the business's own address).
+  if(er.isRequestEmail(reqCfg,m)){const r=await er.importRequestEmail(env,m);if(r.id&&!r.duplicate)requests++;continue;}
   const from=addr(header(m,'from'));if(!from||from===me)continue;
   // Which client? Our own thread first, then the sender's address.
   const mine=m.threadId?await env.DB.prepare("SELECT customer_id FROM email_log WHERE thread_id=? AND customer_id IS NOT NULL ORDER BY created_at DESC LIMIT 1").bind(m.threadId).first():null;
@@ -71,7 +75,7 @@ export async function syncReplies(env){
  }
  // Only move past what was handled; anything left waits for the next run.
  await setPlain(env,STATE,{...st,historyId:left?st.historyId:(h.historyId||st.historyId),seen:left?[...seen].slice(-500):[],lastRunAt:new Date().toISOString()});
- return {saved,checked:done,remaining:left};
+ return {saved,requests,checked:done,remaining:left};
 }
 
 export async function inbox(env,user,url){

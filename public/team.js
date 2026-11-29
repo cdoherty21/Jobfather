@@ -192,6 +192,8 @@ async function crewJobPage(root, id) {
   if (window.JFForms) await window.JFForms.jobCards(j, main, side).catch(e => console.error(e));
   if (window.JFCatalog) await window.JFCatalog.fieldsCard('job', j.id, main, {readOnly: true}).catch(() => {});
   if (window.JFJunk) await window.JFJunk.crewCards(j, main, side).catch(e => console.error(e));
+  const cp = await api('jobs/' + enc(j.id) + '/request-photos').catch(() => null);
+  if (cp?.photos?.length) main.append(card('Photos from the customer', h('div', {class: 'card-body'}, window.JF.photoGrid(cp.photos, 'sent with their request'))));
 }
 function crewExpense(j) {
   openDrawer('Add cost', body => {

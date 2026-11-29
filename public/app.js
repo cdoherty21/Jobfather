@@ -705,13 +705,19 @@ function dropdown(label, items) {
   return h('div', {class: 'dropdown'}, b, menu);
 }
 
+// Customer photos kept with a request (loaded from Gmail or the website when opened). Tap to open full size.
+function photoGrid(list, what) {
+  return h('div', {class: 'stack'}, h('div', {class: 'cell-sub', text: list.length + ' photo' + (list.length > 1 ? 's ' : ' ') + what}),
+    h('div', {class: 'photo-strip'}, ...list.map(p => h('a', {href: '/api/request-photos/' + enc(p.id), target: '_blank', rel: 'noopener', title: p.filename || 'Photo'},
+      h('img', {src: '/api/request-photos/' + enc(p.id), alt: p.filename || 'Customer photo', loading: 'lazy', onerror: e => { e.target.replaceWith(h('span', {class: 'cell-sub', text: 'Photo unavailable'})); }})))));
+}
 PAGES.requests = async (root, id, params) => {
   if (id) {
     const r = await api('requests/' + enc(id));
     root.append(crumb('#/requests', 'Requests'));
     const actions = [btn('Edit', () => recordForm('requests', r), '', 'edit')];
     if (['new', 'reviewing'].includes(r.status)) actions.push(btn('Convert to quote', () => act(async () => {
-      const q = await api('quotes', 'POST', {customer_id: r.customer_id, total_cents: 0});
+      const q = await api('quotes', 'POST', {customer_id: r.customer_id, request_id: r.id, total_cents: 0});
       await api('requests/' + enc(r.id), 'PATCH', {status: 'quoted'});
       toast('Draft quote created'); go('quotes/' + enc(q.id));
     }), 'primary'));
@@ -719,12 +725,17 @@ PAGES.requests = async (root, id, params) => {
     root.append(h('div', {class: 'detail-head'}, h('div', null, h('div', {class: 'detail-title'}, h('h1', {text: 'Request from ' + (r.customer_name || 'client')})), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('requests', r.status), h('span', {text: 'Received ' + fmtDate(r.created_at)})))), h('div', {class: 'actions'}, ...actions)));
     const c = await api('customers/' + enc(r.customer_id)).catch(() => ({}));
     let photos = []; try { photos = JSON.parse(r.photos || '[]'); } catch {}
+    // Photos saved with the request (from the form's email) replace the plain links.
+    const saved = await api('requests/' + enc(r.id) + '/photos').catch(() => []);
+    if (saved.length) photos = [];
     const tel = c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—';
     const details = h('div', {class: 'card-body'}, h('p', {class: 'request-text', text: r.description}),
       photos.length ? h('div', {class: 'photo-links'}, h('div', {class: 'cell-sub', text: photos.length + ' photo' + (photos.length > 1 ? 's' : '') + ' from the customer'}), ...photos.map((u, i) => h('a', {class: 'btn sm', href: u, target: '_blank', rel: 'noopener noreferrer'}, icon('right'), h('span', {text: 'Photo ' + (i + 1)})))) : null);
+    if (saved.length) details.append(photoGrid(saved, 'from the customer'));
+    if (r.email_link) details.append(h('p', null, h('a', {class: 'btn sm ghost', href: r.email_link, target: '_blank', rel: 'noopener noreferrer'}, icon('right'), h('span', {text: 'Open the original email in Gmail'}))));
     root.append(h('div', {class: 'grid detail'}, card('What they need', details),
       card('Contact', h('div', {class: 'card-body'}, props([['Client', clientLink(r.customer_id, r.customer_name)], ['Phone', tel], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—'], ['Location', r.location || '—'],
-        ['Came from', r.source === 'website' ? 'Website quote form' : 'Entered in Jobfather'], r.referral ? ['How they found us', r.referral] : null,
+        ['Came from', r.source === 'website' ? (r.email_link ? 'Website quote form (read from email)' : 'Website quote form') : r.source === 'hub' ? 'Client hub' : 'Entered in Jobfather'], r.referral ? ['How they found us', r.referral] : null,
         r.sms_consent == null ? null : ['Text messages', r.sms_consent ? 'Agreed to receive texts' : 'Did not opt in — call or email']])))));
     return;
   }
@@ -1370,7 +1381,7 @@ SETTINGS.integrations = async (root, params) => {
   try {
     const w = await api('integrations/website');
     const snippetBox = h('textarea', {readOnly: true, value: w.snippet, rows: 12, class: 'code', onfocus: e => e.target.select()});
-    stack.prepend(intCard('W', '#1f3f9c', 'Website quote form', 'garbagegladiators.org “Get A Quote” form → Requests.', statusBadge(!!w.last, 'Receiving', 'Waiting for first request'),
+    stack.prepend(intCard('W', '#1f3f9c', 'Website quote form', 'Older way to connect the website form (code snippet). Not needed if you use Quote requests by email.', statusBadge(!!w.last, 'Receiving', 'Waiting for first request'),
       h('div', {class: 'note', text: w.last ? 'Last request received ' + fmtDateTime(w.last.at) + ' (' + w.last.name + '). New submissions appear in Requests within seconds.' : 'Not receiving yet. The website runs WordPress with Gravity Forms; whoever manages the site adds the snippet below once (about 5 minutes). Nothing about the site’s look, speed or Google ranking changes, and the email notification keeps working.'}),
       steps([
         'Send the snippet below to your website person (use Copy). Ask them to add it with the free “Code Snippets” plugin, set to run everywhere, and activate it.',
@@ -1381,6 +1392,57 @@ SETTINGS.integrations = async (root, params) => {
       h('div', {class: 'actions'}, copyBtn(snippetBox),
         btn('Send test request', () => act(async () => { await api('integrations/website/test', 'POST', {}); toast('Test request created — see Requests'); route(); }), 'sm'),
         btn('Create a new key', () => { if (confirm('Create a new key? The snippet on the website must be updated, or website requests will stop arriving.')) act(async () => { await api('integrations/website/rotate', 'POST', {}); toast('New key created — send the updated snippet'); route(); }); }, 'sm ghost'))));
+  } catch (e) { /* card unavailable */ }
+
+  // Quote requests by email (replaces the website snippet): reads the form's notification emails in Gmail.
+  try {
+    const er = await api('email-requests'), owner = ME.role === 'owner';
+    const from = h('input', {type: 'email', value: er.from, placeholder: 'e.g. wordpress@garbagegladiators.org', disabled: !owner});
+    const subj = h('input', {value: er.subject, maxLength: 120, placeholder: 'e.g. New submission from Get A Quote (optional)', disabled: !owner});
+    const on = h('input', {type: 'checkbox', checked: er.enabled, disabled: !owner});
+    const out = h('div', {class: 'stack'});
+    const preview = id => act(async () => {
+      const p = await api('email-requests/' + enc(id) + '/preview', 'POST', {});
+      out.replaceChildren(h('div', {class: 'note'}, h('strong', {text: 'Jobfather would create: '}), h('span', {text: [p.request.name || '(no name)', p.request.email, p.request.phone, p.request.location].filter(Boolean).join(' · ') + (p.photos ? ' · ' + p.photos + ' photo' + (p.photos > 1 ? 's' : '') : '')}),
+        h('div', {class: 'cell-sub', text: p.request.description ? '“' + p.request.description.slice(0, 200) + '”' : 'No description found.'}),
+        p.request.name || p.request.email || p.request.phone ? null : h('div', {class: 'profit-neg', text: 'No name, email or phone found — this doesn’t look like a form email.'})));
+    });
+    const recent = () => act(async () => {
+      const list = await api('email-requests/recent');
+      out.replaceChildren(list.length ? h('ul', {class: 'list-plain'}, ...list.map(m => h('li', null, h('div', {class: 'grow'}, h('div', {class: 'cell-main', text: m.subject || '(no subject)'}), h('div', {class: 'cell-sub', text: m.from + ' · ' + m.snippet})),
+        h('div', {class: 'actions'}, btn('Preview', () => preview(m.id), 'sm ghost'), owner ? btn('Use this one', () => { from.value = m.fromEmail; subj.value = m.subject; toast('Filled in — check the preview, then turn it on and save'); preview(m.id); }, 'sm') : '',
+          m.imported ? h('span', {class: 'badge b-green', text: 'Imported'}) : btn('Import', () => act(async () => { const r = await api('email-requests/' + enc(m.id) + '/import', 'POST', {}); toast(r.duplicate ? 'Already in Requests' : 'Request created'); recent(); }), 'sm ghost'))))) : emptyState('No recent emails', 'Nothing in the inbox from the last 30 days.'));
+    });
+    const body = !er.gmailReady ? [h('div', {class: 'note', text: 'Your website’s quote form already emails each request (with photos) to your Gmail. Jobfather can read those emails and create the client and request for you — no code on the website needed. First allow Jobfather to read the Gmail inbox (only form emails and client replies are kept).'}),
+      owner ? (s.google.connected ? h('a', {class: 'btn primary', href: '/oauth/google/start?replies=1', text: 'Connect Gmail inbox'}) : h('p', {class: 'cell-sub', text: 'Connect Google first (Google Calendar & Gmail card below), then come back here.'})) : h('p', {class: 'cell-sub', text: 'Ask an owner to set this up.'})]
+      : [h('div', {class: 'note', text: er.last ? 'Last request read from email: ' + fmtDateTime(er.last.at) + ' (' + er.last.name + '). New form emails become requests within about 10 minutes.' : 'Find one of the quote form emails below and tap “Use this one”, check the preview, then turn it on. Photos (attached or linked) stay in Gmail/on the website and show on the request and the job.'}),
+        h('div', {class: 'row2'}, field('Form emails come from', from), field('Subject contains', subj, 'Keep only the part that’s the same on every form email.')),
+        h('label', {class: 'check-inline'}, on, h('span', {text: 'Create requests from these emails automatically'})),
+        h('div', {class: 'actions'}, owner ? btn('Save', () => act(async () => { await api('email-requests', 'POST', {from: from.value.trim(), subject: subj.value.trim(), enabled: on.checked}); toast(on.checked ? 'On — new form emails become requests' : 'Saved'); route(); }), 'primary') : '', btn('Show recent emails', recent, 'sm')),
+        out,
+        h('p', {class: 'cell-sub', text: 'Once this works you can remove the Jobfather code snippet from the website (Code Snippets plugin). If both are on, the same request is only created once.'})];
+    stack.prepend(intCard('@', '#c5221f', 'Quote requests by email', 'Website form emails in Gmail → client + request, with photos.', statusBadge(er.enabled && er.gmailReady, 'On', 'Off'), ...body));
+  } catch (e) { /* card unavailable */ }
+
+  // Google Drive storage for photos (optional).
+  try {
+    const d = await api('drive'), owner = ME.role === 'owner';
+    const moveAll = () => act(async () => {
+      let r, total = 0;
+      do { r = await api('drive/move', 'POST', {}); total += r.moved; toast('Moved ' + total + ' so far…'); } while (r.moved && r.inDatabase);
+      toast(total ? 'Moved ' + total + ' photos to Google Drive' : 'Nothing to move'); route();
+    });
+    const body = !d.granted ? [h('div', {class: 'note', text: 'Save job photos, dump-ticket pictures and customer request photos in your Google Drive instead of Jobfather’s database (which is small on the free plan). Jobfather can only see the files it creates — not the rest of your Drive.'}),
+      steps([['In Google Cloud, open ', ext('https://console.cloud.google.com/apis/library/drive.googleapis.com', 'Google Drive API'), ' for the same project as Jobfather’s Google connection and click Enable (free).'], 'Click Connect Google Drive below and allow access.']),
+      owner ? (s.google.connected ? h('a', {class: 'btn primary', href: '/oauth/google/start?drive=1', text: 'Connect Google Drive'}) : h('p', {class: 'cell-sub', text: 'Connect Google first (Google Calendar & Gmail card below).'})) : h('p', {class: 'cell-sub', text: 'Ask an owner to set this up.'})]
+      : [h('div', {class: 'note', text: d.enabled ? 'New photos are saved in the “Jobfather” folder in Google Drive, one folder per job. If Drive can’t be reached, a photo is kept in Jobfather instead and can be moved later.' : 'Drive is connected. Turn it on to save new photos there.'}),
+        props([['In Google Drive', String(d.inDrive)], ['Still in Jobfather', String(d.inDatabase)]]),
+        h('div', {class: 'actions'},
+          owner ? btn(d.enabled ? 'Turn off (save new photos in Jobfather)' : 'Save photos in Google Drive', () => act(async () => { await api('drive', 'POST', {enabled: !d.enabled}); toast(d.enabled ? 'Drive storage off' : 'Drive storage on'); route(); }), d.enabled ? 'sm ghost' : 'primary') : '',
+          owner && d.enabled && d.inDatabase ? btn('Move ' + d.inDatabase + ' existing photo' + (d.inDatabase > 1 ? 's' : '') + ' to Drive', moveAll, 'sm') : '',
+          d.folderUrl ? h('a', {class: 'btn sm ghost', href: d.folderUrl, target: '_blank', rel: 'noopener', text: 'Open folder in Drive'}) : ''),
+        h('p', {class: 'cell-sub', text: 'Don’t rename or delete files inside the Jobfather folder — Jobfather loads photos from there. Uses your Google account’s storage (15 GB free).'})];
+    stack.append(intCard('D', '#1a73e8', 'Google Drive storage', 'Photos and dump tickets saved in your Drive.', statusBadge(d.enabled && d.granted, 'On', 'Off'), ...body));
   } catch (e) { /* card unavailable */ }
 
   // Google Calendar
@@ -1427,7 +1489,7 @@ SETTINGS.integrations = async (root, params) => {
   root.append(stack);
 };
 // Shared helpers for feature modules loaded below (communications).
-window.JF = {h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer, docNo};
+window.JF = {photoGrid, h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer, docNo};
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));

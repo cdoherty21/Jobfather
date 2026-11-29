@@ -141,7 +141,11 @@ export async function addPhoto(env,user,jobId,b){
  if(n>=MAX_PHOTOS_PER_JOB)throw httpError(409,'This job already has '+MAX_PHOTOS_PER_JOB+' photos');
  const id=crypto.randomUUID(),caption=typeof b.caption==='string'?b.caption.trim().slice(0,200)||null:null;
  const w=Number.isInteger(b.width)?b.width:null,h=Number.isInteger(b.height)?b.height:null;
- if(env.PHOTOS){
+ const {saveJobFile}=await import('./drive.js');
+ const driveId=await saveJobFile(env,jobId,{label:b.kind==='other'?'Photo':b.kind[0].toUpperCase()+b.kind.slice(1),type,bytes});
+ if(driveId){
+  await env.DB.prepare("INSERT INTO job_photos(id,job_id,kind,caption,content_type,size,width,height,storage,drive_id,uploaded_by) VALUES (?,?,?,?,?,?,?,?,'d1',?,?)").bind(id,jobId,b.kind,caption,type,bytes.length,w,h,driveId,user.id).run();
+ }else if(env.PHOTOS){
   await env.PHOTOS.put('jobs/'+id,bytes,{httpMetadata:{contentType:type}});
   await env.DB.prepare("INSERT INTO job_photos(id,job_id,kind,caption,content_type,size,width,height,storage,uploaded_by) VALUES (?,?,?,?,?,?,?,?,'r2',?)").bind(id,jobId,b.kind,caption,type,bytes.length,w,h,user.id).run();
  }else{
@@ -150,20 +154,22 @@ export async function addPhoto(env,user,jobId,b){
  return {id};
 }
 export async function photoFile(env,user,id){
- const p=await env.DB.prepare('SELECT id,job_id,content_type,storage,data FROM job_photos WHERE id=?').bind(id).first();
+ const p=await env.DB.prepare('SELECT id,job_id,content_type,storage,data,drive_id FROM job_photos WHERE id=?').bind(id).first();
  if(!p)throw httpError(404,'Photo not found');
  await canSeeJob(env,user,p.job_id);
  let body=p.data;
- if(p.storage==='r2'){const o=await env.PHOTOS?.get('jobs/'+id);if(!o)throw httpError(404,'Photo not found');body=o.body;}
+ if(p.drive_id){const {download}=await import('./drive.js');body=await download(env,p.drive_id).catch(e=>{throw httpError(e.status===404?404:502,e.status===404?'This photo was deleted from Google Drive':'Couldn’t load the photo from Google Drive');});}
+ else if(p.storage==='r2'){const o=await env.PHOTOS?.get('jobs/'+id);if(!o)throw httpError(404,'Photo not found');body=o.body;}
  else body=new Uint8Array(p.data);
  return new Response(body,{headers:{'Content-Type':p.content_type,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
 }
 export async function deletePhoto(env,user,id){
- const p=await env.DB.prepare('SELECT id,job_id,uploaded_by,storage FROM job_photos WHERE id=?').bind(id).first();
+ const p=await env.DB.prepare('SELECT id,job_id,uploaded_by,storage,drive_id FROM job_photos WHERE id=?').bind(id).first();
  if(!p)throw httpError(404,'Photo not found');
  await canSeeJob(env,user,p.job_id);
  if(!isManager(user)&&p.uploaded_by!==user.id)throw httpError(403,'You can only remove photos you took');
  if(p.storage==='r2')await env.PHOTOS?.delete('jobs/'+id);
+ if(p.drive_id){const {remove}=await import('./drive.js');await remove(env,p.drive_id);}
  await env.DB.prepare('DELETE FROM job_photos WHERE id=?').bind(id).run();
  await audit(env.DB,user.id,'photo.deleted',p.job_id);
 }

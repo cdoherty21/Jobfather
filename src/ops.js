@@ -87,8 +87,8 @@ export async function usage(env,user){
  const size=await dbSize(env);
  const tables=[['customers','Clients'],['jobs','Jobs'],['quotes','Quotes'],['invoices','Invoices'],['payments','Payments'],['comm_messages','Text messages'],['comm_calls','Calls'],['email_log','Emails'],['audit_log','Activity log'],['notifications','Notifications'],['automation_runs','Automation history']];
  const counts=[];for(const [t,label] of tables)counts.push({label,rows:await one(`SELECT count(*) FROM ${t}`)});
- const files={photos:await one("SELECT coalesce(sum(size),0) FROM job_photos WHERE storage='d1'"),photosR2:await one("SELECT coalesce(sum(size),0) FROM job_photos WHERE storage='r2'"),
-  tickets:await one('SELECT coalesce(sum(size),0) FROM expense_receipts'),catalog:await one('SELECT coalesce(sum(length(image)),0) FROM catalog_items'),phoneMedia:await one('SELECT coalesce(sum(size),0) FROM comm_media')};
+ const files={photos:await one("SELECT coalesce(sum(size),0) FROM job_photos WHERE storage='d1' AND drive_id IS NULL"),photosR2:await one("SELECT coalesce(sum(size),0) FROM job_photos WHERE storage='r2' AND drive_id IS NULL"),
+  photosDrive:await one('SELECT coalesce(sum(size),0) FROM job_photos WHERE drive_id IS NOT NULL'),tickets:await one('SELECT coalesce(sum(size),0) FROM expense_receipts WHERE drive_id IS NULL'),catalog:await one('SELECT coalesce(sum(length(image)),0) FROM catalog_items'),phoneMedia:await one('SELECT coalesce(sum(size),0) FROM comm_media')};
  const email={today:await one("SELECT count(*) FROM email_log WHERE status='sent' AND direction='out' AND created_at>=?",day),month:await one("SELECT count(*) FROM email_log WHERE status='sent' AND direction='out' AND created_at>=?",month),failedMonth:await one("SELECT count(*) FROM email_log WHERE status='failed' AND created_at>=?",month)};
  const st=await D.prepare("SELECT count(*) n,coalesce(sum(amount_cents),0) c FROM payments WHERE provider='stripe' AND created_at>=?").bind(month).first();
  const stripe={payments:st.n,amountCents:st.c,estimatedFeesCents:Math.round(st.c*0.029+st.n*30)};

@@ -224,6 +224,10 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
   - **Phone/desktop alerts** (`src/webpush.js`): standard Web Push, free, no account. The server key pair is generated on first use and stored encrypted; payloads are encrypted per device (RFC 8291). Alerts follow the bell's rules (crew get only their own; switched-off groups are skipped); only notifications from the last hour are pushed; dead devices are removed. Turn on in Settings → Account → Alerts on this device. iPhone needs the app added to the Home Screen first (iOS 16.4+).
   - **Clock-in location:** off unless the employee turns it on for themselves (Settings → Account). Taken only at the moment of clock in/out, never in between; shown on timesheets with an OpenStreetMap link.
   - **Mobile:** bottom tab bar on phones (Home, Schedule, Jobs, Inbox, More; crew get their own pages), 44px touch targets, offline/weak-connection banner, the menu closes on navigation.
+- **Email quote requests + Drive storage (done):** migration 0028.
+  - `src/emailrequests.js` reads the Gravity Forms notification emails during the Gmail sync (matched by sender and an optional subject). It parses the HTML table or plain "Label: value" text and creates the client and request through the same code as the website intake. Each request is created only once (`gmail:<id>` external id, plus a same-client/same-text check against the snippet path).
+  - Photos are stored as pointers (Gmail attachment part or website URL) in `request_photos`, or as a Drive copy when Drive storage is on. Requests link to quotes (`quotes.request_id`) and so to jobs; crew see them only on their assigned jobs.
+  - `src/drive.js` is optional Google Drive storage with the drive.file scope: a folder per job for photos and tickets, a move-existing tool, delete sync, and a fallback to the database if Drive fails.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**

@@ -26,6 +26,9 @@ async function clientCards(c, main, side) {
 /* ---------- Job instructions & photo sharing ---------- */
 async function jobCards(j, main, side) {
   if (isCrew()) return;
+  const cp = await api('jobs/' + enc(j.id) + '/request-photos').catch(() => null);
+  if (cp?.photos?.length) main.append(card('Photos from the customer', h('div', {class: 'card-body stack'}, window.JF.photoGrid(cp.photos, 'sent with their request'),
+    h('a', {class: 'cell-sub', href: '#/requests/' + enc(cp.requestId), text: 'See the original request'}))));
   const photos = await api('jobs/' + enc(j.id) + '/photos').catch(() => []);
   if (Array.isArray(photos) && photos.length) {
     const shared = photos.filter(p => p.shared).length;

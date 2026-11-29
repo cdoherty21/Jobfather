@@ -180,9 +180,9 @@ export async function hubRequest(request,env,url){
  if(section==='book'&&method==='POST')return bookSubmit(env,link,token,form,url);
  // A job photo the business shared with this client.
  if(section==='photos'&&id&&method==='GET'){
-  const ph=await env.DB.prepare('SELECT p.content_type,p.storage,p.data,p.id FROM job_photos p JOIN jobs j ON j.id=p.job_id WHERE p.id=? AND j.customer_id=? AND p.shared=1').bind(id,link.customer_id).first();
+  const ph=await env.DB.prepare('SELECT p.content_type,p.storage,p.data,p.id,p.drive_id FROM job_photos p JOIN jobs j ON j.id=p.job_id WHERE p.id=? AND j.customer_id=? AND p.shared=1').bind(id,link.customer_id).first();
   if(!ph)return new Response('Not found',{status:404});
-  let body=ph.storage==='r2'?(await env.PHOTOS?.get('jobs/'+ph.id))?.body:new Uint8Array(ph.data);
+  let body=ph.drive_id?await (await import('./drive.js')).download(env,ph.drive_id).catch(()=>null):ph.storage==='r2'?(await env.PHOTOS?.get('jobs/'+ph.id))?.body:new Uint8Array(ph.data);
   if(!body)return new Response('Not found',{status:404});
   return new Response(body,{headers:{'Content-Type':ph.content_type,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
  }

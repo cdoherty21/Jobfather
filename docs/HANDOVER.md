@@ -97,6 +97,18 @@ Everything below is built and tested but **off until you turn it on**, so nothin
 5. **Clock-in location** — each crew member decides for themselves in Settings → Account. Only taken at the moment of clock in/out.
 6. **Gmail replies, Twilio texting/calls, Stripe, QuickBooks** — as described above and in docs/PHONE-SETUP.md. The AI receptionist stays off.
 
+## Quote requests by email (instead of the website code snippet)
+Your website's quote form already emails every request, with photos, to your Gmail. Jobfather can read those emails:
+1. Settings → Integrations → **Quote requests by email** → **Connect Gmail inbox** (if not done already).
+2. **Show recent emails**, find one of the quote form emails, tap **Use this one** and check the preview (name, phone, email, town, description, photos).
+3. Tick **Create requests from these emails automatically** and **Save**. New form emails become requests within about 10 minutes, with a notification. Older ones can be pulled in with **Import**.
+4. Once it works, ask your website person to remove the Jobfather code snippet (Code Snippets plugin). The form and its email keep working. If both are on for a while, each request is still only created once.
+
+The customer's photos show on the request. When you click **Convert to quote**, they carry over to the quote, and then to the job (crew see them on their phones). Without Drive storage, the photos stay in the email and on the website, so don't delete those emails. With Drive storage on, a copy is kept in Drive.
+
+## Google Drive storage for photos
+Settings → Integrations → **Google Drive storage**. First enable the free "Google Drive API" in the same Google Cloud project, then click **Connect Google Drive** and **Save photos in Google Drive**. New job photos, dump-ticket pictures and customer request photos go into a "Jobfather" folder in your Drive, with one folder per job. **Move existing photos to Drive** empties them out of Jobfather's database. Jobfather can only see files it created. Don't rename or delete files in that folder. If Drive is unreachable, a photo is kept in Jobfather and can be moved later.
+
 ## What costs money (nothing new was purchased)
 - **Free:** Cloudflare (free plan), phone alerts, maps (OpenStreetMap), online booking, automations, emails through your Gmail.
 - **Only if you use them:** Stripe card fees per payment; Twilio per text/minute plus a phone number once you set it up. Usage & health (Settings) shows both.

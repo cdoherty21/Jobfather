@@ -23,6 +23,8 @@ import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
 import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense,setLocationConsent} from './team.js';
+import * as ER from './emailrequests.js';
+import * as DRIVE from './drive.js';
 import {pushKey,subscribe as pushSubscribe,unsubscribe as pushUnsubscribe,status as pushStatus,testPush,pushPending} from './webpush.js';
 import {dataApi,headers} from './worker.js';
 import {audit,currentUser,login,logout,changePassword,updateAccount,listUsers,createUser,updateUser} from './auth.js';
@@ -126,7 +128,7 @@ async function route(request,env,ctx){
   try{await qbCallback(env,origin,url,user);return redirect('/#/settings/integrations?qb=connected');}
   catch(e){return redirect('/#/settings/integrations?qb_error='+encodeURIComponent(e.message));}
  }
- if(path==='/oauth/google/start'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return redirect(await googleStart(env,origin,{replies:url.searchParams.get('replies')==='1'}));}
+ if(path==='/oauth/google/start'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return redirect(await googleStart(env,origin,{replies:url.searchParams.get('replies')==='1',drive:url.searchParams.get('drive')==='1'}));}
  if(path==='/oauth/google/callback'&&method==='GET'){
   try{await googleCallback(env,origin,url,user);await googleSync(env,origin).catch(()=>{});return redirect('/#/settings/integrations?google=connected');}
   catch(e){return redirect('/#/settings/integrations?google_error='+encodeURIComponent(e.message));}
@@ -407,6 +409,20 @@ async function route(request,env,ctx){
  }
  if(path.startsWith('/api/comms/'))return commsApi(request,env,ctx,user,url,origin);
  if(path==='/api/address-search'&&method==='GET')return json(await addressSearch(request,env,url),200,{'Cache-Control':'private, max-age=300'});
+ if(path==='/api/drive'&&method==='GET')return json(await DRIVE.driveStatus(env,user));
+ if(path==='/api/drive'&&method==='POST')return json(await DRIVE.saveDrive(env,user,await request.json()));
+ if(path==='/api/drive/move'&&method==='POST')return json(await DRIVE.moveToDrive(env,user));
+ if(path==='/api/email-requests'&&method==='GET')return json(await ER.emailRequestStatus(env,user));
+ if(path==='/api/email-requests'&&method==='POST')return json(await ER.saveEmailRequests(env,user,await request.json()));
+ if(path==='/api/email-requests/recent'&&method==='GET')return json(await ER.recentEmails(env,user,url));
+ m=/^\/api\/email-requests\/([A-Za-z0-9]{1,64})\/(preview|import)$/.exec(path);
+ if(m&&method==='POST')return json(m[2]==='preview'?await ER.previewEmail(env,user,m[1]):await ER.importEmail(env,user,m[1]),m[2]==='import'?201:200);
+ m=/^\/api\/requests\/([0-9a-f-]{36})\/photos$/.exec(path);
+ if(m&&method==='GET')return json(await ER.requestPhotos(env,user,m[1]));
+ m=/^\/api\/jobs\/([^/]+)\/request-photos$/.exec(path);
+ if(m&&method==='GET')return json(await ER.jobRequestPhotos(env,user,decodeURIComponent(m[1])));
+ m=/^\/api\/request-photos\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='GET')return await ER.requestPhotoFile(env,user,m[1]);
  if(path==='/api/integrations/website'&&method==='GET')return json(await intakeStatus(env,origin));
  if(path==='/api/integrations/website/rotate'&&method==='POST')return json(await rotateIntakeKey(env,user,origin));
  if(path==='/api/integrations/website/test'&&method==='POST')return json(await testIntake(env,user),201);

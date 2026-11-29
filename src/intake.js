@@ -90,9 +90,10 @@ export async function websiteIntake(request,env){
  return Response.json(r,{status:r.duplicate?200:201});
 }
 
-export async function createWebsiteRequest(env,body){
+// opts.externalId / opts.emailLink are used when the request was read from the form's notification email.
+export async function createWebsiteRequest(env,body,opts={}){
  const p=parseSubmission(body),db=env.DB;
- const entry=clip(body?.entry_id,80),externalId=entry?'gf:'+clip(body?.form_id||'1',20)+':'+entry:null;
+ const entry=clip(body?.entry_id,80),externalId=opts.externalId||(entry?'gf:'+clip(body?.form_id||'1',20)+':'+entry:null);
  if(externalId){const dup=await db.prepare('SELECT id FROM requests WHERE external_id=?').bind(externalId).first();if(dup)return {id:dup.id,duplicate:true};}
  if(!p.name&&!p.email&&!p.phone)throw httpError(400,'Submission has no name, email or phone');
  // Match an existing client by email, then by phone; otherwise create one.
@@ -107,13 +108,16 @@ export async function createWebsiteRequest(env,body){
   await db.prepare('INSERT INTO customers(id,name,email,phone) VALUES (?,?,?,?)').bind(id,p.name||p.email||p.phone,p.email,p.phone).run();
   cust={id};created=true;
  }else{
+  // The same submission can arrive twice (website snippet and notification email): same client, same words, recently.
+  if(p.description){const twin=await db.prepare("SELECT id FROM requests WHERE customer_id=? AND source='website' AND description=? AND created_at>=datetime('now','-2 hours') LIMIT 1").bind(cust.id,p.description).first();
+   if(twin){if(opts.emailLink)await db.prepare('UPDATE requests SET email_link=coalesce(email_link,?) WHERE id=?').bind(opts.emailLink,twin.id).run();return {id:twin.id,customerId:cust.id,duplicate:true,photos:p.photos};}}
   // Fill in contact details the client record is missing; never overwrite existing ones.
   await db.prepare('UPDATE customers SET email=coalesce(email,?),phone=coalesce(phone,?) WHERE id=? AND ((email IS NULL AND ? IS NOT NULL) OR (phone IS NULL AND ? IS NOT NULL))').bind(p.email,p.phone,cust.id,p.email,p.phone).run();
  }
  const id=crypto.randomUUID();
  try{
-  await db.prepare("INSERT INTO requests(id,customer_id,description,status,source,location,referral,sms_consent,photos,external_id) VALUES (?,?,?,'new','website',?,?,?,?,?)")
-   .bind(id,cust.id,p.description||'Quote request from the website (no description given)',p.location,p.referral,p.smsConsent,p.photos.length?JSON.stringify(p.photos):null,externalId).run();
+  await db.prepare("INSERT INTO requests(id,customer_id,description,status,source,location,referral,sms_consent,photos,external_id,email_link) VALUES (?,?,?,'new','website',?,?,?,?,?,?)")
+   .bind(id,cust.id,p.description||'Quote request from the website (no description given)',p.location,p.referral,p.smsConsent,p.photos.length?JSON.stringify(p.photos):null,externalId,opts.emailLink||null).run();
  }catch(e){
   if(externalId&&/UNIQUE/i.test(e.message))return {id:(await db.prepare('SELECT id FROM requests WHERE external_id=?').bind(externalId).first()).id,duplicate:true};
   throw e;
@@ -122,7 +126,7 @@ export async function createWebsiteRequest(env,body){
  if(p.smsConsent===1&&p.phone){const {normalizePhone}=await import('./comms/core.js');const {setConsent}=await import('./comms/messaging.js');const ph=normalizePhone(p.phone);if(ph)await setConsent(env,ph,{transactional:'opted_in',marketing:'opted_in'},'website form checkbox (entry '+(entry||'?')+')');}
  await setPlain(env,LAST,{at:new Date().toISOString(),name:p.name||p.email||p.phone});
  await audit(db,null,'request.website',(p.name||'')+(created?' (new client)':' (existing client)'));
- return {id,customerId:cust.id,newClient:created};
+ return {id,customerId:cust.id,newClient:created,photos:p.photos};
 }
 
 // "Send test request" from Settings: runs the same path as a real submission.

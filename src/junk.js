@@ -232,17 +232,23 @@ async function expenseOk(env,user,expenseId){
  return e;
 }
 export async function setReceipt(env,user,expenseId,b){
- await expenseOk(env,user,expenseId);
+ const e=await expenseOk(env,user,expenseId);
  if(typeof b?.data!=='string'||b.data.length>1400000)throw httpError(413,'Photo is too large (max 1 MB after resizing)');
  const bytes=b64ToBytes(b.data);
  const type=bytes[0]===0xFF&&bytes[1]===0xD8?'image/jpeg':bytes[0]===0x89&&bytes[1]===0x50?'image/png':null;if(!type)throw httpError(400,'Use a JPEG or PNG photo');
- await env.DB.prepare("INSERT INTO expense_receipts(expense_id,content_type,size,data,uploaded_by) VALUES (?,?,?,?,?) ON CONFLICT(expense_id) DO UPDATE SET content_type=excluded.content_type,size=excluded.size,data=excluded.data,uploaded_by=excluded.uploaded_by,created_at=datetime('now')").bind(expenseId,type,bytes.length,bytes,user.id).run();
+ // With Google Drive storage on, the picture goes to the job's Drive folder and the database keeps an empty copy.
+ const {saveJobFile,remove}=await import('./drive.js');
+ const old=await env.DB.prepare('SELECT drive_id FROM expense_receipts WHERE expense_id=?').bind(expenseId).first();
+ const driveId=await saveJobFile(env,e.job_id,{label:'Dump ticket',type,bytes});
+ await env.DB.prepare("INSERT INTO expense_receipts(expense_id,content_type,size,data,drive_id,uploaded_by) VALUES (?,?,?,?,?,?) ON CONFLICT(expense_id) DO UPDATE SET content_type=excluded.content_type,size=excluded.size,data=excluded.data,drive_id=excluded.drive_id,uploaded_by=excluded.uploaded_by,created_at=datetime('now')").bind(expenseId,type,bytes.length,driveId?new Uint8Array(0):bytes,driveId,user.id).run();
+ if(old?.drive_id&&old.drive_id!==driveId)await remove(env,old.drive_id);
  return {ok:true};
 }
 export async function getReceipt(env,user,expenseId){
  await expenseOk(env,user,expenseId);
- const r=await env.DB.prepare('SELECT content_type,data FROM expense_receipts WHERE expense_id=?').bind(expenseId).first();if(!r)throw httpError(404,'No photo');
- return new Response(new Uint8Array(r.data),{headers:{'Content-Type':r.content_type,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
+ const r=await env.DB.prepare('SELECT content_type,data,drive_id FROM expense_receipts WHERE expense_id=?').bind(expenseId).first();if(!r)throw httpError(404,'No photo');
+ const body=r.drive_id?await (await import('./drive.js')).download(env,r.drive_id).catch(()=>{throw httpError(404,'This picture is no longer in Google Drive');}):new Uint8Array(r.data);
+ return new Response(body,{headers:{'Content-Type':r.content_type,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
 }
 
 // ---------- Reports ----------
