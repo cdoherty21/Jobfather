@@ -349,7 +349,7 @@ async function runAction(env,rule,run,ctx,a,say,test){
    say((a.type==='request_review'?'Review request text to ':'Text to ')+to+': '+text(p.body).slice(0,80));
   }else if(a.type==='create_job'){
    if(!ctx.quote){say('Not a quote — no job created');return;}
-   if(!test){const {workflow}=await import('./workflows.js');const r=await workflow(D,'quote-to-job',{id:ctx.quote.id,title:'Junk removal — '+(ctx.customer_name||'client')});say(r.status===201?'Created job':'Job not created: '+r.body.error);}
+   if(!test){const {workflow}=await import('./workflows.js');const r=await workflow(D,'quote-to-job',{id:ctx.quote.id});say(r.status===201?'Created job':'Job not created: '+r.body.error);}
    else say('Create a job from quote #'+ctx.quote_number);
   }else if(a.type==='create_invoice'){
    if(!ctx.job){say('Not a job — no invoice created');return;}

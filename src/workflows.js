@@ -13,22 +13,22 @@ export async function workflow(db,action,input){
  if(typeof sourceId!=='string'||sourceId.length>200||!sourceId.trim())return {status:400,body:{error:'Source ID required'}};
  if(action==='quote-to-job'){
  const title=typeof input.title==='string'?input.title.trim():'';
- if(!title||title.length>200)return {status:400,body:{error:'Job title required'}};
+ if(title.length>200)return {status:400,body:{error:'Job title is too long'}};// empty: named after the client
  const id='quote-job:'+sourceId;
  // Single conditional write prevents repeat conversion and copies customer/property server-side.
- const result=await db.prepare("INSERT INTO jobs(id,customer_id,quote_id,property_id,title,status) SELECT ?,q.customer_id,q.id,q.property_id,?,'unscheduled' FROM quotes q WHERE q.id=? AND q.status='approved' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.quote_id=q.id)").bind(id,title,sourceId).run();
+ const result=await db.prepare("INSERT INTO jobs(id,customer_id,quote_id,property_id,title,status) SELECT ?,q.customer_id,q.id,q.property_id,coalesce(nullif(?,''),(SELECT c.name FROM customers c WHERE c.id=q.customer_id),'Job'),'unscheduled' FROM quotes q WHERE q.id=? AND q.status='approved' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.quote_id=q.id)").bind(id,title,sourceId).run();
  if(!result.meta.changes)return {status:409,body:{error:'Quote must be approved and not already linked to a job'}};
  return {status:201,body:{id}};
  }
  if(action==='job-to-invoice'){
  const id='job-invoice:'+sourceId;
- const j=await db.prepare("SELECT j.id,j.status,j.customer_id,j.quote_id,q.status qstatus,q.total_cents,q.subtotal_cents,q.tax_cents,q.tax_rate_bps FROM jobs j LEFT JOIN quotes q ON q.id=j.quote_id AND q.customer_id=j.customer_id WHERE j.id=?").bind(sourceId).first();
+ const j=await db.prepare("SELECT j.id,j.status,j.customer_id,j.quote_id,j.price_cents,q.status qstatus,q.total_cents,q.subtotal_cents,q.tax_cents,q.tax_rate_bps FROM jobs j LEFT JOIN quotes q ON q.id=j.quote_id AND q.customer_id=j.customer_id WHERE j.id=?").bind(sourceId).first();
  if(!j||j.status!=='completed'||(j.quote_id&&j.qstatus!=='approved'))return {status:409,body:{error:'Job must be completed, its quote (if any) approved, and not already invoiced'}};
  // Progress invoices already billed part of the job; the final invoice subtracts them.
  const prog=await db.prepare("SELECT count(*) n,coalesce(sum(coalesce(subtotal_cents,total_cents-tax_cents)),0) sub,coalesce(sum(tax_cents),0) tax,coalesce(sum(total_cents),0) total FROM invoices WHERE job_id=? AND kind='progress' AND status<>'void'").bind(sourceId).first();
  let total,sub,tax,rate;
  if(j.quote_id){sub=j.subtotal_cents??(j.total_cents-j.tax_cents);tax=j.tax_cents;rate=j.tax_rate_bps;total=j.total_cents-prog.total;}
- else{const t=await taxFor(db,j.customer_id);sub=0;tax=0;rate=t;total=0;}
+ else{rate=await taxFor(db,j.customer_id);sub=j.price_cents||0;tax=Math.round(sub*rate/10000);total=sub+tax;}// no quote: the job's own price (plus tax)
  if(total<0)total=0;
  const result=await db.prepare("INSERT INTO invoices(id,job_id,total_cents,subtotal_cents,tax_cents,tax_rate_bps,kind,credit_cents,credit_tax_cents,status) SELECT ?,?,?,?,?,?,?,?,?,'draft' WHERE NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id=? AND i.kind<>'progress' AND i.status<>'void')")
   .bind(id,sourceId,total,sub,prog.n?tax-Math.min(prog.tax,tax):tax,rate,prog.n?'final':'standard',prog.n?prog.sub:0,prog.n?Math.min(prog.tax,tax):0,sourceId).run().catch(e=>{if(/UNIQUE/.test(e.message))return {meta:{changes:0}};throw e;});

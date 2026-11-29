@@ -36,7 +36,7 @@ export async function clockCard(onChange = () => route(), presetJob) {
       h('div', {class: 'actions'}, btn('Clock out', () => clockOutDrawer(onChange), 'primary'), btn('Switch job', () => switchJob(onChange), '')));
   } else {
     const jobs = presetJob ? [presetJob] : await clockableJobs().catch(() => []);
-    const sel = select(jobs.map(j => [j.id, j.title + (j.customer_name ? ' — ' + j.customer_name : '')]), presetJob?.id || null, 'General time (no job)');
+    const sel = select(jobs.map(j => [j.id, window.JF.jobLabel(j)]), presetJob?.id || null, 'General time (no job)');
     body.append(h('div', {class: 'clock-state'}, h('span', {class: 'dot b-gray'}), h('div', null, h('div', {text: 'Not clocked in'}), h('div', {class: 'cell-sub', text: 'Last 7 days: ' + hrs(s.last7dMinutes)}))),
       h('div', {class: 'clock-in-row'}, presetJob ? null : sel, btn('Clock in', () => act(async () => { await api('time/clock-in', 'POST', {jobId: sel.value || null, location: await locate()}); toast('Clocked in'); onChange(); }), 'primary', 'clock')));
   }
@@ -52,7 +52,7 @@ function clockOutDrawer(onChange) {
 function switchJob(onChange) {
   openDrawer('Switch job', async body => {
     const jobs = await clockableJobs();
-    const sel = select(jobs.map(j => [j.id, j.title + (j.customer_name ? ' — ' + j.customer_name : '')]), null, 'General time (no job)');
+    const sel = select(jobs.map(j => [j.id, window.JF.jobLabel(j)]), null, 'General time (no job)');
     body.append(h('p', {class: 'muted', text: 'Clocks you out of the current job and straight into the next one.'}), field('Next job', sel));
     return async () => { await api('time/clock-out', 'POST', {nextJobId: sel.value || null, location: await locate()}); toast('Switched'); onChange(); };
   }, 'Switch');
@@ -117,7 +117,7 @@ function entryForm(e, members) {
     const t1 = h('input', {type: 'time', required: true, value: localTime(s)}), t2 = h('input', {type: 'time', required: true, value: localTime(en)});
     const jobs = await clockableJobs().catch(() => []);
     if (e?.job_id && !jobs.some(j => j.id === e.job_id)) jobs.unshift({id: e.job_id, title: e.job_title});
-    const job = select(jobs.map(j => [j.id, j.title + (j.customer_name ? ' — ' + j.customer_name : '')]), e?.job_id || null, 'General time (no job)');
+    const job = select(jobs.map(j => [j.id, window.JF.jobLabel(j)]), e?.job_id || null, 'General time (no job)');
     const note = h('textarea', {maxLength: 500, value: e?.note || ''});
     const person = isManager() && !e ? select(members.map(m => [m.id, m.name]), me().id, 'Who') : null;
     if (person) body.append(field('Person', person));
@@ -145,7 +145,7 @@ export async function jobCards(j, main, side) {
   main.append(card('Time on this job', h('div', {class: 'card-body'}, props(rows)), h('a', {class: 'btn sm', href: '#/time', text: 'Timesheets'})));
 }
 function assignCrew(j, current) {
-  openDrawer('Crew for ' + j.title, async body => {
+  openDrawer('Crew for ' + window.JF.jobLabel(j), async body => {
     const members = await api('team/members');
     const on = new Set(current.map(c => c.id));
     const boxes = members.map(m => { const i = h('input', {type: 'checkbox', value: m.id, checked: on.has(m.id)}); return [i, h('label', {class: 'field check'}, i, h('span', {text: m.name + (m.level === 'crew' ? '' : m.level === 'owner' ? ' (owner)' : ' (office)')}))]; });
@@ -158,7 +158,7 @@ function assignCrew(j, current) {
 const CREW_EXPENSES = ['Dump / disposal fees', 'Fuel & mileage', 'Equipment rental', 'Supplies', 'Other'];
 function crewJobCard(j) {
   return h('a', {class: 'card crew-job', href: '#/jobs/' + enc(j.id)},
-    h('div', {class: 'crew-job-top'}, h('strong', {text: j.title}), badge('jobs', j.status)),
+    h('div', {class: 'crew-job-top'}, h('strong', {text: window.JF.jobLabel(j)}), badge('jobs', j.status)),
     h('div', {class: 'cell-sub', text: jobWhen(j)}),
     j.property_address ? h('div', {class: 'person'}, icon('pin'), h('span', {text: j.property_address})) : null,
     h('div', {class: 'cell-sub', text: j.customer_name + (j.crew_names ? ' · Crew: ' + j.crew_names : '')}));
@@ -179,7 +179,7 @@ async function crewJobPage(root, id) {
   const actions = [];
   if (['scheduled', 'unscheduled'].includes(j.status)) actions.push(btn('Start job', () => act(async () => { await api('crew/jobs/' + enc(j.id) + '/status', 'POST', {status: 'in_progress'}); toast('Job started'); route(); }), 'primary'));
   if (j.status === 'in_progress') actions.push(btn('Mark complete', () => act(async () => { if (!confirm('Mark this job complete?')) return; await api('crew/jobs/' + enc(j.id) + '/status', 'POST', {status: 'completed'}); toast('Job completed — nice work'); route(); }), 'primary', 'check'));
-  root.append(crumb('#/', 'My jobs'), h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.title}), h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: jobWhen(j)}))), h('div', {class: 'actions'}, ...actions)));
+  root.append(crumb('#/', 'My jobs'), h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: window.JF.jobLabel(j)}), h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: jobWhen(j)}))), h('div', {class: 'actions'}, ...actions)));
   const tel = j.customer_phone ? h('a', {class: 'btn', href: 'tel:' + j.customer_phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call ' + j.customer_name.split(' ')[0]})) : null;
   const where = j.property_address ? h('a', {class: 'btn', href: mapsLink(j.property_address), target: '_blank', rel: 'noopener'}, icon('pin'), h('span', {text: 'Directions'})) : null;
   const main = h('div', {class: 'stack'},

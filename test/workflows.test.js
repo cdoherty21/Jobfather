@@ -8,4 +8,4 @@ test('invoice conversion requires completed job',async()=>{
  const db=mk('completed');assert.equal((await workflow(db,'job-to-invoice',{id:'j1'})).status,201);assert.match(db.seen.sql,/INSERT INTO invoices/);
  assert.equal((await workflow(mk('scheduled'),'job-to-invoice',{id:'j1'})).status,409);
 });
-test('invalid input rejected',async()=>assert.equal((await workflow(mock(1),'quote-to-job',{id:'q1'})).status,400));
+test('invalid input rejected',async()=>assert.equal((await workflow(mock(1),'quote-to-job',{id:'q1',title:'x'.repeat(201)})).status,400));

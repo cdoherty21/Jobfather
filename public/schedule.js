@@ -68,7 +68,7 @@ PAGES.schedule = async (root, id, params) => {
     const at9 = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9).toISOString();
     const body = h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status + (j.all_day ? ' all-day' : '') + (conflicts[j.id] ? ' conflict' : ''), style: j.crew_id && crewColor[j.crew_id] ? '--crew:' + crewColor[j.crew_id] : null, href: '#/jobs/' + enc(j.id), draggable: firstDay(j) === key ? 'true' : 'false', 'data-id': j.id, title: conflicts[j.id] ? '⚠ ' + conflicts[j.id].map(c => c.name + ': ' + c.detail).join('; ') : 'Drag to another day to move it'},
       conflicts[j.id] ? h('span', {class: 'event-warn', text: '⚠ Conflict'}) : null,
-      h('b', {text: when(j) + ' · ' + j.title}), h('span', {text: j.customer_name || ''}), j.crew_names ? h('span', {class: 'event-crew', text: initials(j.crew_names)}) : null, j.series_id ? h('span', {class: 'event-repeat', title: 'Recurring', text: '↻'}) : null)));
+      h('b', {text: when(j) + ' · ' + window.JF.jobLabel(j)}), j.crew_names ? h('span', {class: 'event-crew', text: initials(j.crew_names)}) : null, j.series_id ? h('span', {class: 'event-repeat', title: 'Recurring', text: '↻'}) : null)));
     body.addEventListener('dragover', e => { e.preventDefault(); body.classList.add('drop'); });
     body.addEventListener('dragleave', () => body.classList.remove('drop'));
     body.addEventListener('drop', e => { e.preventDefault(); body.classList.remove('drop'); const j = byId[e.dataTransfer.getData('text/plain')]; if (j) act(() => moveJob(j, key)); });
@@ -79,7 +79,7 @@ PAGES.schedule = async (root, id, params) => {
   week.addEventListener('dragstart', e => { const a = e.target.closest?.('[data-id]'); if (a) { e.dataTransfer.setData('text/plain', a.dataset.id); e.dataTransfer.effectAllowed = 'move'; } });
   const grid = h('div', {class: 'sched-grid'}, h('div', {class: 'card'}, week));
   const tray = h('div', {class: 'card tray'}, h('div', {class: 'card-head'}, h('h3', {text: 'Unscheduled'}), h('span', {class: 'cell-sub', text: unscheduled.length ? 'Drag onto a day' : ''})),
-    unscheduled.length ? h('ul', {class: 'list-plain'}, ...unscheduled.map(j => h('li', {draggable: 'true', 'data-id': j.id, class: 'tray-item'}, h('a', {href: '#/jobs/' + enc(j.id)}, h('div', {class: 'cell-main', text: j.title}), h('div', {class: 'cell-sub', text: j.customer_name || ''})), btn('Schedule', () => recordForm('jobs', j), 'sm', 'calendar'))))
+    unscheduled.length ? h('ul', {class: 'list-plain'}, ...unscheduled.map(j => h('li', {draggable: 'true', 'data-id': j.id, class: 'tray-item'}, h('a', {href: '#/jobs/' + enc(j.id)}, h('div', {class: 'cell-main', text: window.JF.jobLabel(j)}), h('div', {class: 'cell-sub', text: j.property_address || ''})), btn('Schedule', () => recordForm('jobs', j), 'sm', 'calendar'))))
       : h('div', {class: 'empty', text: 'Every job has a date.'}));
   tray.addEventListener('dragstart', e => { const li = e.target.closest?.('[data-id]'); if (li) e.dataTransfer.setData('text/plain', li.dataset.id); });
   grid.append(tray);
@@ -99,7 +99,7 @@ async function dayView(root, params, {tabs, crewSel, who, link}) {
   const order = r.suggested, pos = Object.fromEntries(order.map((id, i) => [id, i + 1]));
   const list = h('ol', {class: 'route-list'}, ...r.jobs.map(j => h('li', null,
     h('span', {class: 'route-num' + (pos[j.id] ? '' : ' none'), text: pos[j.id] || '?'}),
-    h('a', {href: '#/jobs/' + enc(j.id), class: 'grow'}, h('div', {class: 'cell-main', text: (j.all_day ? 'All day' : time(j.scheduled_start)) + ' · ' + j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.address, j.crew_names ? 'Crew: ' + j.crew_names : null].filter(Boolean).join(' · ')})),
+    h('a', {href: '#/jobs/' + enc(j.id), class: 'grow'}, h('div', {class: 'cell-main', text: (j.all_day ? 'All day' : time(j.scheduled_start)) + ' · ' + window.JF.jobLabel(j)}), h('div', {class: 'cell-sub', text: [j.customer_name, j.address, j.crew_names ? 'Crew: ' + j.crew_names : null].filter(Boolean).join(' · ')})),
     badge('jobs', j.status))));
   const summary = h('div', {class: 'card-body route-summary'},
     h('div', null, h('strong', {text: order.length + ' stop' + (order.length === 1 ? '' : 's')}), h('span', {class: 'cell-sub', text: ' · about ' + r.estimatedMiles + ' miles, ' + (r.estimatedDriveMinutes >= 60 ? Math.floor(r.estimatedDriveMinutes / 60) + ' h ' : '') + (r.estimatedDriveMinutes % 60) + ' min driving (estimate)'})),
@@ -126,7 +126,7 @@ async function drawMap(box, r) {
   const pts = [], byId = Object.fromEntries(r.jobs.map(j => [j.id, j]));
   const pin = (label, cls) => L.divIcon({className: 'map-pin ' + cls, html: '<span>' + label + '</span>', iconSize: [28, 28], iconAnchor: [14, 28]});
   if (r.start) { L.marker([r.start.lat, r.start.lon], {icon: pin('★', 'shop'), title: 'Shop: ' + r.start.address}).addTo(map); pts.push([r.start.lat, r.start.lon]); }
-  r.suggested.forEach((id, i) => { const j = byId[id]; L.marker([j.lat, j.lon], {icon: pin(String(i + 1), 'stop'), title: j.title + ' — ' + j.address}).addTo(map).on('click', () => go('jobs/' + enc(j.id))); pts.push([j.lat, j.lon]); });
+  r.suggested.forEach((id, i) => { const j = byId[id]; L.marker([j.lat, j.lon], {icon: pin(String(i + 1), 'stop'), title: window.JF.jobLabel(j) + ' — ' + j.address}).addTo(map).on('click', () => go('jobs/' + enc(j.id))); pts.push([j.lat, j.lon]); });
   if (r.start && pts.length > 1) pts.push(pts[0]);
   if (pts.length > 1) L.polyline(pts, {color: '#b8923a', weight: 3, opacity: .8, dashArray: '6 6'}).addTo(map);
   if (pts.length) map.fitBounds(pts, {padding: [36, 36], maxZoom: 14}); else map.setView([43.13, -77.44], 10);
@@ -144,7 +144,7 @@ export async function seriesCard(j, side) {
   }
 }
 function seriesForm(j) {
-  openDrawer('Make “' + j.title + '” recurring', async body => {
+  openDrawer('Make “' + window.JF.jobLabel(j) + '” recurring', async body => {
     const allDay = !!j.all_day, s = parse(j.scheduled_start);
     const startDate = allDay ? utcYmd(j.scheduled_start) : ymd(s);
     const freq = select([...Object.entries(FREQ), ['custom', 'Custom…']], 'weekly', 'How often');

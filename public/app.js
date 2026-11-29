@@ -125,7 +125,7 @@ const FIELDS = {
   properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'address', req: true}],
   requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}, {k: 'deposit_pct_bps', label: 'Or deposit as % of total', type: 'pct', hint: 'If set, the deposit follows the total (e.g. 25). Leave empty to use the amount above.'}],
-  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'title', label: 'Job title', req: true, ph: 'e.g. Garage cleanout — full truck'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'price_cents', label: 'Price', type: 'money', when: v => !v.quote_id, hint: 'What you’ll charge, before tax. The invoice starts from this. (Jobs made from a quote use the quote’s total.)'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
 };
@@ -188,7 +188,7 @@ function recordForm(table, record, prefill = {}, after) {
       if (values.property_id) propertySel.value = values.property_id;
     };
     const build = async f => {
-      if (f.when && !f.when()) return null;
+      if (f.when && !f.when(values)) return null;
       if (f.editOnly && !editing) return null;
       if (f.createOnly && editing) return null;
       let c;
@@ -275,6 +275,8 @@ async function createClient(d) {
 function newClientFields(withNotes) {
   const inputs = {};
   const make = f => {
+    if (f.when && !f.when({})) return '';
+    if (f.type === 'bool') { const c = h('input', {type: 'checkbox'}); inputs[f.k] = c; return h('label', {class: 'field check'}, c, h('span', {text: f.label})); }
     const c = f.type === 'address' ? addressInput('') : f.type === 'textarea' ? h('textarea', {placeholder: f.ph || ''}) : h('input', {type: f.type || 'text', placeholder: f.ph || '', maxLength: 4000});
     inputs[f.k] = c;
     return field(f.label + (f.req ? '' : ' (optional)'), c, f.hint);
@@ -287,7 +289,7 @@ function newClientFields(withNotes) {
   return {
     node,
     show(on, name) { node.hidden = !on; inputs.name.required = on; if (!on) return; if (name && !inputs.name.value) inputs.name.value = name; (inputs.name.value ? inputs.phone || inputs.name : inputs.name).focus(); },
-    collect() { const out = {}; for (const [k, c] of Object.entries(inputs)) { const v = c.value.trim(); if (v) out[k] = v; } if (!out.name) throw new Error('Enter the new client’s name'); return out; },
+    collect() { const out = {}; for (const [k, c] of Object.entries(inputs)) { if (c.type === 'checkbox') { if (c.checked) out[k] = true; continue; } const v = c.value.trim(); if (v) out[k] = v; } if (!out.name) throw new Error('Enter the new client’s name'); return out; },
   };
 }
 
@@ -858,9 +860,8 @@ function lineItemForm(q, it, count) {
 }
 function convertQuote(q) {
   openDrawer('Convert quote to job', body => {
-    const title = h('input', {required: true, maxLength: 200, value: 'Junk removal' + (q.property_address ? ' — ' + q.property_address.split(',')[0] : q.customer_name ? ' — ' + q.customer_name : '')});
-    body.append(h('p', {class: 'muted', text: 'Creates an unscheduled job linked to this approved quote. Client and property are copied automatically.'}), field('Job title', title));
-    return async () => { const r = await api('workflows/quote-to-job', 'POST', {id: q.id, title: title.value.trim()}); toast('Job created'); go('jobs/' + enc(r.id)); };
+    body.append(h('p', {class: 'muted', text: 'Creates an unscheduled job for ' + (q.customer_name || 'this client') + ', linked to this approved quote. The client, property and price are copied automatically.'}));
+    return async () => { const r = await api('workflows/quote-to-job', 'POST', {id: q.id}); toast('Job created'); go('jobs/' + enc(r.id)); };
   }, 'Create job');
 }
 
@@ -868,8 +869,19 @@ PAGES.jobs = async (root, id, params) => {
   if (id) return jobDetail(root, id);
   await listPage(root, params, {table: 'jobs', path: 'jobs', title: 'Jobs', newLabel: 'New job', tabs: ['unscheduled', 'scheduled', 'in_progress', 'completed'],
     emptyTitle: 'No jobs yet', emptyText: 'Convert an approved quote or create a job directly.', href: r => '#/jobs/' + enc(r.id),
-    cols: [{label: 'Job', render: r => two(r.title, '#' + shortId(r.id))}, {label: 'Client', render: r => two(r.customer_name, r.property_address)}, {label: 'Schedule', hideSm: true, render: r => jobWhen(r)}, {label: 'Crew', hideSm: true, render: r => r.crew_names || '—'}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : '—'}]});
+    cols: [{label: 'Job', render: r => two(r.customer_name || r.title, r.title && r.title !== r.customer_name ? r.title : '#' + shortId(r.id))}, {label: 'Address', render: r => r.property_address || '—'}, {label: 'Schedule', hideSm: true, render: r => jobWhen(r)}, {label: 'Crew', hideSm: true, render: r => r.crew_names || '—'}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : r.price_cents != null ? money(r.price_cents) : '—'}]});
 };
+// How a job is named everywhere: the client's name, plus the job's own description only when it has one.
+const jobLabel = j => j.customer_name ? j.customer_name + (j.title && j.title !== j.customer_name ? ' — ' + j.title : '') : j.title || 'Job';
+// The price on a job without a quote (before tax). Changing it doesn't change an invoice already made.
+function priceForm(j) {
+  openDrawer('Price for this job', body => {
+    const c = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', required: true, value: j.price_cents != null ? (j.price_cents / 100).toFixed(2) : '', autofocus: true});
+    h('div', {class: 'money-input'}, c);
+    body.append(field('Price (before tax)', c, 'What you’ll charge the client. The invoice for this job starts from this amount' + (ME?.taxOn ? ', with sales tax added.' : '.')));
+    return async () => { const n = Math.round(Number(c.value) * 100); if (!Number.isFinite(n) || n < 0) throw new Error('Enter a price'); await api('jobs/' + enc(j.id), 'PATCH', {price_cents: n}); toast('Price saved'); route(); };
+  }, 'Save price');
+}
 async function jobDetail(root, id) {
   const [j, expenses, invoices] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5}))]);
   const actions = [btn('Edit', () => recordForm('jobs', j), '', 'edit')];
@@ -880,8 +892,8 @@ async function jobDetail(root, id) {
   if (invoices.length) actions.push(h('a', {class: 'btn', href: '#/invoices/' + enc(invoices[0].id)}, icon('invoice'), h('span', {text: 'View invoice'})));
   if (window.JFComms) { const omw = window.JFComms.onMyWayButton(j); if (omw) actions.push(omw); }
   root.append(crumb('#/jobs', 'Jobs'));
-  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.title}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: 'Job #' + shortId(j.id) + ' for '}), clientLink(j.customer_id, j.customer_name)))), h('div', {class: 'actions'}, ...actions)));
-  const cost = expenses.reduce((n, e) => n + e.amount_cents, 0), revenue = j.quote_total_cents || 0, weight = expenses.reduce((n, e) => n + (e.weight_lb || 0), 0);
+  root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.customer_name || j.title}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: 'Job #' + shortId(j.id) + (j.title && j.title !== j.customer_name ? ' · ' + j.title : '') + ' · '}), clientLink(j.customer_id, 'Client record')))), h('div', {class: 'actions'}, ...actions)));
+  const cost = expenses.reduce((n, e) => n + e.amount_cents, 0), revenue = j.quote_id ? j.quote_total_cents || 0 : j.price_cents || 0, weight = expenses.reduce((n, e) => n + (e.weight_lb || 0), 0);
   const expList = expenses.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Category'}), h('th', {class: 'num', text: 'Weight'}), h('th', {class: 'num', text: 'Amount'}), h('th', {class: 'num', text: ''}))),
     h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, fmtDate(e.created_at))), h('td', {class: 'num', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn('Edit', () => recordForm('expenses', e), 'sm ghost')))))))
     : emptyState('No costs recorded', 'Log dump tickets, labor and fuel to see actual profit on this job.');
@@ -890,7 +902,7 @@ async function jobDetail(root, id) {
     card('Job costs', expList, btn('Add cost', () => recordForm('expenses', null, {job_id: j.id}), 'sm', 'plus')));
   const profit = revenue - cost;
   const side = h('div', {class: 'stack'},
-    card('Profitability', h('div', {class: 'card-body'}, props([['Job value (quote)', j.quote_id ? h('a', {href: '#/quotes/' + enc(j.quote_id), text: money(revenue)}) : 'No linked quote'], ['Actual costs', money(cost)], ['Disposal weight', weight ? weight.toLocaleString() + ' lb' : '—'], ['Profit', h('strong', {class: 'mono ' + (profit >= 0 ? 'profit-pos' : 'profit-neg'), text: money(profit) + (revenue ? ' · ' + Math.round(profit / revenue * 100) + '%' : '')})]]))),
+    card('Profitability', h('div', {class: 'card-body'}, props([j.quote_id ? ['Job value (quote)', h('a', {href: '#/quotes/' + enc(j.quote_id), text: money(revenue)})] : ['Price', h('span', null, h('strong', {class: 'mono', text: j.price_cents != null ? money(j.price_cents) : 'Not set'}), ' ', btn(j.price_cents != null ? 'Change' : 'Set price', () => priceForm(j), 'sm ghost'))], ['Actual costs', money(cost)], ['Disposal weight', weight ? weight.toLocaleString() + ' lb' : '—'], ['Profit', h('strong', {class: 'mono ' + (profit >= 0 ? 'profit-pos' : 'profit-neg'), text: money(profit) + (revenue ? ' · ' + Math.round(profit / revenue * 100) + '%' : '')})]]))),
     card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(j.customer_id, j.customer_name)]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFTeam) await window.JFTeam.jobCards(j, main, side).catch(e => console.error(e));
@@ -1489,7 +1501,7 @@ SETTINGS.integrations = async (root, params) => {
   root.append(stack);
 };
 // Shared helpers for feature modules loaded below (communications).
-window.JF = {photoGrid, h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer, docNo};
+window.JF = {jobLabel, photoGrid, h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer, docNo};
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));

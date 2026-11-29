@@ -40,7 +40,7 @@ test('all-day events use dates; timed events use date-times',()=>{
  const base={id:'j1',title:'Cleanout',status:'scheduled',customer_name:'Ann'};
  assert.deepEqual(eventBody({...base,all_day:1,scheduled_start:'2026-12-01T00:00:00.000Z',scheduled_end:'2026-12-03T00:00:00.000Z'},'https://x').start,{date:'2026-12-01'});
  const t=eventBody({...base,all_day:0,scheduled_start:'2026-12-01T15:00:00.000Z',scheduled_end:null},'https://x');
- assert.equal(t.end.dateTime,'2026-12-01T17:00:00.000Z');assert.equal(t.summary,'Cleanout — Ann');
+ assert.equal(t.end.dateTime,'2026-12-01T17:00:00.000Z');assert.equal(t.summary,'Ann');assert.match(t.description,/^Cleanout/);
 });
 
 test('scheduled jobs are pushed to Google Calendar, updated, and removed when unscheduled or cancelled',async()=>{
@@ -52,7 +52,7 @@ test('scheduled jobs are pushed to Google Calendar, updated, and removed when un
  const job=(await c.call('jobs','POST',{customer_id:cust,title:'Garage',scheduled_start:'2026-12-01T00:00:00.000Z',scheduled_end:'2026-12-02T00:00:00.000Z',all_day:true,status:'scheduled'})).body.id;
  const eid=eventId(job);
  assert.deepEqual(events.get(eid).start,{date:'2026-12-01'});
- assert.equal(events.get(eid).summary,'Garage — Ann');
+ assert.equal(events.get(eid).summary,'Ann');
  // Unscheduled job creates nothing.
  const j2=(await c.call('jobs','POST',{customer_id:cust,title:'Later'})).body.id;
  assert.equal(events.has(eventId(j2)),false);
@@ -60,7 +60,7 @@ test('scheduled jobs are pushed to Google Calendar, updated, and removed when un
  await c.call('jobs/'+job,'PATCH',{all_day:false,scheduled_start:'2026-12-05T14:00:00.000Z',scheduled_end:'2026-12-05T16:00:00.000Z'});
  assert.equal(events.get(eid).start.dateTime,'2026-12-05T14:00:00.000Z');
  await c.call('customers/'+cust,'PATCH',{name:'Ann B'});
- assert.equal(events.get(eid).summary,'Garage — Ann B');
+ assert.equal(events.get(eid).summary,'Ann B');
  await c.call('jobs/'+job,'PATCH',{status:'cancelled'});
  assert.equal(events.has(eid),false);
  const after=(await c.call('integrations')).body.google;

@@ -69,7 +69,7 @@ test('sending a quote creates an expiring hub link; client views, picks add-ons 
  assert.deepEqual(act.events.map(e=>e.kind).slice(0,4),['job_created','approved','viewed','sent']);
  // Approval rule: job created automatically, linked and ready to schedule.
  const jobs=(await c.call('jobs?quote_id='+q)).body;
- assert.equal(jobs.length,1);assert.equal(jobs[0].status,'unscheduled');assert.equal(jobs[0].customer_id,cust);assert.match(jobs[0].title,/14 Elm Street/);
+ assert.equal(jobs.length,1);assert.equal(jobs[0].status,'unscheduled');assert.equal(jobs[0].customer_id,cust);assert.equal(jobs[0].title,'Jane Smith','named after the client');
  n=(await c.call('notifications')).body;assert.ok(n.items.some(x=>x.kind==='quote_approved'&&/approved quote/.test(x.title)));
  // Can't approve twice.
  res=await form(c,hubPath(r.url)+'/approve',{signer:'Jane Smith',agree:'1'});

@@ -112,9 +112,10 @@ export function eventBody(j,origin){
  const start=j.scheduled_start,end=j.scheduled_end||(j.all_day?new Date(Date.parse(start)+86400000).toISOString():new Date(Date.parse(start)+2*3600000).toISOString());
  const when=j.all_day?{start:{date:ymdUtc(start)},end:{date:ymdUtc(end)}}:{start:{dateTime:new Date(start).toISOString()},end:{dateTime:new Date(end).toISOString()}};
  return {...when,status:'confirmed',
-  summary:j.title+(j.customer_name?' — '+j.customer_name:''),
+  // The client's name is the event title; any other job title goes in the notes.
+  summary:j.customer_name||j.title,
   ...(j.address?{location:j.address}:{location:''}),
-  description:['Status: '+j.status.replace('_',' '),j.phone?'Phone: '+j.phone:'',origin?origin+'/#/jobs/'+encodeURIComponent(j.id):''].filter(Boolean).join('\n'),
+  description:[j.customer_name&&j.title&&j.title!==j.customer_name?j.title:'','Status: '+j.status.replace('_',' '),j.phone?'Phone: '+j.phone:'',origin?origin+'/#/jobs/'+encodeURIComponent(j.id):''].filter(Boolean).join('\n'),
   source:origin?{title:'Jobfather',url:origin+'/#/jobs/'+encodeURIComponent(j.id)}:undefined,
   extendedProperties:{private:{jobfatherJobId:j.id}}};
 }

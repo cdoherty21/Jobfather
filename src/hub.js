@@ -298,7 +298,7 @@ async function approveQuote(env,request,link,token,q,form,url){
  // Approval rule: create the job so it's ready to schedule (no duplicates if one already exists).
  const settings=await getHubSettings(env);
  if(settings.autoCreateJob){
-  const title=((await getCompany(env)).defaultServiceName||'Job').replace(/ services?$/i,'')+(q.address?' — '+q.address.split(',')[0]:link.name?' — '+link.name:'');
+  const title=link.name||'Job';// jobs are named after the client
   const j=await db.prepare("INSERT INTO jobs(id,customer_id,quote_id,property_id,title,status) SELECT ?,q.customer_id,q.id,q.property_id,?,'unscheduled' FROM quotes q WHERE q.id=? AND q.status='approved' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.quote_id=q.id)").bind('quote-job:'+q.id,title.slice(0,200),q.id).run();
   if(j.meta.changes)await quoteEvent(env,q.id,'job_created','Job created automatically, ready to schedule',null);
  }

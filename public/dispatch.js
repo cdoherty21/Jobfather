@@ -48,7 +48,7 @@ async function monthView(root, params, link) {
     const away = off.filter(t => t.status === 'approved' && t.start_date <= key && t.end_date >= key);
     grid.append(h('div', {class: 'month-day' + (d.getMonth() !== first.getMonth() ? ' other' : '') + (key === today ? ' today' : ''), role: 'gridcell'},
       h('a', {class: 'month-num', href: link({view: 'day', day: key}), text: String(d.getDate()), 'aria-label': fmtDay(key) + ', ' + list.length + ' jobs'}),
-      ...list.slice(0, 3).map(j => h('a', {class: 'month-job s-' + j.status, href: '#/jobs/' + enc(j.id), style: j.crew_id && color[j.crew_id] ? '--crew:' + color[j.crew_id] : null, text: (j.all_day ? '' : time(j.scheduled_start) + ' ') + j.title})),
+      ...list.slice(0, 3).map(j => h('a', {class: 'month-job s-' + j.status, href: '#/jobs/' + enc(j.id), style: j.crew_id && color[j.crew_id] ? '--crew:' + color[j.crew_id] : null, text: (j.all_day ? '' : time(j.scheduled_start) + ' ') + window.JF.jobLabel(j)})),
       list.length > 3 ? h('a', {class: 'month-more', href: link({view: 'day', day: key}), text: '+' + (list.length - 3) + ' more'}) : '',
       away.length ? h('span', {class: 'month-off', title: away.map(t => t.name + ' off').join(', '), text: away.length + ' off'}) : ''));
   }
@@ -67,7 +67,7 @@ async function dispatchView(root, params, link) {
   const assign = j => {
     const opts = [...crews.map(c => ['crew:' + c.id, c.name + ' (crew)']), ...people.filter(p => p.status !== 'off').map(p => ['user:' + p.id, p.name + ' · ' + STATUS[p.status][0]])];
     const sel = select(opts, '', j.crew_names ? 'Change crew…' : 'Assign…');
-    sel.setAttribute('aria-label', 'Assign crew to ' + j.title);
+    sel.setAttribute('aria-label', 'Assign crew to ' + window.JF.jobLabel(j));
     sel.onchange = () => act(async () => {
       const [kind, id] = sel.value.split(':');
       const r = await api('jobs/' + enc(j.id) + '/assign-crew', 'POST', kind === 'crew' ? {crewId: id} : {crewId: null, extraUserIds: [id]});
@@ -75,8 +75,8 @@ async function dispatchView(root, params, link) {
     });
     return sel;
   };
-  const jobRow = j => h('li', {class: 'dispatch-job'}, h('div', {class: 'grow'}, h('a', {href: '#/jobs/' + enc(j.id), class: 'cell-main', text: (j.all_day ? 'All day' : time(j.scheduled_start)) + ' · ' + j.title}),
-    h('div', {class: 'cell-sub', text: [j.customer_name, j.property_address, j.crew_names ? 'Crew: ' + j.crew_names : null].filter(Boolean).join(' · ')})), assign(j));
+  const jobRow = j => h('li', {class: 'dispatch-job'}, h('div', {class: 'grow'}, h('a', {href: '#/jobs/' + enc(j.id), class: 'cell-main', text: (j.all_day ? 'All day' : time(j.scheduled_start)) + ' · ' + window.JF.jobLabel(j)}),
+    h('div', {class: 'cell-sub', text: [j.property_address, j.crew_names ? 'Crew: ' + j.crew_names : null].filter(Boolean).join(' · ')})), assign(j));
   const unassigned = today.filter(j => !j.crew_names), assigned = today.filter(j => j.crew_names);
   const team = people.length ? h('ul', {class: 'list-plain'}, ...people.map(p => h('li', {class: 'dispatch-person'}, h('span', {class: 'person'}, window.JF.initials(p.name), h('span', null, h('div', {class: 'cell-main', text: p.name}), h('div', {class: 'cell-sub', text: p.timeOff ? (p.timeOff.status === 'requested' ? 'Asked for the day off' : 'Off' + (p.timeOff.reason ? ' · ' + p.timeOff.reason : '')) : p.jobs.length ? p.jobs.map(x => (x.start ? time(x.start) + ' ' : '') + x.title).join(' · ') : 'Nothing booked'}))),
     h('span', {class: 'badge ' + STATUS[p.status][1], text: STATUS[p.status][0] + (p.hours ? ' · ' + p.hours + ' h' : '')}))))

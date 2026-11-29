@@ -33,7 +33,7 @@ PAGES[''] = async root => {
   const maps = a => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(a);
   const jobList = today.length ? h('ul', {class: 'list-plain today-jobs'}, ...today.map(j => h('li', null,
     h('span', {class: 'when mono', text: when(j)}),
-    h('a', {class: 'grow', href: '#/jobs/' + enc(j.id)}, h('div', {class: 'cell-main', text: j.title}), h('div', {class: 'cell-sub', text: [j.customer_name, j.property_address, j.crew_names ? 'Crew: ' + j.crew_names : 'No crew assigned'].filter(Boolean).join(' · ')})),
+    h('a', {class: 'grow', href: '#/jobs/' + enc(j.id)}, h('div', {class: 'cell-main', text: window.JF.jobLabel(j)}), h('div', {class: 'cell-sub', text: [null, j.property_address, j.crew_names ? 'Crew: ' + j.crew_names : 'No crew assigned'].filter(Boolean).join(' · ')})),
     badge('jobs', j.status),
     j.property_address ? h('a', {class: 'icon-btn', href: maps(j.property_address), target: '_blank', rel: 'noopener', 'aria-label': 'Directions to ' + j.property_address, title: 'Directions'}, icon('pin')) : '')))
     : emptyState('No jobs today', 'Nothing is scheduled for today.', h('a', {class: 'btn sm', href: '#/schedule', text: 'Open the schedule'}));
