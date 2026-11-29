@@ -39,6 +39,7 @@ import {googleStatus,saveGoogleConfig,saveGoogleOptions,googleStart,googleCallba
 import {intakeStatus,rotateIntakeKey,websiteIntake,testIntake,findClientMatches} from './intake.js';
 import {importClients} from './clientimport.js';
 import {importJobs} from './jobimport.js';
+import {ensureSchema} from './selfmigrate.js';
 import {handleWebhook,commsApi,commsScheduled,afterMutation} from './comms/routes.js';
 import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument,setLogo,logoResponse,themeResponse} from './documents.js';
 
@@ -495,7 +496,10 @@ async function route(request,env,ctx){
 
 export default {
  async fetch(request,env,ctx){
-  try{return await route(request,env,ctx);}
+  try{
+   // Bring the database up to date with this version first (one quick check per Worker instance once done).
+   await ensureSchema(env).catch(e=>{console.error('schema update',e);const l=logError(env,'schema update',e);if(ctx?.waitUntil)ctx.waitUntil(l);});
+   return await route(request,env,ctx);}
   catch(e){
    const status=e.status||500;
    if(status>=500&&!e.status){console.error(e);const u=new URL(request.url);const l=logError(env,request.method+' '+u.pathname,e);if(ctx?.waitUntil)ctx.waitUntil(l);}
@@ -503,5 +507,5 @@ export default {
   }
  },
  // Every 10 minutes. Each task's result is recorded for Settings → Usage & health; old logs are cleaned up daily.
- async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env),Addresses:async()=>({...await backfillAddresses(env),...await (await import('./distance.js')).fillSiteMiles(env)}),Alerts:()=>pushPending(env,{limit:50})}));},
+ async scheduled(event,env,ctx){ctx.waitUntil(ensureSchema(env).catch(e=>console.error('schema update',e)).then(()=>runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env),Addresses:async()=>({...await backfillAddresses(env),...await (await import('./distance.js')).fillSiteMiles(env)}),Alerts:()=>pushPending(env,{limit:50})})));},
 };
