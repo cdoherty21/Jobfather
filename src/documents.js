@@ -4,7 +4,7 @@
 import {stateCode,billingOf,formatAddress,sameAddress} from './address.js';
 import {num} from './numbers.js';
 import {getPlain,setPlain} from './settings.js';
-import {escapeHtml as e} from './security.js';
+import {escapeHtml as e,randomToken} from './security.js';
 import {audit} from './auth.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
@@ -128,7 +128,7 @@ export async function quoteDocument(env,id){
  return shell('Quote '+num(q)+' — '+q.name,co,'Quote',num(q),[['Date',created],['Valid until',valid]],partyHtml('Prepared for',q,q.address),body,co.quoteTerms);
 }
 
-export async function invoiceDocument(env,id){
+export async function invoiceDocument(env,id,origin=''){
  const inv=await env.DB.prepare("SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title job_title,j.quote_id,j.scheduled_start,c.name,c.email,c.phone,c.billing_street,c.billing_unit,c.billing_city,c.billing_state,c.billing_zip,p.address FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE i.id=?").bind(id).first();
  if(!inv)throw httpError(404,'Invoice not found');
  const co=await getCompany(env);
@@ -145,6 +145,22 @@ export async function invoiceDocument(env,id){
  const body=itemsTable(rows)+totals([...(inv.tax_cents||inv.credit_cents?[['Subtotal',money(inv.total_cents-inv.tax_cents+inv.credit_cents)]]:[]),...(inv.credit_cents?[['Less progress billed','−'+money(inv.credit_cents)]]:[]),...(inv.tax_cents?[[taxLabel(inv),money(inv.tax_cents)]]:[]),['Total',money(inv.total_cents)],...(inv.paid_cents?[['Paid',money(inv.paid_cents)]]:[]),[inv.status==='void'?'Void':'Balance due',money(balance),'grand']]);
  const meta=[['Date',date(inv.created_at)],...(inv.scheduled_start?[['Service date',date(inv.scheduled_start)]]:[]),['Status',inv.status==='paid'?'Paid':inv.status==='void'?'Void':inv.due_date&&inv.due_date>String(inv.created_at).slice(0,10)?'Due '+date(inv.due_date+' 12:00:00'):'Due on receipt']];
  const venmo=balance>0&&venmoUrl(co.venmo);
- const pay=venmo?`<section class="doc-pay"><a href="${e(venmo)}" target="_blank" rel="noopener">Pay with Venmo</a><span>Please put “Invoice ${e(num(inv))}” in the Venmo note.</span></section>`:'';
+ const card=await cardPayUrl(env,inv,balance,origin);
+ const pay=(card?`<section class="doc-pay"><a href="${e(card)}" target="_blank" rel="noopener">Pay by card</a><span>Secure card payment by Stripe.</span></section>`:'')
+  +(venmo?`<section class="doc-pay"><a href="${e(venmo)}" target="_blank" rel="noopener">Pay with Venmo</a><span>Please put “Invoice ${e(num(inv))}” in the Venmo note.</span></section>`:'');
  return shell('Invoice '+num(inv)+' — '+inv.name,co,'Invoice',num(inv),meta,partyHtml('Bill to',inv,inv.address),body+pay,co.invoiceTerms);
+}
+// Link to the invoice's own card-payment page (/pay/<token>), shown while Stripe is connected and a balance is due.
+// The token is created the first time it's needed and then kept, so a printed or saved invoice keeps working.
+async function cardPayUrl(env,inv,balance,origin){
+ if(balance<=0||!['sent','partial'].includes(inv.status))return null;
+ const {stripeConnected,customerOrigin}=await import('./stripe.js');
+ if(!(await stripeConnected(env)))return null;
+ let token=inv.pay_token;
+ if(!token){
+  await env.DB.prepare('UPDATE invoices SET pay_token=? WHERE id=? AND pay_token IS NULL').bind(randomToken(24),inv.id).run();
+  token=(await env.DB.prepare('SELECT pay_token FROM invoices WHERE id=?').bind(inv.id).first())?.pay_token;
+ }
+ const base=customerOrigin(env)||origin;
+ return token&&base?base+'/pay/'+token:null;
 }

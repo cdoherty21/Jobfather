@@ -34,3 +34,28 @@ test('invoices offer “Pay with Venmo” on the client page and printed invoice
  assert.ok(!/Venmo/.test(await (await c.raw(path)).text()));
  assert.ok(!/Pay with Venmo/.test(await (await c.raw('/print/invoice/'+J(inv))).text()));
 });
+
+test('printed invoice links to the card payment page while Stripe is connected and a balance is due',async()=>{
+ const {setSecret}=await import('../src/settings.js');
+ const c=makeClient();await c.signIn();
+ const cust=(await c.call('customers','POST',{name:'Card Client',email:'card@example.com'})).body.id;
+ const job=(await c.call('jobs','POST',{customer_id:cust,title:'Couch',price_cents:20000})).body.id;
+ await c.call('jobs/'+J(job),'PATCH',{status:'completed'});
+ const inv=(await c.call('workflows/job-to-invoice','POST',{id:job})).body.id;
+ const print=async()=>(await (await c.raw('/print/invoice/'+J(inv))).text());
+ // Not connected, or not yet sent: no card link.
+ await c.call('invoices/'+J(inv)+'/send','POST',{});
+ assert.ok(!/Pay by card/.test(await print()));
+ await setSecret(c.env,'stripe',{secretKey:'sk_test_x',webhookSecret:'whsec_abc',mode:'test',accountName:'GG'});
+ const doc=await print();
+ const m=/href="([^"]*\/pay\/([A-Za-z0-9_-]{20,}))"[^>]*>Pay by card</.exec(doc);
+ assert.ok(m,'card link shown');
+ assert.ok(doc.indexOf('Pay by card')<doc.indexOf('Pay with Venmo'),'card is offered before Venmo');
+ // The same link every time, and it opens the invoice's pay page.
+ assert.ok((await print()).includes(m[1]));
+ const page=await (await c.raw('/pay/'+m[2])).text();
+ assert.match(page,/Pay \$200\.00 by card/);
+ // Paid in full: no card link.
+ await c.call('workflows/record-payment','POST',{id:inv,amount_cents:20000,provider:'other',key:'card-paid-1'});
+ assert.ok(!/Pay by card/.test(await print()));
+});
