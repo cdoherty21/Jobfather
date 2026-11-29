@@ -417,7 +417,7 @@ function addressParts(init = {}, title) {
   const node = h('div', {class: 'addr'}, head, field('Street address', inp.street), field('Apartment, suite or unit (optional)', inp.unit),
     h('div', {class: 'addr-row'}, field('City', inp.city), field('State', inp.state), field('ZIP code', inp.zip)));
   return {
-    node, head,
+    node, head, inp,
     // Parts, or null when left empty. A partly filled address must at least have a street.
     collect() {
       const v = Object.fromEntries(PARTS.map(k => [k, inp[k].value.trim()]));
@@ -790,15 +790,12 @@ PAGES.requests = async (root, id, params) => {
   if (id) {
     const r = await api('requests/' + enc(id));
     root.append(crumb('#/requests', 'Requests'));
-    const actions = [btn('Edit', () => recordForm('requests', r), '', 'edit')];
-    if (['new', 'reviewing'].includes(r.status)) actions.push(btn('Convert to quote', () => act(async () => {
-      const q = await api('quotes', 'POST', {customer_id: r.customer_id, request_id: r.id, total_cents: 0});
-      await api('requests/' + enc(r.id), 'PATCH', {status: 'quoted'});
-      toast('Draft quote created'); go('quotes/' + enc(q.id));
-    }), 'primary'));
-    if (r.status === 'new') actions.unshift(btn('Mark as assessment', () => act(() => patch('requests', r.id, {status: 'reviewing'}, 'Request moved to assessment'))));
-    root.append(h('div', {class: 'detail-head'}, h('div', null, h('div', {class: 'detail-title'}, h('h1', {text: 'Request from ' + (r.customer_name || 'client')})), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('requests', r.status), h('span', {text: 'Received ' + fmtDate(r.created_at)})))), h('div', {class: 'actions'}, ...actions)));
     const c = await api('customers/' + enc(r.customer_id)).catch(() => ({}));
+    const actions = [btn('Edit', () => recordForm('requests', r), '', 'edit')];
+    // A website lead becomes a client here; the same step fills in a draft quote from the request.
+    if (c.lead || ['new', 'reviewing'].includes(r.status)) actions.push(btn(c.lead ? 'Convert to client' : 'Convert to quote', () => requestToClient(r, c), 'primary', c.lead ? 'users' : null));
+    if (r.status === 'new') actions.unshift(btn('Mark as assessment', () => act(() => patch('requests', r.id, {status: 'reviewing'}, 'Request moved to assessment'))));
+    root.append(h('div', {class: 'detail-head'}, h('div', null, h('div', {class: 'detail-title'}, h('h1', {text: 'Request from ' + (r.customer_name || 'client')})), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('requests', r.status), c.lead ? h('span', {class: 'badge b-amber', text: 'Lead'}) : null, h('span', {text: 'Received ' + fmtDate(r.created_at)})))), h('div', {class: 'actions'}, ...actions)));
     let photos = []; try { photos = JSON.parse(r.photos || '[]'); } catch {}
     // Photos saved with the request (from the form's email) replace the plain links.
     const saved = await api('requests/' + enc(r.id) + '/photos').catch(() => []);
@@ -936,6 +933,87 @@ function convertQuote(q) {
     body.append(h('p', {class: 'muted', text: 'Creates an unscheduled job for ' + (q.customer_name || 'this client') + ', linked to this approved quote. The client, property and price are copied automatically.'}));
     return async () => { const r = await api('workflows/quote-to-job', 'POST', {id: q.id}); toast('Job created'); go('jobs/' + enc(r.id)); };
   }, 'Create job');
+}
+
+// Request → client (and draft quote) in one step. Contact details and the town come from the request; the
+// request text becomes the quote's first line item so it's ready to price. A quote also turns a lead into a client.
+// Each step is remembered, so trying again after an error doesn't make a second site or quote.
+const splitItems = text => String(text || '').split(/\s*(?:[\n;]|,)\s*/).reduce((out, part) => {
+  let t = part.replace(/\.$/, '').trim(); if (!t) return out;
+  const joined = /^(and|with|plus|&)\s+/i.exec(t);
+  const counted = /^(and\s+|&\s+)?(an?|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b/i.test(t);
+  // "…bed, and mattress" stays one item; "…, and one desk" is a new one.
+  if (joined && out.length && !counted) { out[out.length - 1] += ' ' + t; return out; }
+  if (joined) t = t.slice(joined[0].length);
+  if (t) out.push(t[0].toUpperCase() + t.slice(1));
+  return out;
+}, []);
+function requestToClient(r, c) {
+  const done = {};
+  openDrawer(c.lead ? 'Convert to client' : 'Convert to quote', async body => {
+    const sites = await api('properties?' + qs({customer_id: r.customer_id, limit: 100})).catch(() => []);
+    // Client details, filled in from the request.
+    const name = h('input', {required: true, maxLength: 200, value: c.name || r.customer_name || ''});
+    const phone = h('input', {type: 'tel', maxLength: 40, value: c.phone || ''});
+    const email = h('input', {type: 'email', maxLength: 200, value: c.email || ''});
+    // Service address: pick a saved site, or enter a new one (the town from the website form is filled in).
+    const site = addressParts({city: r.location || ''}, 'Service address');
+    const siteSel = sites.length ? select([...sites.map(p => [p.id, p.address]), ['__new', 'Add a new address…']], sites.length === 1 ? sites[0].id : '', 'No service address') : null;
+    const siteWrap = h('div', {hidden: !!siteSel}, site.node);
+    siteSel?.addEventListener('change', () => { siteWrap.hidden = siteSel.value !== '__new'; });
+    // Draft quote, filled in from what they need.
+    const makeQuote = h('input', {type: 'checkbox', checked: true});
+    const rows = h('div', {class: 'line-rows'});
+    const addRow = (desc = '', qty = 1, price = '') => {
+      const d = h('textarea', {rows: 2, maxLength: 4000, value: desc, placeholder: 'Product / service', 'aria-label': 'Description'});
+      const q = h('input', {type: 'number', min: '0.01', step: 'any', value: qty, 'aria-label': 'Quantity'});
+      const p = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', value: price, placeholder: '0.00', 'aria-label': 'Unit price'});
+      const row = h('div', {class: 'line-row'}, d, h('div', {class: 'line-row-nums'}, field('Qty', q), field('Unit price', p), h('button', {class: 'icon-btn', type: 'button', 'aria-label': 'Remove line', onclick: () => row.remove()}, icon('x'))));
+      row.collect = () => ({description: d.value.trim(), quantity: Number(q.value) || 1, unit_price_cents: Math.round((Number(p.value) || 0) * 100)});
+      rows.append(row);
+    };
+    addRow(r.description);
+    const items = splitItems(r.description);
+    const quoteBox = h('div', {class: 'subform'}, h('div', {class: 'subform-title', text: 'Draft quote'}),
+      h('p', {class: 'cell-sub', text: 'Lines start from what they asked for. Add prices now or on the quote — you can still change everything before sending.'}),
+      rows,
+      h('div', {class: 'actions'}, btn('Add line', () => addRow(), 'sm', 'plus'),
+        items.length > 1 ? btn('One line per item (' + items.length + ')', () => { rows.replaceChildren(); items.forEach(t => addRow(t)); }, 'sm ghost') : null));
+    makeQuote.addEventListener('change', () => { quoteBox.hidden = !makeQuote.checked; });
+    body.append(
+      h('p', {class: 'muted', text: c.lead ? (c.name || 'This lead') + ' came in as a lead. Check their details, add the service address and they’ll move onto your client list.' : 'Check the details, then build the quote from this request.'}),
+      h('div', {class: 'subform'}, h('div', {class: 'subform-title', text: 'Client'}), field('Client name', name), h('div', {class: 'row2'}, field('Phone (optional)', phone), field('Email (optional)', email))),
+      h('div', {class: 'subform'}, siteSel ? field('Service address', siteSel) : null, siteWrap),
+      h('label', {class: 'field check'}, makeQuote, h('span', {text: 'Also create a draft quote from this request'})),
+      quoteBox);
+    return async () => {
+      if (!name.value.trim()) throw new Error('Enter the client’s name');
+      const newSite = !siteSel || siteSel.value === '__new';
+      // The town alone isn't an address: with no street, skip the site (it can be added later).
+      const parts = newSite && site.inp.street.value.trim() ? site.collect() : null;
+      if (siteSel?.value === '__new' && !parts) throw new Error('Enter the street address, or choose “No service address”');
+      const lines = makeQuote.checked ? [...rows.children].map(x => x.collect()).filter(x => x.description) : [];
+      if (makeQuote.checked && !lines.length) throw new Error('Add at least one line to the quote, or untick “Also create a draft quote”');
+      // 1. Client details; no longer a lead.
+      const patchC = {};
+      for (const [k, el] of [['name', name], ['phone', phone], ['email', email]]) { const v = el.value.trim() || null; if (v !== (c[k] || null)) patchC[k] = v; }
+      if (c.lead) patchC.lead = false;
+      if (Object.keys(patchC).length && !done.client) { await api('customers/' + enc(c.id || r.customer_id), 'PATCH', patchC); done.client = true; }
+      // 2. Service address.
+      if (parts && !done.propertyId) done.propertyId = (await api('properties', 'POST', {customer_id: r.customer_id, ...Object.fromEntries(PARTS.map(k => [k, parts[k] || null]))})).id;
+      const propertyId = newSite ? done.propertyId || null : siteSel.value || null;
+      // 3. Draft quote with the request's lines, totalled.
+      if (makeQuote.checked) {
+        if (!done.quoteId) done.quoteId = (await api('quotes', 'POST', {customer_id: r.customer_id, request_id: r.id, property_id: propertyId, total_cents: 0})).id;
+        done.lines = done.lines || 0;
+        for (; done.lines < lines.length; done.lines++) await api('quote_line_items', 'POST', {...lines[done.lines], quote_id: done.quoteId, position: done.lines, optional: false, selected: true});
+        await api('workflows/quote-recalculate', 'POST', {id: done.quoteId});
+        if (r.status !== 'quoted') await api('requests/' + enc(r.id), 'PATCH', {status: 'quoted'});
+      }
+      toast(makeQuote.checked ? (c.lead ? 'Converted to client — draft quote ready' : 'Draft quote created') : 'Converted to client');
+      go(makeQuote.checked ? 'quotes/' + enc(done.quoteId) : 'clients/' + enc(r.customer_id));
+    };
+  }, c.lead ? 'Convert to client' : 'Create quote');
 }
 
 PAGES.jobs = async (root, id, params) => {
