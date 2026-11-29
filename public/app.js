@@ -773,10 +773,11 @@ PAGES.clients = async (root, id, params) => {
       {label: 'Client since', hideSm: true, render: r => fmtDate(r.created_at)},
     ]});
 };
-// Import clients from a CSV: pick a file → preview (who's new, who's already here, what's wrong) → add the new ones.
-function importClients() {
+// Import from a CSV: pick a file → preview (what's new, what's already here, what's wrong) → add the new rows.
+// Clients and past jobs share this; cfg says which endpoint and how to describe a row.
+function importDrawer(cfg) {
   let csv = null, preview = null;
-  openDrawer('Import clients', body => {
+  openDrawer(cfg.title, body => {
     const file = h('input', {type: 'file', accept: '.csv,text/csv'});
     const qb = h('input', {type: 'checkbox'});
     const out = h('div');
@@ -784,35 +785,45 @@ function importClients() {
       const tag = r => r.status === 'new' ? h('span', {class: 'badge b-green', text: 'New'}) : r.status === 'duplicate' ? h('span', {class: 'badge b-gray', text: 'Skip'}) : h('span', {class: 'badge b-amber', text: 'Error'});
       const tbody = h('tbody');
       for (const r of p.rows) tbody.append(h('tr', null, h('td', {text: r.row}), h('td', null, tag(r)),
-        h('td', null, h('div', {class: 'cell-main', text: r.name || '—'}), h('div', {class: 'cell-sub', text: [r.phone, r.email].filter(Boolean).join(' · ')}), r.address ? h('div', {class: 'cell-sub', text: r.address}) : null),
-        h('td', {text: [r.reason, ...r.warnings].filter(Boolean).join('. ') || (r.otherAddresses.length ? '+' + r.otherAddresses.length + ' more address' + (r.otherAddresses.length > 1 ? 'es' : '') : '')})));
+        h('td', null, ...cfg.cell(r).filter(Boolean).map((t, i) => h('div', {class: i ? 'cell-sub' : 'cell-main', text: t}))),
+        h('td', {text: [r.reason, ...r.warnings].filter(Boolean).join('. ') || cfg.extra(r)})));
+      const s = n => n === 1 ? '' : 's';
       out.replaceChildren(
-        h('div', {class: 'note ' + (p.new ? 'ok' : 'warn'), text: p.new + ' new client' + (p.new === 1 ? '' : 's') + ' will be added. ' + (p.duplicates ? p.duplicates + ' already in Jobfather (or repeated in the file) will be skipped. ' : '') + (p.errors ? p.errors + ' row' + (p.errors === 1 ? '' : 's') + ' can’t be imported. ' : '') + (p.warnings ? p.warnings + ' row' + (p.warnings === 1 ? ' has' : 's have') + ' something to check.' : '')}),
-        h('div', {class: 'table-wrap', style: 'margin-top:12px'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Row'}), h('th', {text: ''}), h('th', {text: 'Client'}), h('th', {text: 'Notes'}))), tbody)));
+        h('div', {class: 'note ' + (p.new ? 'ok' : 'warn'), text: cfg.headline(p) + ' ' + (p.duplicates ? p.duplicates + ' already in Jobfather (or repeated in the file) will be skipped. ' : '') + (p.errors ? p.errors + ' row' + s(p.errors) + ' can’t be imported. ' : '') + (p.warnings ? p.warnings + ' row' + (p.warnings === 1 ? ' has' : 's have') + ' something to check.' : '')}),
+        h('div', {class: 'table-wrap', style: 'margin-top:12px'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Row'}), h('th', {text: ''}), h('th', {text: cfg.column}), h('th', {text: 'Notes'}))), tbody)));
     };
     file.onchange = () => act(async () => {
       out.replaceChildren(h('div', {class: 'note', text: 'Checking the file…'})); preview = null;
       const f = file.files[0]; if (!f) { out.replaceChildren(); return; }
       if (f.size > 2000000) throw new Error('That file is too big. Split it into files under 2 MB.');
       csv = await f.text();
-      try { preview = await api('customers/import', 'POST', {csv}); show(preview); }
+      try { preview = await api(cfg.path, 'POST', {csv}); show(preview); }
       catch (e) { out.replaceChildren(h('div', {class: 'note error', text: e.message})); }
     });
-    body.append(
-      h('div', {class: 'note', text: 'Upload a CSV with a header row. Recognised columns: Name (or First Name and Last Name), Company, Phone, Email, Street Address, Unit, City, State, Zip, Notes, Lead Source, Other Addresses (separated by |) and Client Since. Clients already in Jobfather (same phone or email) are skipped. No one is texted or emailed.'}),
-      field('CSV file', file),
-      h('label', {class: 'field check'}, qb, h('span', {text: 'Also send these clients to QuickBooks'})),
-      h('div', {class: 'hint', text: 'Leave this off if they’re already in QuickBooks, so you don’t get duplicates there.'}),
-      out);
+    body.append(h('div', {class: 'note', text: cfg.help}), field('CSV file', file),
+      h('label', {class: 'field check'}, qb, h('span', {text: cfg.qbLabel})),
+      h('div', {class: 'hint', text: 'Leave this off if they’re already in QuickBooks, so you don’t get duplicates there.'}), out);
     return async () => {
       if (!preview) throw new Error('Choose a CSV file first');
-      if (!preview.new) throw new Error('There are no new clients in this file');
-      const r = await api('customers/import', 'POST', {csv, commit: true, quickbooks: qb.checked});
-      toast(r.added + ' client' + (r.added === 1 ? '' : 's') + ' imported');
+      if (!preview.new) throw new Error('There’s nothing new to add from this file');
+      const r = await api(cfg.path, 'POST', {csv, commit: true, quickbooks: qb.checked});
+      toast(cfg.done(r));
       route();
     };
-  }, 'Import clients');
+  }, cfg.title);
 }
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const importClients = () => importDrawer({title: 'Import clients', path: 'customers/import', column: 'Client', qbLabel: 'Also send these clients to QuickBooks',
+  help: 'Upload a CSV with a header row. Recognised columns: Name (or First Name and Last Name), Company, Phone, Email, Street Address, Unit, City, State, Zip, Notes, Lead Source, Other Addresses (separated by |) and Client Since. Clients already in Jobfather (same phone or email) are skipped. No one is texted or emailed.',
+  cell: r => [r.name || '—', [r.phone, r.email].filter(Boolean).join(' · '), r.address],
+  extra: r => r.otherAddresses.length ? '+' + r.otherAddresses.length + ' more address' + (r.otherAddresses.length > 1 ? 'es' : '') : '',
+  headline: p => plural(p.new, 'new client') + ' will be added.', done: r => plural(r.added, 'client') + ' imported'});
+const importJobs = () => importDrawer({title: 'Import past jobs', path: 'jobs/import', column: 'Job', qbLabel: 'Also send these invoices and payments to QuickBooks',
+  help: 'Upload a CSV with a header row, one row per job. Needed: Client (or Name) and Date. Also read: Phone, Email, Street Address, City, State, Zip, Service, Price, Payment Method, Lead Source and Notes. Each job is added as completed, with a paid invoice and payment, or an open invoice when the payment method says “Not paid” (no invoice for $0 or “Free”). Clients are matched by phone, email or name, and added if they’re new. No one is texted, emailed or reminded, and nothing goes on the calendar.',
+  cell: r => [(r.title || 'Job') + ' · ' + (r.date ? fmtDate(r.date + 'T12:00:00') : '—') + (r.endDate ? ' – ' + fmtDate(r.endDate + 'T12:00:00') : ''), (r.client || '—') + (r.clientMatch === 'New client' ? ' (new client)' : ''), r.address],
+  extra: r => r.priceCents != null ? money(r.priceCents) + ' · ' + r.payment : '',
+  headline: p => plural(p.new, 'job') + ' will be added' + (p.newClients ? ', with ' + plural(p.newClients, 'new client') : '') + ': ' + money(p.paidCents) + ' paid' + (p.unpaidCents ? ', ' + money(p.unpaidCents) + ' still owed' : '') + '.',
+  done: r => plural(r.added, 'job') + ' imported'});
 async function clientDetail(root, id) {
   const c = await api('customers/' + enc(id));
   const [props_, reqs, quotes, jobs, invoices] = await Promise.all(['properties', 'requests', 'quotes', 'jobs', 'invoices'].map(t => api(t + '?' + qs({customer_id: id, limit: 100}))));
@@ -1147,6 +1158,7 @@ function requestToClient(r, c) {
 PAGES.jobs = async (root, id, params) => {
   if (id) return jobDetail(root, id);
   await listPage(root, params, {table: 'jobs', path: 'jobs', title: 'Jobs', newLabel: 'New job', tabs: ['unscheduled', 'scheduled', 'in_progress', 'completed'],
+    extra: () => (canDelete() ? btn('Import', importJobs, '', 'upload') : null),
     emptyTitle: 'No jobs yet', emptyText: 'Convert an approved quote or create a job directly.', href: r => '#/jobs/' + enc(r.id),
     cols: [{label: 'Job', render: r => two(r.customer_name || r.title, r.title && r.title !== r.customer_name ? r.title : '#' + shortId(r.id))}, {label: 'Address', render: r => r.property_address || '—'}, {label: 'Schedule', hideSm: true, render: r => jobWhen(r)}, {label: 'Crew', hideSm: true, render: r => r.crew_names || '—'}, {label: 'Status', render: r => badge('jobs', r.status)}, {label: 'Value', num: true, render: r => r.quote_total_cents != null ? money(r.quote_total_cents) : r.price_cents != null ? money(r.price_cents) : '—'}]});
 };

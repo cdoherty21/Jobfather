@@ -38,6 +38,7 @@ import {calendarUrl,calendarFeed} from './calendar.js';
 import {googleStatus,saveGoogleConfig,saveGoogleOptions,googleStart,googleCallback,googleDisconnect,googleSync,googleRetry,googleScheduled,rememberOrigin} from './google.js';
 import {intakeStatus,rotateIntakeKey,websiteIntake,testIntake,findClientMatches} from './intake.js';
 import {importClients} from './clientimport.js';
+import {importJobs} from './jobimport.js';
 import {handleWebhook,commsApi,commsScheduled,afterMutation} from './comms/routes.js';
 import {getCompany,saveCompany,addressSearch,quoteDocument,invoiceDocument,setLogo,logoResponse,themeResponse} from './documents.js';
 
@@ -352,6 +353,7 @@ async function route(request,env,ctx){
  if(path==='/api/ops/retention'&&method==='POST')return json(await saveRetention(env,user,await request.json()));
  // Universal search, numbering, notification preferences
  if(path==='/api/customers/import'&&method==='POST')return json(await importClients(env,user,await request.json()));
+ if(path==='/api/jobs/import'&&method==='POST')return json(await importJobs(env,user,await request.json()));
  if(path==='/api/customers/matches'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);const sp=url.searchParams;return json(await findClientMatches(env.DB,{email:sp.get('email'),phone:sp.get('phone')},{excludeId:sp.get('exclude')}));}
  if(path==='/api/search'&&method==='GET')return json(await search(env,user,url.searchParams.get('q')));
  if(path==='/api/numbering'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await getNumbering(env));}

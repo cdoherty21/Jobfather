@@ -190,7 +190,7 @@ export async function scanScheduled(env){
   }
  };
  await followups('quote_followup',"SELECT q.id,coalesce((SELECT max(created_at) FROM comm_events e WHERE e.type='quote.sent' AND e.entity_id=q.id),q.created_at) since FROM quotes q WHERE q.status='sent'",'id',id=>quoteCtx(env,id));
- await followups('invoice_reminder',"SELECT i.id,coalesce((SELECT max(created_at) FROM comm_events e WHERE e.type='invoice.sent' AND e.entity_id=i.id),i.created_at) since FROM invoices i WHERE i.status IN ('sent','partial')",'id',async id=>{const x=await invoiceCtx(env,id,{withLink:true});return x&&x.balance>0?x:null;});
+ await followups('invoice_reminder',"SELECT i.id,coalesce((SELECT max(created_at) FROM comm_events e WHERE e.type='invoice.sent' AND e.entity_id=i.id),i.created_at) since FROM invoices i WHERE i.status IN ('sent','partial') AND i.imported=0",'id',async id=>{const x=await invoiceCtx(env,id,{withLink:true});return x&&x.balance>0?x:null;});
  for(const key of ['review_request','customer_followup']){
   const a=list[key];if(!a.enabled)continue;
   const wait=key==='review_request'?(a.timing.afterHours??3)*H:(a.timing.afterDays??90)*D;

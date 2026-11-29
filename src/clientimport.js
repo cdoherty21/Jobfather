@@ -10,7 +10,7 @@ import {parseAddress,cleanParts,formatAddress,addressKey} from './address.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const MAX_BYTES=2_000_000,MAX_ROWS=2000;
-const clip=(v,n)=>{const s=String(v??'').replace(/\s+/g,' ').trim();return s&&!/^[-–—]$/.test(s)?s.slice(0,n):'';};
+export const clip=(v,n)=>{const s=String(v??'').replace(/\s+/g,' ').trim();return s&&!/^[-–—]$/.test(s)?s.slice(0,n):'';};
 const digits=s=>String(s||'').replace(/\D/g,'');
 
 // RFC 4180-style CSV: quoted fields, doubled quotes, commas and line breaks inside quotes, CRLF or LF, BOM.
@@ -29,7 +29,7 @@ export function parseCsv(text){
 }
 
 // Column names people (and other apps) commonly use, compared without case, spaces or punctuation.
-const ALIASES={
+export const ALIASES={
  name:['name','clientname','client','customer','customername','fullname','displayname','contactname'],
  first:['firstname','first','givenname'],last:['lastname','last','surname','familyname'],
  company:['company','companyname','business','businessname','organization','organisation'],
@@ -43,7 +43,7 @@ const ALIASES={
  source:['leadsource','source','jobsource','referralsource','howtheyfoundus'],
  since:['clientsince','since','firstjob','firstjobdate','customersince','createdat','created'],
 };
-const norm=h=>String(h||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+export const norm=h=>String(h||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 export function mapColumns(header){
  const map={};
  header.forEach((h,i)=>{const n=norm(h);for(const [k,names] of Object.entries(ALIASES))if(names.includes(n)&&!(k in map))map[k]=i;});
@@ -62,10 +62,13 @@ function sinceDate(v,now=new Date()){
  return t.toISOString().slice(0,10)+' 12:00:00';
 }
 
-function readAddress(get){
+export function readAddress(get){
  let p={street:get('street'),unit:get('unit'),city:get('city'),state:get('state'),zip:get('zip')};
  // A whole address in one column ("12 Elm St, Penfield, NY 14526") is split into its parts.
  if(p.street&&!p.city&&!p.state&&!p.zip&&p.street.includes(','))p={...parseAddress(p.street),...(p.unit?{unit:p.unit}:{})};
+ // "409 LaGrange Ave, Unit 208" in the street column: the unit goes in its own field, as it would when typed in.
+ const u=/^(.*?),\s*((?:apt|apartment|unit|suite|ste|#|lot|bldg|building|fl|floor|rm|room)\b.*|#.*)$/i.exec(p.street||'');
+ if(u&&!p.unit)p={...p,street:u[1],unit:u[2]};
  try{return cleanParts(p);}catch{return null;}
 }
 

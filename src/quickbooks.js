@@ -21,7 +21,7 @@ export async function qbStatus(env,origin){
    env.DB.prepare("SELECT 'Invoice' kind,id label,number,qb_error error FROM invoices WHERE qb_error IS NOT NULL LIMIT 10"),
    env.DB.prepare("SELECT 'Payment' kind,id label,qb_error error FROM payments WHERE qb_error IS NOT NULL LIMIT 10"),
    env.DB.prepare("SELECT 'Expense' kind,category label,qb_error error FROM expenses WHERE qb_error IS NOT NULL LIMIT 10"),
-   env.DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1 AND lead=0) customers,(SELECT count(*) FROM invoices WHERE (qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1) invoices,(SELECT count(*) FROM payments WHERE qb_id IS NULL) payments,(SELECT count(*) FROM expenses WHERE qb_sync_needed=1) expenses"),
+   env.DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1 AND lead=0) customers,(SELECT count(*) FROM invoices WHERE qb_skip=0 AND ((qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1)) invoices,(SELECT count(*) FROM payments WHERE qb_skip=0 AND qb_id IS NULL) payments,(SELECT count(*) FROM expenses WHERE qb_sync_needed=1) expenses"),
   ]);
   errors=r.slice(0,4).flatMap(x=>x.results);pending=r[4].results[0];
  }
@@ -267,7 +267,7 @@ export async function qbSync(env){
    await step(env,result,'customers','customers',c,()=>pushCustomer(env,c));
 
   const invSel="SELECT i.*,j.title job_title,j.customer_id cid,c.email FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id ";
-  for(const inv of (await DB.prepare(invSel+"WHERE i.qb_id IS NULL AND i.qb_error IS NULL AND i.status IN ('sent','partial','paid') ORDER BY i.created_at LIMIT 10").all()).results)
+  for(const inv of (await DB.prepare(invSel+"WHERE i.qb_id IS NULL AND i.qb_error IS NULL AND i.qb_skip=0 AND i.status IN ('sent','partial','paid') ORDER BY i.created_at LIMIT 10").all()).results)
    await step(env,result,'invoices','invoices',inv,async()=>{
     const cust=await ensureCustomer(env,inv.cid);
     const id=(await qbApi(env,'POST','invoice',{CustomerRef:{value:cust},DocNumber:inv.number!=null?String(inv.number):shortId(inv.id),TxnDate:day(inv.created_at),PrivateNote:'Ref '+inv.id,Line:await invoiceLines(env,inv,opts.itemId),...await invoiceTax(env,inv),...(inv.email?{BillEmail:{Address:inv.email}}:{})})).Invoice.Id;
@@ -281,7 +281,7 @@ export async function qbSync(env){
     await DB.prepare('UPDATE invoices SET qb_sync_needed=0,qb_error=NULL WHERE id=?').bind(inv.id).run();
    });
 
-  for(const p of (await DB.prepare("SELECT p.*,i.qb_id iqb,c.qb_id cqb FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id WHERE p.qb_id IS NULL AND p.qb_error IS NULL AND i.qb_id IS NOT NULL AND c.qb_id IS NOT NULL ORDER BY p.created_at LIMIT 10").all()).results)
+  for(const p of (await DB.prepare("SELECT p.*,i.qb_id iqb,c.qb_id cqb FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id WHERE p.qb_id IS NULL AND p.qb_error IS NULL AND p.qb_skip=0 AND i.qb_id IS NOT NULL AND c.qb_id IS NOT NULL ORDER BY p.created_at LIMIT 10").all()).results)
    await step(env,result,'payments','payments',p,async()=>{
     const amt=dollars(p.amount_cents),ref=(p.reference||(p.provider==='stripe'?'Stripe':p.provider)).slice(0,21);
     const id=(await qbApi(env,'POST','payment',{CustomerRef:{value:p.cqb},TotalAmt:amt,TxnDate:day(p.created_at),PaymentRefNum:ref,PrivateNote:p.provider+' payment ref '+p.id,Line:[{Amount:amt,LinkedTxn:[{TxnId:p.iqb,TxnType:'Invoice'}]}]})).Payment.Id;
@@ -304,7 +304,7 @@ export async function qbSync(env){
   }
  }catch(e){if(!(e instanceof OutOfBudget))throw e;result.more=true;}
  if(!result.more){
-  const left=(await DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1 AND qb_error IS NULL AND lead=0)+(SELECT count(*) FROM invoices WHERE qb_error IS NULL AND ((qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1))+(SELECT count(*) FROM expenses WHERE qb_sync_needed=1 AND qb_error IS NULL AND ?) n").bind(opts.expenseAccountId&&opts.payFromAccountId?1:0).first()).n;
+  const left=(await DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1 AND qb_error IS NULL AND lead=0)+(SELECT count(*) FROM invoices WHERE qb_error IS NULL AND qb_skip=0 AND ((qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1))+(SELECT count(*) FROM expenses WHERE qb_sync_needed=1 AND qb_error IS NULL AND ?) n").bind(opts.expenseAccountId&&opts.payFromAccountId?1:0).first()).n;
   result.more=left>0;
  }
  await setPlain(env,LAST,{at:new Date().toISOString(),...result});
