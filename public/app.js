@@ -841,7 +841,7 @@ async function quoteDetail(root, id) {
   actions.push(h('a', {class: 'btn', href: '/print/quote/' + enc(q.id), target: '_blank', rel: 'noopener'}, icon('quote'), h('span', {text: 'Print / PDF'})));
   if (draft) actions.push(btn('Edit', () => recordForm('quotes', q), '', 'edit'), btn('Send to client', () => sendQuoteDrawer(q), 'primary', 'send'));
   if (q.status === 'sent') actions.push(btn('Revise', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote is a draft again — make changes, then send the new version'); route(); }), '', 'edit'), btn('Resend', () => sendQuoteDrawer(q), '', 'send'), dropdown('Record response', [['Client approved (in person / by phone)', () => act(() => patch('quotes', q.id, {status: 'approved'}, 'Quote approved'))], ['Client declined', () => act(() => patch('quotes', q.id, {status: 'declined'}, 'Quote declined'))]]));
-  if (q.status === 'approved' && !jobs.length) actions.push(btn('Convert to job', () => convertQuote(q), 'gold', 'truck'));
+  if (['draft', 'sent', 'approved'].includes(q.status) && !jobs.length) actions.push(btn('Convert to job', () => convertQuote(q, items), 'gold', 'truck'));
   if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
   if (['declined', 'expired'].includes(q.status)) actions.push(btn('Revise and resend', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote reopened as a new version'); route(); })));
   // Quotes with a job can't be deleted; the server also keeps signed quotes and ones with a deposit.
@@ -957,11 +957,19 @@ function lineItemForm(q, it, count) {
     };
   }, it ? 'Save' : 'Add item');
 }
-function convertQuote(q) {
+// A quote that isn't approved yet (e.g. the client said yes in person or by phone) is marked approved first.
+function convertQuote(q, items = []) {
+  const approved = q.status === 'approved';
   openDrawer('Convert quote to job', body => {
-    body.append(h('p', {class: 'muted', text: 'Creates an unscheduled job for ' + (q.customer_name || 'this client') + ', linked to this approved quote. The client, property and price are copied automatically.'}));
-    return async () => { const r = await api('workflows/quote-to-job', 'POST', {id: q.id}); toast('Job created'); go('jobs/' + enc(r.id)); };
-  }, 'Create job');
+    body.append(h('p', {class: 'muted', text: 'Creates an unscheduled job for ' + (q.customer_name || 'this client') + ', linked to this quote. The client, property, line items and price (' + money(q.total_cents) + ') are copied automatically.'}));
+    if (!approved) body.append(h('div', {class: 'note', text: 'This quote is still ' + (q.status === 'draft' ? 'a draft' : 'waiting for the client’s answer') + '. Converting it records that the client approved it (in person or by phone)' + (q.status === 'draft' ? ', and it can no longer be edited' : '') + '.'}));
+    if (!items.length && !q.total_cents) body.append(h('div', {class: 'note warn', text: 'The quote total is $0.00. Add line items first if the job should have a price.'}));
+    return async () => {
+      if (!approved) await api('quotes/' + enc(q.id), 'PATCH', {status: 'approved'});
+      const r = await api('workflows/quote-to-job', 'POST', {id: q.id});
+      toast(approved ? 'Job created' : 'Quote approved and job created'); go('jobs/' + enc(r.id));
+    };
+  }, approved ? 'Create job' : 'Approve & create job');
 }
 
 // Request → client (and draft quote) in one step. Contact details and the town come from the request; the
