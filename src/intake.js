@@ -90,6 +90,21 @@ export async function websiteIntake(request,env){
  return Response.json(r,{status:r.duplicate?200:201});
 }
 
+// Clients already on file with this email (any capitals) or phone (last 10 digits, so "+1 (917) 374-0185" matches
+// "9173740185"). Used by the website form and email intake, and to warn before a client is added by hand.
+export async function findClientMatches(db,{email,phone}={},{excludeId=null,limit=5}={}){
+ const out=new Map();
+ const add=(rows,how)=>{for(const r of rows){if(r.id===excludeId)continue;const x=out.get(r.id)||{id:r.id,name:r.name,email:r.email,phone:r.phone,lead:!!r.lead,match:[]};if(!x.match.includes(how))x.match.push(how);out.set(r.id,x);}};
+ const e=String(email||'').trim();
+ if(e)add((await db.prepare('SELECT id,name,email,phone,lead FROM customers WHERE lower(email)=lower(?) ORDER BY created_at LIMIT ?').bind(e,limit+1).all()).results,'email');
+ const d=digits(phone);
+ if(d.length===10){
+  const rows=(await db.prepare("SELECT id,name,email,phone,lead FROM customers WHERE phone IS NOT NULL AND replace(replace(replace(replace(replace(replace(phone,'-',''),' ',''),'(',''),')',''),'.',''),'+','') LIKE ? ORDER BY created_at LIMIT ?").bind('%'+d,limit+5).all()).results;
+  add(rows.filter(c=>digits(c.phone)===d),'phone');
+ }
+ return [...out.values()].slice(0,limit);
+}
+
 // opts.externalId / opts.emailLink are used when the request was read from the form's notification email.
 export async function createWebsiteRequest(env,body,opts={}){
  const p=parseSubmission(body),db=env.DB;
@@ -97,11 +112,8 @@ export async function createWebsiteRequest(env,body,opts={}){
  if(externalId){const dup=await db.prepare('SELECT id FROM requests WHERE external_id=?').bind(externalId).first();if(dup)return {id:dup.id,duplicate:true};}
  if(!p.name&&!p.email&&!p.phone)throw httpError(400,'Submission has no name, email or phone');
  // Match an existing client by email, then by phone; otherwise create one.
- let cust=p.email?await db.prepare('SELECT id,email,phone FROM customers WHERE lower(email)=lower(?) LIMIT 1').bind(p.email).first():null;
- if(!cust&&digits(p.phone).length===10){
-  const rows=(await db.prepare("SELECT id,email,phone FROM customers WHERE phone IS NOT NULL AND replace(replace(replace(replace(replace(phone,'-',''),' ',''),'(',''),')',''),'.','') LIKE ? LIMIT 5").bind('%'+digits(p.phone)).all()).results;
-  cust=rows.find(c=>digits(c.phone)===digits(p.phone))||null;
- }
+ const found=await findClientMatches(db,p);
+ let cust=found.find(c=>c.match.includes('email'))||found[0]||null;
  let created=false;
  if(!cust){
   const id=crypto.randomUUID();

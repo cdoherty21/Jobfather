@@ -204,7 +204,7 @@ function recordForm(table, record, prefill = {}, after) {
         if (v) await picker.setValue(v);
         if (editing && LINKED.includes(f.k)) picker.disable();
         c = picker.hidden;
-        if (allowNew) { newClient = newClientFields(table !== 'requests'); c.addEventListener('change', () => newClient.show(c.value === NEW_CLIENT, picker.typed())); }
+        if (allowNew) { newClient = newClientFields(table !== 'requests', async m => { await picker.setValue(m.id); c.dispatchEvent(new Event('change')); toast('Using ' + m.name); }); c.addEventListener('change', () => newClient.show(c.value === NEW_CLIENT, picker.typed())); }
         controls[f.k] = {c, f};
         return h('div', null, field(f.label + (f.req ? '' : ' (optional)'), picker.input, allowNew && !v ? 'Start typing a name, phone or email. Not on file yet? Choose “Add new client”.' : null), newClient ? newClient.node : null);
       }
@@ -233,6 +233,8 @@ function recordForm(table, record, prefill = {}, after) {
       if (f.row) { const parts = (await Promise.all(f.row.map(build))).filter(Boolean); body.append(h('div', {class: 'row2'}, parts)); }
       else { const node = await build(f); if (node) body.append(node); }
     }
+    const dup = table === 'customers' ? duplicateWatch(controls.phone?.c, controls.email?.c, {excludeId: record?.id}) : null;
+    if (dup) controls.email?.c.closest('.row2')?.after(dup.node);
     if (controls.customer_id && propertySel) {
       await loadProperties(values.customer_id);
       controls.customer_id.c.addEventListener('change', () => { values.property_id = null; loadProperties(controls.customer_id.c.value); });
@@ -262,7 +264,9 @@ function recordForm(table, record, prefill = {}, after) {
         else if (editing && record.scheduled_start) { Object.assign(out, {scheduled_start: null, scheduled_end: null}); if ((out.status || record.status) === 'scheduled') out.status = 'unscheduled'; }
       }
       if (table === 'jobs' && out.scheduled_start && (editing ? (out.status || record.status) === 'unscheduled' : !out.status)) out.status = 'scheduled';
+      if (dup && (!editing || ['phone', 'email'].some(k => k in out))) await dup.guard();
       if (out.customer_id === NEW_CLIENT) {
+        if (!created) await newClient.dup.guard();
         // Reuse the client if an earlier attempt created it but the record itself failed.
         if (!created) created = await createClient(newClient.collect());
         out.customer_id = created.id;
@@ -288,8 +292,36 @@ async function createClient(d) {
   if (job_notes) await api('requests', 'POST', {customer_id: res.id, description: job_notes});
   return {id: res.id, name: core.name, propertyId, notes: !!job_notes};
 }
+// Warns while a phone or email is typed when a client already has it, so nobody is added twice. The form can't be
+// saved until the person picks the existing client or ticks "add anyway". onUse (pickers only) switches to that client.
+function duplicateWatch(phone, email, {excludeId = null, onUse = null} = {}) {
+  const ack = h('input', {type: 'checkbox'});
+  const box = h('div', {class: 'note warn dup-note', hidden: true});
+  let matches = [], seq = 0, timer = null;
+  const check = async () => {
+    const p = phone?.value.trim() || '', e = email?.value.trim() || '';
+    const n = ++seq;
+    matches = (p.replace(/\D/g, '').length >= 10 || /@/.test(e)) ? await api('customers/matches?' + qs({phone: p, email: e, exclude: excludeId})).catch(() => []) : [];
+    if (n !== seq) return;
+    ack.checked = false;
+    if (!matches.length) { box.hidden = true; return; }
+    box.replaceChildren(h('strong', {text: matches.length === 1 ? 'Already on file:' : 'These clients have the same contact details:'}),
+      h('ul', {class: 'list-plain dup-list'}, ...matches.map(m => h('li', null,
+        two(m.name + (m.lead ? ' (lead)' : ''), 'Same ' + m.match.join(' and ') + ' · ' + [m.phone, m.email].filter(Boolean).join(' · ')),
+        h('div', {class: 'actions'}, onUse ? btn('Use this client', () => onUse(m), 'sm primary') : null, h('a', {class: 'btn sm', href: '#/clients/' + enc(m.id), target: '_blank', rel: 'noopener', text: 'Open'}))))),
+      h('label', {class: 'field check'}, ack, h('span', {text: excludeId ? 'Save anyway — they really share this phone or email' : 'This is a different person — add a new client anyway'})));
+    box.hidden = false;
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(check, 400); };
+  for (const el of [phone, email]) if (el) { el.addEventListener('input', later); el.addEventListener('blur', check); }
+  return {
+    node: box,
+    // Call before saving: throws while a match is showing and "anyway" isn't ticked.
+    async guard() { clearTimeout(timer); await check(); if (matches.length && !ack.checked) { box.scrollIntoView({block: 'center'}); throw new Error(matches[0].name + ' already has this ' + matches[0].match.join(' and ') + '. Use that client, or tick the box to add a new one anyway.'); } },
+  };
+}
 // Inline "new client" section for pickers, built from the same fields as the client form.
-function newClientFields(withNotes) {
+function newClientFields(withNotes, onUse) {
   const inputs = {};
   let pair = null;
   const make = f => {
@@ -306,8 +338,10 @@ function newClientFields(withNotes) {
     if (f.k === 'job_notes' && !withNotes) continue;
     node.append(f.row ? h('div', {class: 'row2'}, ...f.row.map(make)) : make(f));
   }
+  const dup = duplicateWatch(inputs.phone, inputs.email, {onUse});
+  inputs.email?.closest('.row2')?.after(dup.node);
   return {
-    node,
+    node, dup,
     show(on, name) { node.hidden = !on; inputs.name.required = on; if (!on) return; if (name && !inputs.name.value) inputs.name.value = name; (inputs.name.value ? inputs.phone || inputs.name : inputs.name).focus(); },
     collect() { const out = {}; if (pair) out.addresses = pair.collect(); for (const [k, c] of Object.entries(inputs)) { if (c.type === 'checkbox') { if (c.checked) out[k] = true; continue; } const v = c.value.trim(); if (v) out[k] = v; } if (!out.name) throw new Error('Enter the new client’s name'); return out; },
   };
