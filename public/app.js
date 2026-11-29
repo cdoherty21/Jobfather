@@ -1431,7 +1431,7 @@ SETTINGS.company = async root => {
     field('Home base (where the trucks start)', inp('homeBase', {max: 300}), 'Day routes and job mileage start and end here. Not shown to customers. Leave empty to use the business address.'),
     field('Quote terms', inp('quoteTerms', {area: true, max: 1500}), 'Printed at the bottom of every quote.'),
     field('Invoice terms', inp('invoiceTerms', {area: true, max: 1500}), 'Printed at the bottom of every invoice.'),
-    field('Venmo link', inp('venmo', {max: 300}), 'Shown as “Pay through Venmo” on invoices: the client’s invoice page, the printed/PDF invoice and the invoice email. Leave empty to hide it.'),
+    field('Venmo link', inp('venmo', {max: 300}), 'Shown as “Pay with Venmo” on invoices: the client’s invoice page, the printed/PDF invoice and the invoice email. Leave empty to hide it.'),
     field('Payment due', (f.paymentTermsDays = select([['0', 'On receipt'], ['7', '7 days after sending'], ['15', '15 days after sending'], ['30', '30 days after sending']], co.paymentTermsDays || '0', 'Payment due')), 'Sets the due date when you send an invoice. Overdue invoices are flagged.'),
   ], 'Save company details', async () => { await api('company', 'POST', Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]))); toast('Company details saved'); route(); });
   root.append(card('Company details on quotes & invoices', h('div', {class: 'card-body'}, h('div', {class: 'note', text: 'Customers see these details and your logo on printed quotes and invoices — never the Jobfather name.'}), form)));

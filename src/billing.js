@@ -42,7 +42,7 @@ export async function sendInvoice(env,user,origin,invoiceId,{sms=false,email=fal
    const msg=documentEmail({company:co.name,logoUrl:hubOrigin(env,origin)+brandLogo(co),heading:'Invoice from '+co.name,
     intro:`Hi ${first},\n\n${message?.trim()||inv.message||'Thank you for your business!'}\n\nInvoice #${num(inv)} for ${inv.job_title}: ${money(balance)}, ${dueText}.`,
     buttonLabel:'View & pay invoice',url,footer:[co.name,co.phone,co.website].filter(Boolean).join(' · '),
-    extraLink:balance>0&&venmoUrl(co.venmo)?{label:'Pay through Venmo',url:venmoUrl(co.venmo),note:'Please put “Invoice '+num(inv)+'” in the Venmo note.'}:null});
+    extraLink:balance>0&&venmoUrl(co.venmo)?{label:'Pay with Venmo',url:venmoUrl(co.venmo),note:'Please put “Invoice '+num(inv)+'” in the Venmo note.'}:null});
    await sendEmail(env,{to:inv.email,subject:'Invoice #'+num(inv)+' from '+co.name,fromName:co.name,replyTo:validEmail(co.email)?co.email:null,...msg,log:{customerId:inv.customer_id,kind:'invoice',userId:user?.id}});
    results.email={ok:true};
   }catch(x){results.email={ok:false,reason:x.message};}

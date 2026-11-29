@@ -60,7 +60,7 @@ export async function sendEmail(env,{to,subject,text,html,fromName,replyTo,heade
 }
 
 // Simple branded email with one button. Customers only see the business's name and logo.
-// extraLink: an optional second way to act, shown as a plain text link under the button (e.g. Pay through Venmo).
+// extraLink: an optional second way to act, shown as a plain text link under the button (e.g. Pay with Venmo).
 export function documentEmail({company,logoUrl,heading,intro,buttonLabel,url,footer,extraLink}){
  const text=[heading,'',intro,...(url?['',buttonLabel+': '+url]:[]),...(extraLink?['',extraLink.label+': '+extraLink.url]:[]),...(footer?['',footer]:[])].join('\n');
  const html=`<!doctype html><html><body style="margin:0;background:#f4f4f2;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d2433">
