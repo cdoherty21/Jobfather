@@ -157,6 +157,12 @@ export async function googleSync(env,origin,{ids,limit=20}={}){
  if(!ids){const more=(await env.DB.prepare('SELECT count(*) n FROM jobs WHERE gcal_sync_needed=1 AND gcal_error IS NULL').first()).n;out.more=more>0;await setPlain(env,LAST,{at:new Date().toISOString(),...out});}
  return out;
 }
+// Removes a deleted job's event from Google Calendar (nothing to do when Google isn't connected).
+export async function removeJobEvent(env,jobId){
+ const s=await getSecret(env,KEY).catch(()=>null);
+ if(!s?.tokens)return;
+ await gApi(env,'DELETE','/calendars/'+encodeURIComponent(s.calendarId||'primary')+'/events/'+eventId(jobId)).catch(e=>{if(e.status!==404&&e.status!==410)throw e;});
+}
 // Remember the app's address so the scheduled (cron) sync can link events back to jobs.
 export async function rememberOrigin(env,origin){const s=await getSecret(env,KEY).catch(()=>null);if(s?.tokens&&s.origin!==origin)await setSecret(env,KEY,{...s,origin});}
 export async function googleRetry(env,user){await env.DB.prepare('UPDATE jobs SET gcal_error=NULL,gcal_sync_needed=1 WHERE gcal_error IS NOT NULL').run();await audit(env.DB,user.id,'integration.google.retry','');}
