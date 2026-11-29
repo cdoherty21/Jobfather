@@ -33,6 +33,7 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
   menu: 'M4 6h16M4 12h16M4 18h16',
   x: 'M6 6l12 12M18 6 6 18',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', back: 'M19 12H5M12 19l-7-7 7-7',
   phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
   mail: 'M4 5h16v14H4zM4 6l8 7 8-7',
@@ -843,6 +844,11 @@ async function quoteDetail(root, id) {
   if (q.status === 'approved' && !jobs.length) actions.push(btn('Convert to job', () => convertQuote(q), 'gold', 'truck'));
   if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
   if (['declined', 'expired'].includes(q.status)) actions.push(btn('Revise and resend', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote reopened as a new version'); route(); })));
+  // Quotes with a job can't be deleted; the server also keeps signed quotes and ones with a deposit.
+  if (!jobs.length && ME?.access !== 'crew') actions.push(btn('Delete', () => {
+    if (!confirm('Delete quote #' + docNo(q) + ' for ' + (q.customer_name || 'this client') + '? Its line items and history are removed. This can’t be undone.')) return;
+    act(async () => { await api('quotes/' + enc(q.id) + '/delete', 'POST', {}); toast('Quote #' + docNo(q) + ' deleted'); go(q.request_id ? 'requests/' + enc(q.request_id) : 'quotes'); });
+  }, 'ghost danger', 'trash'));
   root.append(crumb('#/quotes', 'Quotes'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Quote #' + docNo(q)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('quotes', q.status), h('span', {text: 'for '}), clientLink(q.customer_id, q.customer_name)))), h('div', {class: 'actions'}, ...actions)));
 

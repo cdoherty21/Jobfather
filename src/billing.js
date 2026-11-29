@@ -1,6 +1,7 @@
 // Invoice delivery (client hub link by text and/or Gmail), due dates from payment terms, and batch invoicing.
 import {num} from './numbers.js';
 import {audit} from './auth.js';
+import {levelOf} from './team.js';
 import {getCompany,brandLogo} from './documents.js';
 import {createHubLink,hubOrigin} from './hub.js';
 import {sendEmail,documentEmail,validEmail} from './email.js';
@@ -93,4 +94,30 @@ export async function deleteLineItem(env,table,id){
  await env.DB.prepare('DELETE FROM quote_line_items WHERE id=?').bind(id).run();
  const r=await workflow(env.DB,'quote-recalculate',{id:li.quote_id});
  return r.status===200?r.body:{id:li.quote_id};
+}
+
+// Deletes a quote with its line items and history. Refused when other records depend on it: a job or recurring
+// schedule made from it, a deposit taken, or the client's electronic signature (keep those for the record —
+// decline the quote instead). A request it was made from goes back to Assessment when no other quote is left.
+export async function deleteQuote(env,user,id){
+ if(levelOf(user)==='crew')throw httpError(403,'Ask an owner or office manager to do this');
+ const D=env.DB;
+ const q=await D.prepare('SELECT id,number,request_id FROM quotes WHERE id=?').bind(id).first();
+ if(!q)throw httpError(404,'Quote not found');
+ const b=await D.prepare(`SELECT (SELECT count(*) FROM jobs WHERE quote_id=?1) jobs,(SELECT count(*) FROM job_series WHERE quote_id=?1) series,
+  (SELECT count(*) FROM quote_deposits WHERE quote_id=?1) deposits,(SELECT count(*) FROM quote_signatures WHERE quote_id=?1) signatures`).bind(id).first();
+ if(b.jobs||b.series)throw httpError(409,'This quote has a job. Delete or cancel the job first, or keep the quote.');
+ if(b.deposits)throw httpError(409,'A deposit was paid on this quote, so it can’t be deleted. Mark it declined instead.');
+ if(b.signatures)throw httpError(409,'The client signed this quote, so it’s kept for your records. Mark it declined instead.');
+ const stmts=[
+  D.prepare('DELETE FROM quote_line_items WHERE quote_id=?').bind(id),
+  D.prepare('DELETE FROM quote_events WHERE quote_id=?').bind(id),
+  D.prepare('DELETE FROM quote_revisions WHERE quote_id=?').bind(id),
+  D.prepare("DELETE FROM custom_values WHERE record_id=? AND field_id IN (SELECT id FROM custom_fields WHERE entity='quote')").bind(id),
+  D.prepare('DELETE FROM quotes WHERE id=?').bind(id),
+ ];
+ if(q.request_id)stmts.push(D.prepare("UPDATE requests SET status='reviewing' WHERE id=? AND status='quoted' AND NOT EXISTS (SELECT 1 FROM quotes WHERE request_id=requests.id)").bind(q.request_id));
+ await D.batch(stmts);
+ await audit(D,user.id,'quote.deleted','#'+(q.number??id));
+ return {ok:true,requestId:q.request_id||null};
 }
