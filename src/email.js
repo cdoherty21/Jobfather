@@ -49,7 +49,7 @@ export async function sendEmail(env,{to,subject,text,html,fromName,replyTo,heade
   const raw=b64url(new TextEncoder().encode(buildMime({from:st.from,fromName,to:to.trim(),subject,text,html,replyTo,headers})));
   const res=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',headers:{Authorization:'Bearer '+s.tokens.accessToken,'Content-Type':'application/json'},body:JSON.stringify(threadId?{raw,threadId}:{raw})});
   const data=await res.json().catch(()=>({}));
-  if(!res.ok)throw httpError(res.status===403?400:502,'Gmail: '+(data.error?.message||'send failed ('+res.status+')'));
+  if(!res.ok){const {googleApiError}=await import('./google.js');throw googleApiError('gmail',res.status,data);}
   await record('sent',null,data.id,data.threadId);
   return {id:data.id,threadId:data.threadId||null,from:st.from};
  }catch(e){

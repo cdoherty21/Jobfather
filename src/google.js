@@ -161,3 +161,20 @@ export async function googleSync(env,origin,{ids,limit=20}={}){
 export async function rememberOrigin(env,origin){const s=await getSecret(env,KEY).catch(()=>null);if(s?.tokens&&s.origin!==origin)await setSecret(env,KEY,{...s,origin});}
 export async function googleRetry(env,user){await env.DB.prepare('UPDATE jobs SET gcal_error=NULL,gcal_sync_needed=1 WHERE gcal_error IS NOT NULL').run();await audit(env.DB,user.id,'integration.google.retry','');}
 export const googleScheduled=env=>googleSync(env,null,{limit:25});
+
+// Turns a Google API error into a plain explanation. The usual first-time problem: the Gmail (or Drive) API isn't
+// switched on in the Google Cloud project, even though the sign-in worked. Google's message includes the exact
+// link to switch it on; we pass that link along.
+const API_NAMES={gmail:['Gmail API','gmail.googleapis.com'],drive:['Google Drive API','drive.googleapis.com'],calendar:['Google Calendar API','calendar-json.googleapis.com']};
+export function googleApiError(service,status,data){
+ const err=data?.error||{},msg=String(err.message||''),reasons=JSON.stringify(err.details||err.errors||[]);
+ const [name,host]=API_NAMES[service]||[service,''];
+ const mk=(m,code,extra={})=>Object.assign(new Error(m),{status:400,code,...extra});
+ if(/has not been used in project|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(msg+reasons)){
+  const url=(/https:\/\/console\.(?:developers|cloud)\.google\.com\/[^\s"']+/.exec(msg)||[])[0]||'https://console.cloud.google.com/apis/library/'+host;
+  return mk(`The ${name} isn't switched on for your Google Cloud project yet. Open the link, click Enable (it's free), wait a minute, then try again.`,'api_disabled',{url});
+ }
+ if(status===403&&/insufficient|scope/i.test(msg+reasons))return mk(`Google didn't give Jobfather permission for this. Reconnect Google and tick every box on Google's permission screen.`,'scope');
+ if(status===401)return mk('The Google sign-in has expired. Reconnect Google in Settings → Integrations.','expired');
+ return Object.assign(new Error(name.replace(' API','')+': '+(msg||'request failed ('+status+')')),{status:status>=500?502:400});
+}

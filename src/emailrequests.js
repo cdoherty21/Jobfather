@@ -127,7 +127,10 @@ export async function importRequestEmail(env,m){
 const manager=user=>{if(levelOf(user)==='crew')throw httpError(403,'Not available for crew accounts');};
 export async function emailRequestStatus(env,user){
  manager(user);
- return {...await emailRequestSettings(env),gmailReady:await gmailEnabled(env)};
+ const out={...await emailRequestSettings(env),gmailReady:await gmailEnabled(env),gmailProblem:null};
+ // A quick look at the mailbox, so a setup problem (e.g. the Gmail API not switched on) shows on the card right away.
+ if(out.gmailReady){try{await gmail(env,'profile');}catch(e){out.gmailProblem={message:e.message,url:e.url||null,code:e.code||null};}}
+ return out;
 }
 export async function saveEmailRequests(env,user,b){
  if(user.role!=='owner')throw httpError(403,'Only an owner can change this');

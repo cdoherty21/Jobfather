@@ -2,7 +2,7 @@
 // keep the ones from known clients next to the emails we sent, and let staff reply in the same Gmail thread.
 // Mail from people who aren't clients is never stored. Efficient: Gmail's history API returns only what's new.
 import {getSecret,getPlain,setPlain} from './settings.js';
-import {accessToken,GMAIL_READ_SCOPE} from './google.js';
+import {accessToken,GMAIL_READ_SCOPE,googleApiError} from './google.js';
 import {notify} from './notify.js';
 import {levelOf} from './team.js';
 
@@ -15,7 +15,7 @@ export async function gmail(env,path){
  const s=await accessToken(env);
  const res=await fetch(API+path,{headers:{Authorization:'Bearer '+s.tokens.accessToken}});
  const data=await res.json().catch(()=>({}));
- if(!res.ok)throw Object.assign(new Error('Gmail: '+(data.error?.message||res.status)),{status:res.status});
+ if(!res.ok){const e=googleApiError('gmail',res.status,data);if(res.status===404)e.status=404;throw e;}
  return data;
 }
 const b64=s=>{const bin=atob(String(s||'').replace(/-/g,'+').replace(/_/g,'/'));const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return new TextDecoder().decode(bytes);};

@@ -933,3 +933,5 @@ input[type=color]{width:64px;height:40px;padding:3px}
 @media (max-width:560px){.addr-row{grid-template-columns:1fr 1fr}.addr-row .field:first-child{grid-column:1/-1}}
 .doc-party{display:flex;flex-wrap:wrap;gap:12px 48px}
 .doc-party-col{min-width:200px}
+.warn-note{background:#fffaeb;border-color:#fedf89;color:#93370d}
+.warn-note .actions{margin-top:10px}
