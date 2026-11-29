@@ -52,3 +52,18 @@ export function billingOf(c){
  const p={street:c.billing_street,unit:c.billing_unit,city:c.billing_city,state:c.billing_state,zip:c.billing_zip};
  return p.street?p:null;
 }
+
+// Background tidy-up (runs with the 10-minute tasks; a few rows at a time, nothing to do once caught up):
+// 1. older one-line site addresses get their parts, so they can be edited field by field;
+// 2. clients without a billing address get their first site's address as the billing address.
+export async function backfillAddresses(env,{limit=50}={}){
+ const D=env.DB;let split=0,billed=0;
+ for(const p of (await D.prepare("SELECT id,address FROM properties WHERE street IS NULL AND address IS NOT NULL AND trim(address)<>'' LIMIT ?").bind(limit).all()).results){
+  const x=parseAddress(p.address);if(!x?.street)continue;
+  await D.prepare('UPDATE properties SET street=?,unit=?,city=?,state=?,zip=? WHERE id=? AND street IS NULL').bind(x.street,x.unit,x.city,x.state?stateCode(x.state):null,x.zip,p.id).run();split++;
+ }
+ const rows=(await D.prepare(`SELECT c.id,p.street,p.unit,p.city,p.state,p.zip FROM customers c JOIN properties p ON p.id=(SELECT id FROM properties x WHERE x.customer_id=c.id AND x.street IS NOT NULL AND x.qb_ship=0 ORDER BY x.rowid LIMIT 1)
+  WHERE c.billing_street IS NULL LIMIT ?`).bind(limit).all()).results;
+ for(const r of rows){await D.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=?,billing_from_site=1 WHERE id=? AND billing_street IS NULL').bind(r.street,r.unit,r.city,r.state,r.zip,r.id).run();billed++;}
+ return {split,billed};
+}

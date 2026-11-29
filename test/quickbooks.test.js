@@ -199,7 +199,16 @@ test('addresses: QuickBooks billing → billing, shipping → a site; matched no
  await syncAll();
  const qf=[...qb.db.Customer.values()].find(x=>x.DisplayName==='Fay Ng');
  assert.deepEqual(qf.BillAddr,{Line1:'8 Bay St',Line2:'Apt 1',City:'Rochester',CountrySubDivisionCode:'NY',PostalCode:'14607'});assert.equal(qf.ShipAddr,undefined);
- assert.equal([...qb.db.Customer.values()].find(x=>x.DisplayName==='Gus Site Only').BillAddr,undefined,'a site is never sent as the billing address');
+ assert.equal([...qb.db.Customer.values()].find(x=>x.DisplayName==='Gus Site Only').BillAddr.Line1,'30 Hill Rd','no billing address of their own: it defaults to the site');
+ // A client already in QuickBooks with a real billing address: a site added in Jobfather never overwrites it.
+ const [b0]=await byQb('502');
+ put({Id:'506',DisplayName:'Hal Kim',BillAddr:addr('1 Billing Way','Rochester','NY','14604')});await syncAll();
+ const [hal]=await byQb('506');await c.env.DB.prepare('UPDATE customers SET billing_street=NULL,billing_unit=NULL,billing_city=NULL,billing_state=NULL,billing_zip=NULL,qb_sync_needed=0 WHERE id=?').bind(hal.id).run();
+ await c.call('properties','POST',{customer_id:hal.id,street:'2 Site Rd',city:'Webster',state:'NY',zip:'14580'});
+ assert.equal((await c.call('customers/'+hal.id)).body.billing_street,'2 Site Rd','defaults in Jobfather');
+ await syncAll();
+ assert.equal(qb.db.Customer.get('506').BillAddr.Line1,'1 Billing Way','QuickBooks’ billing address untouched');
+ void b0;
  // Editing the billing address syncs; editing a site doesn't.
  await c.call('customers/'+fay,'PATCH',{billing_street:'9 Bay St'});await syncAll();
  assert.equal([...qb.db.Customer.values()].find(x=>x.DisplayName==='Fay Ng').BillAddr.Line1,'9 Bay St');

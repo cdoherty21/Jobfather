@@ -24,6 +24,7 @@ import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incomple
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
 import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense,setLocationConsent} from './team.js';
 import * as ER from './emailrequests.js';
+import {backfillAddresses} from './address.js';
 import * as DRIVE from './drive.js';
 import {pushKey,subscribe as pushSubscribe,unsubscribe as pushUnsubscribe,status as pushStatus,testPush,pushPending} from './webpush.js';
 import {dataApi,headers} from './worker.js';
@@ -479,5 +480,5 @@ export default {
   }
  },
  // Every 10 minutes. Each task's result is recorded for Settings → Usage & health; old logs are cleaned up daily.
- async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env),Alerts:()=>pushPending(env,{limit:50})}));},
+ async scheduled(event,env,ctx){ctx.waitUntil(runScheduled(env,{QuickBooks:()=>qbScheduled(env),'Google Calendar':()=>googleScheduled(env),Phone:()=>commsScheduled(env),'Recurring jobs':()=>seriesScheduled(env),Stripe:()=>stripeMaintenance(env),Automations:()=>automationsScheduled(env),Campaigns:()=>processCampaigns(env),'Email replies':()=>syncReplies(env),Addresses:()=>backfillAddresses(env),Alerts:()=>pushPending(env,{limit:50})}));},
 };

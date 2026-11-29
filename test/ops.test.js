@@ -40,7 +40,7 @@ test('the real cron entry point runs all tasks without throwing',async()=>{
  const c=makeClient();await c.signIn();
  const waits=[];await worker.scheduled({},c.env,{waitUntil:p=>waits.push(p)});await Promise.all(waits);
  const s=await getPlain(c.env,'ops_cron');
- assert.deepEqual(Object.keys(s.tasks).sort(),['Alerts','Automations','Campaigns','Email replies','Google Calendar','Phone','QuickBooks','Recurring jobs','Stripe']);
+ assert.deepEqual(Object.keys(s.tasks).sort(),['Addresses','Alerts','Automations','Campaigns','Email replies','Google Calendar','Phone','QuickBooks','Recurring jobs','Stripe']);
  assert.ok(Object.values(s.tasks).every(t=>t.ok),JSON.stringify(s.tasks));
 });
 

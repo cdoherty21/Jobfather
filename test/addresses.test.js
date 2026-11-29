@@ -104,3 +104,30 @@ test('backup export includes billing and site address fields',async()=>{
  const cu=out.tables.customers.find(x=>x.id===id);assert.equal(cu.billing_street,'14 Elm St');assert.equal(cu.billing_state,'NY');
  const pr=out.tables.properties.find(x=>x.customer_id===id);assert.equal(pr.street,'88 Lake Rd');assert.equal(pr.zip,'14580');
 });
+
+test('billing defaults to the site when the client has no billing address of their own',async()=>{
+ const c=makeClient();await c.signIn();
+ // A site added to a client without a billing address becomes their billing address too.
+ const a=(await c.call('customers','POST',{name:'Ann Lee'})).body.id;
+ await c.call('properties','POST',{customer_id:a,...SITE});
+ let x=(await c.call('customers/'+a)).body;assert.deepEqual([x.billing_street,x.billing_city,x.billing_state,x.billing_zip,x.billing_from_site],['88 Lake Rd','Webster','NY','14580',1]);
+ // A second site doesn't change it; editing the site later doesn't either (they're independent from now on).
+ const p2=(await c.call('properties','POST',{customer_id:a,street:'3 Mill St',city:'Fairport',state:'NY',zip:'14450'})).body.id;
+ await c.call('properties/'+p2,'PATCH',{street:'5 Mill St',unit:null,city:'Fairport',state:'NY',zip:'14450'});
+ assert.equal((await c.call('customers/'+a)).body.billing_street,'88 Lake Rd');
+ // Typing a billing address makes it their own.
+ await c.call('customers/'+a,'PATCH',{billing_street:'PO Box 1'});x=(await c.call('customers/'+a)).body;assert.equal(x.billing_street,'PO Box 1');assert.equal(x.billing_from_site,0);
+ // A separately entered billing address is never replaced by a site.
+ const b=(await c.call('customers','POST',{name:'Bob Ray',...B(HOME)})).body.id;
+ await c.call('properties','POST',{customer_id:b,...SITE});
+ assert.equal((await c.call('customers/'+b)).body.billing_street,'14 Elm St');
+ // Existing clients (one-line site, no billing) are filled in by the background task.
+ const {backfillAddresses}=await import('../src/address.js');
+ const old=crypto.randomUUID(),pid=crypto.randomUUID();
+ await c.env.DB.prepare("INSERT INTO customers(id,name) VALUES (?,'Adam Paulson')").bind(old).run();
+ await c.env.DB.prepare("INSERT INTO properties(id,customer_id,address) VALUES (?,?,'393 High Street Extension, Fairport, New York 14450')").bind(pid,old).run();
+ assert.deepEqual(await backfillAddresses(c.env),{split:1,billed:1});
+ x=(await c.call('customers/'+old)).body;assert.deepEqual([x.billing_street,x.billing_city,x.billing_state,x.billing_zip],['393 High Street Extension','Fairport','NY','14450']);
+ const p=(await c.call('properties/'+pid)).body;assert.equal(p.address,'393 High Street Extension, Fairport, New York 14450','the site line itself is unchanged');assert.equal(p.state,'NY');
+ assert.deepEqual(await backfillAddresses(c.env),{split:0,billed:0},'nothing left to do');
+});

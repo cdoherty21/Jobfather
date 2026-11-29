@@ -131,7 +131,7 @@ const dollars=c=>Math.round(c)/100;
 const shortId=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,21).toUpperCase();
 const day=s=>String(s||'').slice(0,10);
 // Only the client's billing address is sent (never a job site). With no billing address, QuickBooks' is left alone.
-const billAddr=c=>{const b=billingOf(c);return b?{BillAddr:{Line1:b.street,...(b.unit?{Line2:b.unit}:{}),...(b.city?{City:b.city}:{}),...(b.state?{CountrySubDivisionCode:b.state}:{}),...(b.zip?{PostalCode:b.zip}:{})}}:{};};
+const billAddr=c=>{const b=billingOf(c);if(c.billing_from_site&&c.qb_id)return {};return b?{BillAddr:{Line1:b.street,...(b.unit?{Line2:b.unit}:{}),...(b.city?{City:b.city}:{}),...(b.state?{CountrySubDivisionCode:b.state}:{}),...(b.zip?{PostalCode:b.zip}:{})}}:{};};
 const custBody=c=>({DisplayName:c.name.slice(0,500).replace(/:/g,' '),...(c.email?{PrimaryEmailAddr:{Address:c.email}}:{}),...(c.phone?{PrimaryPhone:{FreeFormNumber:c.phone}}:{}),...billAddr(c)});
 // A QuickBooks address → our parts. QuickBooks sometimes keeps the whole address in the Line fields.
 export function qbAddress(a){
@@ -191,19 +191,19 @@ async function pullCustomers(env,result){
    if(linked.qb_sync_needed)continue; // A local edit is waiting to be pushed; it wins.
    const upd=[env.DB.prepare('UPDATE customers SET name=?,email=?,phone=? WHERE id=? AND (name IS NOT ? OR email IS NOT ? OR phone IS NOT ?)').bind(name,email,phone,linked.id,name,email,phone)];
    // An address change in QuickBooks updates the billing address (same client — never a new one). A blank one never erases ours.
-   if(bill)upd.push(env.DB.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=? WHERE id=?').bind(...billCols(bill),linked.id));
+   if(bill)upd.push(env.DB.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=?,billing_from_site=0 WHERE id=?').bind(...billCols(bill),linked.id));
    upd.push(env.DB.prepare('UPDATE customers SET qb_sync_needed=0 WHERE id=?').bind(linked.id));
    await env.DB.batch(upd);
    if(ship)await addSite(env,linked.id,ship,true);
    continue;
   }
   // Same client already here? Match by name, then by email when exactly one client has it.
-  let match=await env.DB.prepare('SELECT id,billing_street FROM customers WHERE qb_id IS NULL AND lower(name)=lower(?) LIMIT 1').bind(name).first();
-  if(!match&&email){const r=(await env.DB.prepare('SELECT id,billing_street FROM customers WHERE qb_id IS NULL AND lower(email)=lower(?) LIMIT 2').bind(email).all()).results;if(r.length===1)match=r[0];}
+  let match=await env.DB.prepare('SELECT id,billing_street,billing_from_site FROM customers WHERE qb_id IS NULL AND lower(name)=lower(?) LIMIT 1').bind(name).first();
+  if(!match&&email){const r=(await env.DB.prepare('SELECT id,billing_street,billing_from_site FROM customers WHERE qb_id IS NULL AND lower(email)=lower(?) LIMIT 2').bind(email).all()).results;if(r.length===1)match=r[0];}
   if(match){
    await env.DB.prepare('UPDATE customers SET qb_id=?,qb_error=NULL,lead=0 WHERE id=?').bind(q.Id,match.id).run();
-   // Keep the billing address already in Jobfather; fill it from QuickBooks only when missing.
-   if(bill&&!match.billing_street)await env.DB.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=? WHERE id=?').bind(...billCols(bill),match.id).run();
+   // Keep a billing address someone typed in Jobfather; one that only defaulted to the site gives way to QuickBooks'.
+   if(bill&&(!match.billing_street||match.billing_from_site))await env.DB.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=?,billing_from_site=0 WHERE id=?').bind(...billCols(bill),match.id).run();
    if(ship)await addSite(env,match.id,ship,true);
   }
   else{
