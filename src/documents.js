@@ -145,6 +145,6 @@ export async function invoiceDocument(env,id){
  const body=itemsTable(rows)+totals([...(inv.tax_cents||inv.credit_cents?[['Subtotal',money(inv.total_cents-inv.tax_cents+inv.credit_cents)]]:[]),...(inv.credit_cents?[['Less progress billed','−'+money(inv.credit_cents)]]:[]),...(inv.tax_cents?[[taxLabel(inv),money(inv.tax_cents)]]:[]),['Total',money(inv.total_cents)],...(inv.paid_cents?[['Paid',money(inv.paid_cents)]]:[]),[inv.status==='void'?'Void':'Balance due',money(balance),'grand']]);
  const meta=[['Date',date(inv.created_at)],...(inv.scheduled_start?[['Service date',date(inv.scheduled_start)]]:[]),['Status',inv.status==='paid'?'Paid':inv.status==='void'?'Void':inv.due_date&&inv.due_date>String(inv.created_at).slice(0,10)?'Due '+date(inv.due_date+' 12:00:00'):'Due on receipt']];
  const venmo=balance>0&&venmoUrl(co.venmo);
- const pay=venmo?`<section class="doc-pay"><a href="${e(venmo)}" target="_blank" rel="noopener">Pay through Venmo</a><span>Please put “Invoice ${e(num(inv))}” in the Venmo note.</span></section>`:'';
+ const pay=venmo?`<section class="doc-pay"><a href="${e(venmo)}" target="_blank" rel="noopener">Pay with Venmo</a><span>Please put “Invoice ${e(num(inv))}” in the Venmo note.</span></section>`:'';
  return shell('Invoice '+num(inv)+' — '+inv.name,co,'Invoice',num(inv),meta,partyHtml('Bill to',inv,inv.address),body+pay,co.invoiceTerms);
 }

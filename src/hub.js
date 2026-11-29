@@ -398,7 +398,7 @@ ${cust?.autopay?`<p class="muted small">Automatic payments are on with ${e(cust.
 <button class="btn primary pay-btn" type="submit" id="pay-btn">Pay ${money(balance)} by card</button><p class="muted small">Secure payment by Stripe.${tips?' Tips go to the crew.':''}</p></form></section>`;
  }
  const venmo=balance>0&&venmoUrl(co.venmo);
- if(venmo)body+=`<section class="hub-card venmo-card">${payable?'<h2>Or pay through Venmo</h2>':''}<a class="venmo-link" href="${e(venmo)}" target="_blank" rel="noopener">Pay through Venmo</a><p class="muted small">Send ${money(balance)} and put “Invoice ${e(num(inv))}” in the Venmo note. We’ll mark the invoice paid when it arrives.</p></section>`;
+ if(venmo)body+=`<section class="hub-card venmo-card">${payable?'<h2>Or pay with Venmo</h2>':''}<a class="venmo-link" href="${e(venmo)}" target="_blank" rel="noopener">Pay with Venmo</a><p class="muted small">Send ${money(balance)} and put “Invoice ${e(num(inv))}” in the Venmo note. We’ll mark the invoice paid when it arrives.</p></section>`;
  else if(!payable&&balance>0)body+=`<section class="hub-card"><p class="muted">To pay, please contact us${co.phone?' at '+e(co.phone):''}.</p></section>`;
  return page(co,'Invoice #'+num(inv),body,{token});
 }
