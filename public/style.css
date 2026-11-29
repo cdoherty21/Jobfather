@@ -371,6 +371,12 @@ details summary{cursor:pointer;font-weight:600;color:var(--text-2);font-size:13p
 .subform{border:1px solid var(--border);background:var(--surface-2);border-radius:10px;padding:14px;margin-top:10px;display:flex;flex-direction:column;gap:14px}
 .subform[hidden]{display:none}
 .subform-title{font-weight:650;font-size:13px;color:var(--text-2)}
+/* Request → client: draft quote lines */
+.line-rows{display:flex;flex-direction:column;gap:12px}
+.line-row{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.line-row:last-child{border-bottom:0;padding-bottom:0}
+.line-row-nums{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end}
+.line-row-nums .money-input,.line-row-nums input{min-width:0}
 /* Google Calendar–style schedule picker */
 .schedule-input{display:flex;flex-direction:column;gap:8px}
 .sched-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
