@@ -55,6 +55,7 @@ Last updated: 2026-11-28 (Phases 1–12 done; production migrations through 0021
 | Staff UI (single-page app) | `public/app.js`, `public/comms.js`, `public/style.css` |
 
 ## Done
+- **Client import (CSV):** Clients → Import. Preview first (new / already on file by phone, email or name / errors, with warnings), then adds the new ones with their addresses, notes and original “client since” date. Nothing is texted, emailed or run through automations; clients stay out of QuickBooks unless the box is ticked. Owner and office only. Code: `src/clientimport.js`, tests: `test/client-import.test.js`.
 - **Phase 1 (security):** two-step sign-in (authenticator app + recovery codes, owner reset), sign-out clears cached app data, owner backup download.
 - **Phase 2 (Customer Hub):**
   - secure expiring and revocable client links

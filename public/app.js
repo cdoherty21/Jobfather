@@ -49,6 +49,7 @@ const ICONS = {
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+  upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -761,6 +762,7 @@ PAGES.clients = async (root, id, params) => {
   // Leads (from website/email requests, no quote or job yet) are kept apart from clients.
   const leads = params.get('leads') === '1';
   await listPage(root, params, {table: 'customers', path: 'clients', title: 'Clients', newLabel: 'New client', search: true,
+    extra: () => (!leads && canDelete() ? btn('Import', importClients, '', 'upload') : null),
     query: () => ({lead: leads ? 1 : 0}), keep: () => (leads ? {leads: 1} : {}),
     views: () => [['#/clients', 'Clients', !leads], ['#/clients?leads=1', 'Leads', leads]],
     emptyTitle: leads ? 'No leads' : 'Add your first client', emptyText: leads ? 'People who sent a request from your website appear here until you quote them or book a job.' : 'Clients hold properties, requests, quotes, jobs and invoices.',
@@ -771,6 +773,46 @@ PAGES.clients = async (root, id, params) => {
       {label: 'Client since', hideSm: true, render: r => fmtDate(r.created_at)},
     ]});
 };
+// Import clients from a CSV: pick a file → preview (who's new, who's already here, what's wrong) → add the new ones.
+function importClients() {
+  let csv = null, preview = null;
+  openDrawer('Import clients', body => {
+    const file = h('input', {type: 'file', accept: '.csv,text/csv'});
+    const qb = h('input', {type: 'checkbox'});
+    const out = h('div');
+    const show = p => {
+      const tag = r => r.status === 'new' ? h('span', {class: 'badge b-green', text: 'New'}) : r.status === 'duplicate' ? h('span', {class: 'badge b-gray', text: 'Skip'}) : h('span', {class: 'badge b-amber', text: 'Error'});
+      const tbody = h('tbody');
+      for (const r of p.rows) tbody.append(h('tr', null, h('td', {text: r.row}), h('td', null, tag(r)),
+        h('td', null, h('div', {class: 'cell-main', text: r.name || '—'}), h('div', {class: 'cell-sub', text: [r.phone, r.email].filter(Boolean).join(' · ')}), r.address ? h('div', {class: 'cell-sub', text: r.address}) : null),
+        h('td', {text: [r.reason, ...r.warnings].filter(Boolean).join('. ') || (r.otherAddresses.length ? '+' + r.otherAddresses.length + ' more address' + (r.otherAddresses.length > 1 ? 'es' : '') : '')})));
+      out.replaceChildren(
+        h('div', {class: 'note ' + (p.new ? 'ok' : 'warn'), text: p.new + ' new client' + (p.new === 1 ? '' : 's') + ' will be added. ' + (p.duplicates ? p.duplicates + ' already in Jobfather (or repeated in the file) will be skipped. ' : '') + (p.errors ? p.errors + ' row' + (p.errors === 1 ? '' : 's') + ' can’t be imported. ' : '') + (p.warnings ? p.warnings + ' row' + (p.warnings === 1 ? ' has' : 's have') + ' something to check.' : '')}),
+        h('div', {class: 'table-wrap', style: 'margin-top:12px'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Row'}), h('th', {text: ''}), h('th', {text: 'Client'}), h('th', {text: 'Notes'}))), tbody)));
+    };
+    file.onchange = () => act(async () => {
+      out.replaceChildren(h('div', {class: 'note', text: 'Checking the file…'})); preview = null;
+      const f = file.files[0]; if (!f) { out.replaceChildren(); return; }
+      if (f.size > 2000000) throw new Error('That file is too big. Split it into files under 2 MB.');
+      csv = await f.text();
+      try { preview = await api('customers/import', 'POST', {csv}); show(preview); }
+      catch (e) { out.replaceChildren(h('div', {class: 'note error', text: e.message})); }
+    });
+    body.append(
+      h('div', {class: 'note', text: 'Upload a CSV with a header row. Recognised columns: Name (or First Name and Last Name), Company, Phone, Email, Street Address, Unit, City, State, Zip, Notes, Lead Source, Other Addresses (separated by |) and Client Since. Clients already in Jobfather (same phone or email) are skipped. No one is texted or emailed.'}),
+      field('CSV file', file),
+      h('label', {class: 'field check'}, qb, h('span', {text: 'Also send these clients to QuickBooks'})),
+      h('div', {class: 'hint', text: 'Leave this off if they’re already in QuickBooks, so you don’t get duplicates there.'}),
+      out);
+    return async () => {
+      if (!preview) throw new Error('Choose a CSV file first');
+      if (!preview.new) throw new Error('There are no new clients in this file');
+      const r = await api('customers/import', 'POST', {csv, commit: true, quickbooks: qb.checked});
+      toast(r.added + ' client' + (r.added === 1 ? '' : 's') + ' imported');
+      route();
+    };
+  }, 'Import clients');
+}
 async function clientDetail(root, id) {
   const c = await api('customers/' + enc(id));
   const [props_, reqs, quotes, jobs, invoices] = await Promise.all(['properties', 'requests', 'quotes', 'jobs', 'invoices'].map(t => api(t + '?' + qs({customer_id: id, limit: 100}))));

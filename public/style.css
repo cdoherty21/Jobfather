@@ -201,7 +201,7 @@ dl.props dd a:hover{text-decoration:underline}
 .drawer-head{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border)}
 .drawer-head h2{margin:0;font-size:18px}
 .drawer form{display:flex;flex-direction:column;flex:1;min-height:0}
-.drawer-body{padding:20px 22px;overflow-y:auto;flex:1;display:grid;gap:16px;align-content:start}
+.drawer-body{padding:20px 22px;overflow-y:auto;flex:1;display:grid;gap:16px;align-content:start;grid-template-columns:minmax(0,1fr)}
 .drawer-foot{display:flex;justify-content:flex-end;gap:10px;padding:14px 22px;border-top:1px solid var(--border);background:var(--surface-2)}
 @keyframes slide{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
 @keyframes fade{from{opacity:0}}
