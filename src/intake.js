@@ -105,7 +105,8 @@ export async function createWebsiteRequest(env,body,opts={}){
  let created=false;
  if(!cust){
   const id=crypto.randomUUID();
-  await db.prepare('INSERT INTO customers(id,name,email,phone) VALUES (?,?,?,?)').bind(id,p.name||p.email||p.phone,p.email,p.phone).run();
+  // A new person from the website is a lead until a quote or job is made for them (kept off the client list and out of QuickBooks).
+  await db.prepare('INSERT INTO customers(id,name,email,phone,lead) VALUES (?,?,?,?,1)').bind(id,p.name||p.email||p.phone,p.email,p.phone).run();
   cust={id};created=true;
  }else{
   // The same submission can arrive twice (website snippet and notification email): same client, same words, recently.

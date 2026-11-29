@@ -16,7 +16,7 @@ export async function createRequestFromIntake(env,{phone,name,address,items,pref
  const p=normalizePhone(phone);
  if(!p)throw Object.assign(new Error('A valid phone number is required'),{status:400});
  let customer=await env.DB.prepare('SELECT id FROM customers WHERE phone_e164=? ORDER BY created_at DESC LIMIT 1').bind(p).first();
- if(!customer){customer={id:newId()};await env.DB.prepare('INSERT INTO customers(id,name,phone) VALUES (?,?,?)').bind(customer.id,String(name||'Phone caller').slice(0,200),p).run();}
+ if(!customer){customer={id:newId()};await env.DB.prepare('INSERT INTO customers(id,name,phone,lead) VALUES (?,?,?,1)').bind(customer.id,String(name||'Phone caller').slice(0,200),p).run();}
  if(address){
   const has=await env.DB.prepare('SELECT 1 FROM properties WHERE customer_id=? AND lower(address)=lower(?)').bind(customer.id,String(address)).first();
   if(!has)await env.DB.prepare('INSERT INTO properties(id,customer_id,address) VALUES (?,?,?)').bind(newId(),customer.id,String(address).slice(0,300)).run();

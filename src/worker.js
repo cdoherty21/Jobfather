@@ -1,8 +1,9 @@
 import {estimate} from './costing.js';
 import {workflow} from './workflows.js';
+import {cleanParts,formatAddress,parseAddress,addressKey,PARTS} from './address.js';
 const specs={
- customers:{fields:['name','email','phone','tax_exempt','tax_exempt_id'],required:['name']},
- properties:{fields:['customer_id','address'],required:['customer_id','address']},
+ customers:{fields:['name','email','phone','tax_exempt','tax_exempt_id','billing_street','billing_unit','billing_city','billing_state','billing_zip','lead'],required:['name']},
+ properties:{fields:['customer_id','address','street','unit','city','state','zip'],required:['customer_id']},
  requests:{fields:['customer_id','description','status'],required:['customer_id','description'],status:['new','reviewing','quoted','closed']},
  quotes:{fields:['customer_id','property_id','request_id','status','total_cents','estimated_cost_cents','deposit_cents','deposit_pct_bps','message'],required:['customer_id','total_cents'],status:['draft','sent','approved','declined','expired']},
  jobs:{fields:['customer_id','quote_id','property_id','title','price_cents','scheduled_start','scheduled_end','all_day','status','instructions'],required:['customer_id'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
@@ -15,7 +16,7 @@ const specs={
 const readOnly={payments:{filters:['invoice_id'],order:'created_at,id'}};
 // Client search matches name, email or phone (with or without punctuation).
 specs.customers.search="(name||' '||coalesce(email,'')||' '||coalesce(phone,'')||' '||replace(replace(replace(replace(replace(coalesce(phone,''),'(',''),')',''),'-',''),' ',''),'.',''))";specs.customers.order='name COLLATE NOCASE,id';
-specs.properties.filters=['customer_id'];specs.requests.filters=['customer_id','status'];specs.quotes.filters=['customer_id','status'];specs.jobs.filters=['customer_id','quote_id','status'];specs.invoices.filters=['job_id','customer_id','status'];
+specs.properties.filters=['customer_id'];specs.customers.filters=['lead'];specs.requests.filters=['customer_id','status'];specs.quotes.filters=['customer_id','status'];specs.jobs.filters=['customer_id','quote_id','status'];specs.invoices.filters=['job_id','customer_id','status'];
 for(const t of ['requests','quotes','jobs','invoices'])specs[t].order='created_at DESC,id';
 specs.jobs.order='coalesce(scheduled_start,\'9999\') ,id';specs.jobs.ranges=['scheduled_start'];
 // Read views add display names; wrapped as a subquery so generic WHERE/ORDER clauses still apply.
@@ -30,7 +31,26 @@ const selects={
 readOnly.payments.order='created_at DESC,id';
 // Re-checked inside the UPDATE so a concurrent payment or quote status change cannot slip through.
 const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND q.status='draft')",invoice_line_items:" AND EXISTS (SELECT 1 FROM invoices i WHERE i.id=invoice_line_items.invoice_id AND i.status='draft')"};
-const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position','all_day','taxable','tax_exempt','deposit_pct_bps'].includes(k);
+const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position','all_day','taxable','tax_exempt','deposit_pct_bps','lead'].includes(k);
+// Addresses: a client's billing address and a property's site address are cleaned up together (state codes, ZIP
+// check) and a property's one-line address — used by maps, directions and calendars — is built from its parts.
+// An older-style one-line property address is split into parts so it can be edited field by field.
+const BILL=PARTS.map(k=>'billing_'+k);
+function addressFields(table,body,old={}){
+ if(table==='customers'&&BILL.some(k=>k in body)){
+  const p=cleanParts(Object.fromEntries(PARTS.map((k,i)=>[k,BILL[i] in body?body[BILL[i]]:old[BILL[i]]])));
+  PARTS.forEach((k,i)=>{body[BILL[i]]=p?p[k]:null;});
+ }
+ if(table==='properties'){
+  if(PARTS.some(k=>k in body)){
+   const p=cleanParts(Object.fromEntries(PARTS.map(k=>[k,k in body?body[k]:old[k]])));
+   if(!p)throw Object.assign(new Error('Enter the street address'),{status:400});
+   Object.assign(body,p);body.address=formatAddress(p);
+  }else if('address' in body&&body.address){Object.assign(body,parseAddress(body.address));}
+  if(!body.address&&!old.address)throw Object.assign(new Error('Enter the address'),{status:400});
+ }
+ return body;
+}
 export const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
 const json=(body,status=200)=>Response.json(body,{status,headers});
 export function validate(table,body,partial=false){
@@ -40,7 +60,7 @@ export function validate(table,body,partial=false){
  if(value===null||value===''){if(spec.required.includes(key)||notNull(key))throw new Error(key+' required');out[key]=null;continue;}
  if(key.endsWith('_cents')){if(!Number.isSafeInteger(value)||value<0)throw new Error('Invalid amount');}
  else if(key==='quantity'){if(!Number.isFinite(value)||value<=0||value>1000000)throw new Error('Invalid quantity');}
- else if(key==='optional'||key==='selected'||key==='all_day'||key==='taxable'||key==='tax_exempt'){if(typeof value!=='boolean'&&value!==0&&value!==1)throw new Error('Invalid '+key);out[key]=Number(value);continue;}
+ else if(key==='optional'||key==='selected'||key==='all_day'||key==='taxable'||key==='tax_exempt'||key==='lead'){if(typeof value!=='boolean'&&value!==0&&value!==1)throw new Error('Invalid '+key);out[key]=Number(value);continue;}
  else if(key==='deposit_pct_bps'){if(!Number.isInteger(value)||value<0||value>10000)throw new Error('Deposit percentage must be 0–100%');}
  else if(key==='position'){if(!Number.isSafeInteger(value)||value<0)throw new Error('Invalid position');}
  else if(key==='weight_lb'){if(!Number.isFinite(value)||value<0)throw new Error('Invalid weight');}
@@ -83,10 +103,12 @@ export async function dataApi(request,env,url){
  if(!(spec.filters||[]).includes(k))return json({error:'Unsupported filter'},400);where.push(k+'=?');args.push(v);}
  const rows=await env.DB.prepare(base+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY '+(spec.order||'id')+' LIMIT ? OFFSET ?').bind(...args,Math.trunc(limit),offset).all();return json(rows.results);}
  if(request.method==='GET'&&id){const row=await env.DB.prepare(base+' WHERE id=?').bind(id).first();return row?json(row):json({error:'Not found'},404);}
- if(request.method==='POST'&&!id){const body=validate(table,await request.json());await checkLinks(env.DB,table,body);
+ if(request.method==='POST'&&!id){const body=addressFields(table,validate(table,await request.json()));await checkLinks(env.DB,table,body);
+  // The same site address twice for one client: return the existing property instead of a duplicate.
+  if(table==='properties'){const key=addressKey(body.address);const dup=(await env.DB.prepare('SELECT id,address FROM properties WHERE customer_id=?').bind(body.customer_id).all()).results.find(p=>addressKey(p.address)===key);if(dup)return json({id:dup.id,existing:true},200);}
   // A job is named after its client unless a title is given.
   if(table==='jobs'&&!body.title)body.title=(await env.DB.prepare('SELECT name FROM customers WHERE id=?').bind(body.customer_id).first())?.name||'Job';const keys=Object.keys(body),newId=crypto.randomUUID();await env.DB.prepare('INSERT INTO '+table+' (id,'+keys.join(',')+') VALUES (?,'+keys.map(()=>'?').join(',')+')').bind(newId,...Object.values(body)).run();return json({id:newId},201);}
- if(request.method==='PATCH'&&id){const body=validate(table,await request.json(),true);const old=await env.DB.prepare('SELECT * FROM '+table+' WHERE id=?').bind(id).first();if(!old)return json({error:'Not found'},404);for(const key of ['customer_id','job_id','property_id','quote_id'])if(key in body&&body[key]!==old[key])return json({error:'Linked record cannot be reassigned'},400);if(table==='invoices'&&['partial','paid'].includes(old.status))return json({error:'Invoices with recorded payments cannot be edited'},409);await checkLinks(env.DB,table,{...old,...body});const keys=Object.keys(body);const r=await env.DB.prepare('UPDATE '+table+' SET '+keys.map(k=>k+'=?').join(',')+' WHERE id=?'+(updateGuards[table]||'')).bind(...Object.values(body),id).run();if(!r.meta.changes)return json({error:'Record changed; reload and try again'},409);return json({id});}
+ if(request.method==='PATCH'&&id){const body=validate(table,await request.json(),true);const old=await env.DB.prepare('SELECT * FROM '+table+' WHERE id=?').bind(id).first();if(!old)return json({error:'Not found'},404);addressFields(table,body,old);for(const key of ['customer_id','job_id','property_id','quote_id'])if(key in body&&body[key]!==old[key])return json({error:'Linked record cannot be reassigned'},400);if(table==='invoices'&&['partial','paid'].includes(old.status))return json({error:'Invoices with recorded payments cannot be edited'},409);await checkLinks(env.DB,table,{...old,...body});const keys=Object.keys(body);const r=await env.DB.prepare('UPDATE '+table+' SET '+keys.map(k=>k+'=?').join(',')+' WHERE id=?'+(updateGuards[table]||'')).bind(...Object.values(body),id).run();if(!r.meta.changes)return json({error:'Record changed; reload and try again'},409);return json({id});}
  return json({error:'Method not allowed'},405);
- }catch(e){return json({error:'Invalid record or operation'},400);}
+ }catch(e){return json({error:e.status===400?e.message:'Invalid record or operation'},400);}
 }

@@ -2,6 +2,7 @@
 import {getSecret,setSecret,getPlain,setPlain,removeSetting} from './settings.js';
 import {randomToken,safeEqual} from './security.js';
 import {audit} from './auth.js';
+import {billingOf,formatAddress,parseAddress,cleanParts,addressKey} from './address.js';
 
 const AUTH_URL='https://appcenter.intuit.com/connect/oauth2';
 const TOKEN_URL='https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer';
@@ -20,7 +21,7 @@ export async function qbStatus(env,origin){
    env.DB.prepare("SELECT 'Invoice' kind,id label,number,qb_error error FROM invoices WHERE qb_error IS NOT NULL LIMIT 10"),
    env.DB.prepare("SELECT 'Payment' kind,id label,qb_error error FROM payments WHERE qb_error IS NOT NULL LIMIT 10"),
    env.DB.prepare("SELECT 'Expense' kind,category label,qb_error error FROM expenses WHERE qb_error IS NOT NULL LIMIT 10"),
-   env.DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1) customers,(SELECT count(*) FROM invoices WHERE (qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1) invoices,(SELECT count(*) FROM payments WHERE qb_id IS NULL) payments,(SELECT count(*) FROM expenses WHERE qb_sync_needed=1) expenses"),
+   env.DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1 AND lead=0) customers,(SELECT count(*) FROM invoices WHERE (qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1) invoices,(SELECT count(*) FROM payments WHERE qb_id IS NULL) payments,(SELECT count(*) FROM expenses WHERE qb_sync_needed=1) expenses"),
   ]);
   errors=r.slice(0,4).flatMap(x=>x.results);pending=r[4].results[0];
  }
@@ -129,7 +130,28 @@ export async function saveQbOptions(env,user,body){
 const dollars=c=>Math.round(c)/100;
 const shortId=id=>String(id).replace(/^([a-z-]+:)+/,'').slice(0,21).toUpperCase();
 const day=s=>String(s||'').slice(0,10);
-const custBody=c=>({DisplayName:c.name.slice(0,500).replace(/:/g,' '),...(c.email?{PrimaryEmailAddr:{Address:c.email}}:{}),...(c.phone?{PrimaryPhone:{FreeFormNumber:c.phone}}:{})});
+// Only the client's billing address is sent (never a job site). With no billing address, QuickBooks' is left alone.
+const billAddr=c=>{const b=billingOf(c);return b?{BillAddr:{Line1:b.street,...(b.unit?{Line2:b.unit}:{}),...(b.city?{City:b.city}:{}),...(b.state?{CountrySubDivisionCode:b.state}:{}),...(b.zip?{PostalCode:b.zip}:{})}}:{};};
+const custBody=c=>({DisplayName:c.name.slice(0,500).replace(/:/g,' '),...(c.email?{PrimaryEmailAddr:{Address:c.email}}:{}),...(c.phone?{PrimaryPhone:{FreeFormNumber:c.phone}}:{}),...billAddr(c)});
+// A QuickBooks address → our parts. QuickBooks sometimes keeps the whole address in the Line fields.
+export function qbAddress(a){
+ if(!a)return null;
+ const lines=[a.Line1,a.Line2,a.Line3,a.Line4,a.Line5].map(x=>String(x||'').trim()).filter(Boolean);
+ let p;
+ try{p=a.City||a.PostalCode?cleanParts({street:lines[0],unit:lines.slice(1).join(', ')||null,city:a.City,state:a.CountrySubDivisionCode,zip:a.PostalCode}):lines.length?cleanParts(parseAddress(lines.join(', '))):null;}catch{p=null;}
+ return p;
+}
+const isPoBox=p=>/\bp\.?\s*o\.?\s*box\b/i.test(p?.street||'');
+// Adds a site property unless the client already has that address (never duplicates).
+async function addSite(env,cid,p,fromShip){
+ if(!p||isPoBox(p))return false;
+ const key=addressKey(p);
+ const have=(await env.DB.prepare('SELECT address FROM properties WHERE customer_id=?').bind(cid).all()).results;
+ if(have.some(x=>addressKey(x.address)===key))return false;
+ await env.DB.prepare('INSERT INTO properties(id,customer_id,address,street,unit,city,state,zip,qb_ship) VALUES (?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),cid,formatAddress(p),p.street,p.unit,p.city,p.state,p.zip,fromShip?1:0).run();
+ return true;
+}
+const billCols=p=>p?[p.street,p.unit,p.city,p.state,p.zip]:[null,null,null,null,null];
 async function syncToken(env,entity,id){return (await qbApi(env,'GET',entity+'/'+id))[entity[0].toUpperCase()+entity.slice(1)].SyncToken;}
 
 // Creates or updates one client in QuickBooks. Existing QuickBooks clients with the same name are linked, not duplicated.
@@ -162,15 +184,35 @@ async function pullCustomers(env,result){
  for(const q of list){
   if(q.Active===false||!q.DisplayName)continue;
   const name=q.DisplayName.slice(0,4000),email=q.PrimaryEmailAddr?.Address||null,phone=q.PrimaryPhone?.FreeFormNumber||null;
+  // Billing address → the client's billing address; shipping address (if any) → a site property.
+  const bill=qbAddress(q.BillAddr),ship=qbAddress(q.ShipAddr);
   const linked=await env.DB.prepare('SELECT id,qb_sync_needed FROM customers WHERE qb_id=?').bind(q.Id).first();
   if(linked){
    if(linked.qb_sync_needed)continue; // A local edit is waiting to be pushed; it wins.
-   await env.DB.batch([env.DB.prepare('UPDATE customers SET name=?,email=?,phone=? WHERE id=? AND (name IS NOT ? OR email IS NOT ? OR phone IS NOT ?)').bind(name,email,phone,linked.id,name,email,phone),env.DB.prepare('UPDATE customers SET qb_sync_needed=0 WHERE id=?').bind(linked.id)]);
+   const upd=[env.DB.prepare('UPDATE customers SET name=?,email=?,phone=? WHERE id=? AND (name IS NOT ? OR email IS NOT ? OR phone IS NOT ?)').bind(name,email,phone,linked.id,name,email,phone)];
+   // An address change in QuickBooks updates the billing address (same client — never a new one). A blank one never erases ours.
+   if(bill)upd.push(env.DB.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=? WHERE id=?').bind(...billCols(bill),linked.id));
+   upd.push(env.DB.prepare('UPDATE customers SET qb_sync_needed=0 WHERE id=?').bind(linked.id));
+   await env.DB.batch(upd);
+   if(ship)await addSite(env,linked.id,ship,true);
    continue;
   }
-  const match=await env.DB.prepare('SELECT id FROM customers WHERE qb_id IS NULL AND lower(name)=lower(?) LIMIT 1').bind(name).first();
-  if(match)await env.DB.prepare('UPDATE customers SET qb_id=?,qb_error=NULL WHERE id=?').bind(q.Id,match.id).run();
-  else{await env.DB.prepare('INSERT INTO customers(id,name,email,phone,qb_id,qb_sync_needed) VALUES (?,?,?,?,?,0)').bind(crypto.randomUUID(),name,email,phone,q.Id).run();result.imported++;}
+  // Same client already here? Match by name, then by email when exactly one client has it.
+  let match=await env.DB.prepare('SELECT id,billing_street FROM customers WHERE qb_id IS NULL AND lower(name)=lower(?) LIMIT 1').bind(name).first();
+  if(!match&&email){const r=(await env.DB.prepare('SELECT id,billing_street FROM customers WHERE qb_id IS NULL AND lower(email)=lower(?) LIMIT 2').bind(email).all()).results;if(r.length===1)match=r[0];}
+  if(match){
+   await env.DB.prepare('UPDATE customers SET qb_id=?,qb_error=NULL,lead=0 WHERE id=?').bind(q.Id,match.id).run();
+   // Keep the billing address already in Jobfather; fill it from QuickBooks only when missing.
+   if(bill&&!match.billing_street)await env.DB.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=? WHERE id=?').bind(...billCols(bill),match.id).run();
+   if(ship)await addSite(env,match.id,ship,true);
+  }
+  else{
+   const id=crypto.randomUUID();
+   await env.DB.prepare('INSERT INTO customers(id,name,email,phone,qb_id,qb_sync_needed,billing_street,billing_unit,billing_city,billing_state,billing_zip) VALUES (?,?,?,?,?,0,?,?,?,?,?)').bind(id,name,email,phone,q.Id,...billCols(bill)).run();
+   // Site: the shipping address, or else the billing address (most clients are billed where the work is), never a PO box.
+   if(ship)await addSite(env,id,ship,true);else if(bill)await addSite(env,id,bill,false);
+   result.imported++;
+  }
  }
  // Resume from the newest timestamp seen (inclusive; re-reading a record is harmless). Offset paging is only
  // used when a whole page shares one timestamp, e.g. after a bulk import in QuickBooks.
@@ -220,7 +262,8 @@ export async function qbSync(env){
  try{
   if(opts.importCustomers!==false)result.more=await pullCustomers(env,result)||result.more;
 
-  for(const c of (await DB.prepare('SELECT * FROM customers WHERE qb_sync_needed=1 AND qb_error IS NULL ORDER BY created_at LIMIT 15').all()).results)
+  // Leads (website/email requests with no quote or job yet) aren't sent to QuickBooks.
+  for(const c of (await DB.prepare('SELECT * FROM customers WHERE qb_sync_needed=1 AND qb_error IS NULL AND lead=0 ORDER BY created_at LIMIT 15').all()).results)
    await step(env,result,'customers','customers',c,()=>pushCustomer(env,c));
 
   const invSel="SELECT i.*,j.title job_title,j.customer_id cid,c.email FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id ";
@@ -261,7 +304,7 @@ export async function qbSync(env){
   }
  }catch(e){if(!(e instanceof OutOfBudget))throw e;result.more=true;}
  if(!result.more){
-  const left=(await DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1 AND qb_error IS NULL)+(SELECT count(*) FROM invoices WHERE qb_error IS NULL AND ((qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1))+(SELECT count(*) FROM expenses WHERE qb_sync_needed=1 AND qb_error IS NULL AND ?) n").bind(opts.expenseAccountId&&opts.payFromAccountId?1:0).first()).n;
+  const left=(await DB.prepare("SELECT (SELECT count(*) FROM customers WHERE qb_sync_needed=1 AND qb_error IS NULL AND lead=0)+(SELECT count(*) FROM invoices WHERE qb_error IS NULL AND ((qb_id IS NULL AND status IN ('sent','partial','paid')) OR qb_sync_needed=1))+(SELECT count(*) FROM expenses WHERE qb_sync_needed=1 AND qb_error IS NULL AND ?) n").bind(opts.expenseAccountId&&opts.payFromAccountId?1:0).first()).n;
   result.more=left>0;
  }
  await setPlain(env,LAST,{at:new Date().toISOString(),...result});

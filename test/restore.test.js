@@ -11,7 +11,8 @@ test('backup → restore into a new database reproduces the business data exactl
  const c=makeClient();await c.signIn();
  // A realistic slice of data.
  const ann=(await c.call('customers','POST',{name:'Ann O’Brien',email:'ann@example.com',phone:'585-555-0111'})).body.id;
- const bob=(await c.call('customers','POST',{name:'Bob "Tex" Ray',email:'bob@example.com'})).body.id;
+ const bob=(await c.call('customers','POST',{name:'Bob "Tex" Ray',email:'bob@example.com',billing_street:'PO Box 7',billing_city:'Penfield',billing_state:'NY',billing_zip:'14526'})).body.id;
+ await c.call('properties','POST',{customer_id:bob,street:'88 Lake Rd',unit:'Unit B',city:'Webster',state:'NY',zip:'14580'});
  await c.call('customers/'+bob+'/preferences','POST',{referred_by:ann});
  await c.call('properties','POST',{customer_id:ann,address:"12 O'Leary Rd; Penfield"});
  await c.call('requests','POST',{customer_id:ann,description:'Line 1\nLine 2 — with “quotes” and emoji 🚚'});
@@ -42,7 +43,8 @@ test('backup → restore into a new database reproduces the business data exactl
  const count=async(cl,t)=>(await cl.env.DB.prepare(`SELECT count(*) n FROM "${t}"`).first()).n;
  for(const t of tables)assert.equal(await count(r,t),data.tables[t].length,'row count for '+t);
  const same=async sql=>assert.deepEqual((await r.env.DB.prepare(sql).all()).results,(await c.env.DB.prepare(sql).all()).results,sql);
- await same('SELECT id,name,email,phone,referred_by FROM customers ORDER BY id');
+ await same('SELECT id,name,email,phone,referred_by,billing_street,billing_unit,billing_city,billing_state,billing_zip,lead FROM customers ORDER BY id');
+ await same('SELECT id,customer_id,address,street,unit,city,state,zip FROM properties ORDER BY id');
  await same('SELECT id,number,total_cents,status FROM quotes ORDER BY id');
  await same('SELECT invoice_id,description,quantity,unit_price_cents FROM invoice_line_items ORDER BY invoice_id,position');
  await same('SELECT id,number,total_cents,status FROM invoices ORDER BY id');

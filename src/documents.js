@@ -1,6 +1,7 @@
 // Customer-facing documents (quotes and invoices) branded as Garbage Gladiators, plus company details and
 // address suggestions. Documents are printed or saved as PDF by staff and sent to customers, so customers
 // never see the app's address.
+import {stateCode,billingOf,formatAddress,sameAddress} from './address.js';
 import {num} from './numbers.js';
 import {getPlain,setPlain} from './settings.js';
 import {escapeHtml as e} from './security.js';
@@ -73,7 +74,7 @@ export async function addressSearch(request,env,url){
   if(!street)continue;
   const city=p.city||p.town||p.village||p.locality||p.district||'';
   const label=[street,city,[p.state,p.postcode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  if(seen.has(label))continue;seen.add(label);out.push({label});
+  if(seen.has(label))continue;seen.add(label);out.push({label,street,city,state:stateCode(p.state),zip:p.postcode||''});
   if(out.length===5)break;
  }
  return out;
@@ -96,8 +97,13 @@ ${body}
 ${terms?`<section class="doc-terms"><h2>Terms</h2><p>${e(terms)}</p></section>`:''}
 </article><script type="module" src="/print.js"></script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
 }
-function partyHtml(label,c,address){
- return `<h2>${e(label)}</h2><p><strong>${e(c.name)}</strong>${address?`<br>${e(address)}`:''}${c.phone?`<br>${e(c.phone)}`:''}${c.email?`<br>${e(c.email)}`:''}</p>`;
+// The client block: billing address under the name; the service (site) address is shown separately only when it
+// differs. Clients without a billing address yet show the site address as before.
+function partyHtml(label,c,site){
+ const bill=formatAddress(billingOf(c)),addr=bill||site||'';
+ const showSite=bill&&site&&!sameAddress(bill,site);
+ return `<div class="doc-party-col"><h2>${e(label)}</h2><p><strong>${e(c.name)}</strong>${addr?`<br>${e(addr)}`:''}${c.phone?`<br>${e(c.phone)}`:''}${c.email?`<br>${e(c.email)}`:''}</p></div>`+
+  (showSite?`<div class="doc-party-col"><h2>Service location</h2><p>${e(site)}</p></div>`:'');
 }
 function itemsTable(rows){
  return `<table class="doc-items"><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Amount</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${e(r.description)}</td><td class="num">${qty(r.quantity)}</td><td class="num">${money(r.unit_price_cents)}</td><td class="num">${money(lineTotal(r))}</td></tr>`).join('')}</tbody></table>`;
@@ -105,7 +111,7 @@ function itemsTable(rows){
 const totals=rows=>`<dl class="doc-totals">${rows.map(([k,v,cls])=>`<div class="${cls||''}"><dt>${e(k)}</dt><dd>${e(v)}</dd></div>`).join('')}</dl>`;
 
 export async function quoteDocument(env,id){
- const q=await env.DB.prepare('SELECT q.*,c.name,c.email,c.phone,p.address FROM quotes q JOIN customers c ON c.id=q.customer_id LEFT JOIN properties p ON p.id=q.property_id WHERE q.id=?').bind(id).first();
+ const q=await env.DB.prepare('SELECT q.*,c.name,c.email,c.phone,c.billing_street,c.billing_unit,c.billing_city,c.billing_state,c.billing_zip,p.address FROM quotes q JOIN customers c ON c.id=q.customer_id LEFT JOIN properties p ON p.id=q.property_id WHERE q.id=?').bind(id).first();
  if(!q)throw httpError(404,'Quote not found');
  const co=await getCompany(env);
  const items=(await env.DB.prepare('SELECT * FROM quote_line_items WHERE quote_id=? ORDER BY position,created_at,id').bind(id).all()).results;
@@ -120,7 +126,7 @@ export async function quoteDocument(env,id){
 }
 
 export async function invoiceDocument(env,id){
- const inv=await env.DB.prepare("SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title job_title,j.quote_id,j.scheduled_start,c.name,c.email,c.phone,p.address FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE i.id=?").bind(id).first();
+ const inv=await env.DB.prepare("SELECT i.*,(SELECT coalesce(sum(amount_cents),0) FROM payments p WHERE p.invoice_id=i.id) paid_cents,j.title job_title,j.quote_id,j.scheduled_start,c.name,c.email,c.phone,c.billing_street,c.billing_unit,c.billing_city,c.billing_state,c.billing_zip,p.address FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE i.id=?").bind(id).first();
  if(!inv)throw httpError(404,'Invoice not found');
  const co=await getCompany(env);
  // The invoice's own line items; older invoices fall back to the quote's items when they match the total.

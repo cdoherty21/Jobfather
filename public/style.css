@@ -920,3 +920,16 @@ input[type=color]{width:64px;height:40px;padding:3px}
   .check-inline input[type=checkbox],.field.check input[type=checkbox]{width:22px;height:22px}
 }
 @media print{.bottom-nav,.net-banner{display:none!important}}
+
+/* ---------- Addresses (billing / site) ---------- */
+.addr{display:grid;gap:12px}
+.addr .field{margin:0}
+.addr-title{font-weight:650;font-size:13.5px;color:var(--text)}
+.addr-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:12px}
+.addr-pair{display:grid;gap:14px}
+.addr-toggle{font-size:14px}
+.addr-site{padding-top:14px;border-top:1px dashed var(--border)}
+.subform .addr-pair{margin-top:4px}
+@media (max-width:560px){.addr-row{grid-template-columns:1fr 1fr}.addr-row .field:first-child{grid-column:1/-1}}
+.doc-party{display:flex;flex-wrap:wrap;gap:12px 48px}
+.doc-party-col{min-width:200px}
