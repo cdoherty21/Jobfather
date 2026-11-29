@@ -106,16 +106,19 @@ export async function deleteProperty(env,user,id){
  return {ok:true,customerId:p.customer_id};
 }
 
-// A draft invoice that was never sent: the job can be invoiced again. A deposit that was applied to it goes back
-// to the quote, ready for the next invoice.
+// An invoice made by mistake — draft, sent or void — as long as no payment was recorded on it and it isn't in
+// QuickBooks. The job can then be invoiced again; a deposit that was applied to it goes back to the quote; a Stripe
+// payment link for it is switched off so nobody can pay a deleted invoice.
 export async function deleteInvoice(env,user,id){
  requireOffice(user);const D=env.DB;
- const i=await D.prepare('SELECT id,number,job_id,status,qb_id FROM invoices WHERE id=?').bind(id).first();
+ const i=await D.prepare('SELECT id,number,job_id,status,kind,qb_id,stripe_link_id FROM invoices WHERE id=?').bind(id).first();
  if(!i)throw httpError(404,'Invoice not found');
- if(i.status!=='draft')throw httpError(409,'Only draft invoices can be deleted. Void a sent invoice instead.');
- if(i.qb_id)throw httpError(409,'This invoice is already in QuickBooks. Void it instead.');
  const paid=await D.prepare("SELECT count(*) n FROM payments WHERE invoice_id=? AND id NOT LIKE 'deposit:%'").bind(id).first();
- if(paid.n)throw httpError(409,'A payment is recorded on this invoice. Void it instead.');
+ if(paid.n||['partial','paid'].includes(i.status))throw httpError(409,'A payment is recorded on this invoice, so it’s kept for your records. Refund the payment first if it was a mistake, or void the invoice.');
+ if(i.qb_id)throw httpError(409,'This invoice is already in QuickBooks. Void it here instead, so QuickBooks stays in step.');
+ if(i.kind==='progress'&&await D.prepare("SELECT 1 FROM invoices WHERE job_id=? AND kind<>'progress' AND status<>'void'").bind(i.job_id).first())
+  throw httpError(409,'The job’s final invoice already subtracts this progress payment. Delete the final invoice first.');
+ if(i.stripe_link_id){const {retirePayLink}=await import('./stripe.js');await retirePayLink(env,id).catch(()=>{});}
  await D.batch([
   D.prepare("DELETE FROM payments WHERE invoice_id=? AND id LIKE 'deposit:%'").bind(id),
   D.prepare('UPDATE quote_deposits SET applied_invoice_id=NULL WHERE applied_invoice_id=?').bind(id),
@@ -125,7 +128,7 @@ export async function deleteInvoice(env,user,id){
   ...skipRuns(D,[id]),
   D.prepare('DELETE FROM invoices WHERE id=?').bind(id),
  ]);
- await audit(D,user.id,'invoice.deleted','#'+(i.number??id));
+ await audit(D,user.id,'invoice.deleted','#'+(i.number??id)+' ('+i.status+')');
  return {ok:true,jobId:i.job_id};
 }
 
