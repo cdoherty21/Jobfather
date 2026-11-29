@@ -40,14 +40,25 @@ test('jobs with an invoice or logged crew time are kept',async()=>{
  assert.equal(r2.status,409);assert.match(r2.body.error,/time/);
 });
 
-test('sent invoices are voided, not deleted',async()=>{
- const {c,cust}=await setup();
- const job=(await c.call('jobs','POST',{customer_id:cust,title:'Cleanout',price_cents:1000})).body.id;
- await c.call('jobs/'+job,'PATCH',{status:'completed'});
- const inv=(await c.call('workflows/job-to-invoice','POST',{id:job})).body.id;
- await c.call('invoices/'+encodeURIComponent(inv),'PATCH',{status:'sent'});
- const r=await del(c,'invoices',inv);
- assert.equal(r.status,409);assert.match(r.body.error,/Void/);
+test('sent and void invoices can be deleted; paid or QuickBooks ones are kept',async()=>{
+ const {c,D,cust}=await setup();
+ const invoiced=async title=>{const job=(await c.call('jobs','POST',{customer_id:cust,title,price_cents:1000})).body.id;await c.call('jobs/'+job,'PATCH',{status:'completed'});return {job,inv:(await c.call('workflows/job-to-invoice','POST',{id:job})).body.id};};
+ const a=await invoiced('Sent one');
+ await c.call('invoices/'+encodeURIComponent(a.inv),'PATCH',{status:'sent'});
+ assert.equal((await del(c,'invoices',a.inv)).status,200);
+ assert.equal((await c.call('workflows/job-to-invoice','POST',{id:a.job})).status,201);// job can be invoiced again
+ const b=await invoiced('Voided one');
+ await c.call('invoices/'+encodeURIComponent(b.inv),'PATCH',{status:'void'});
+ assert.equal((await del(c,'invoices',b.inv)).status,200);
+ const p=await invoiced('Paid one');
+ await c.call('invoices/'+encodeURIComponent(p.inv),'PATCH',{status:'sent'});
+ assert.equal((await c.call('workflows/record-payment','POST',{id:p.inv,amount_cents:500,provider:'cash',key:'pay-12345678'})).status,201);
+ const r=await del(c,'invoices',p.inv);
+ assert.equal(r.status,409);assert.match(r.body.error,/payment/);
+ const q=await invoiced('In QuickBooks');
+ await D.prepare("UPDATE invoices SET qb_id='77' WHERE id=?").bind(q.inv).run();
+ const r2=await del(c,'invoices',q.inv);
+ assert.equal(r2.status,409);assert.match(r2.body.error,/QuickBooks/);
 });
 
 test('a request is deleted with its photos; a quote made from it is kept',async()=>{
