@@ -148,6 +148,8 @@ function openDrawer(title, build, submitLabel = 'Save') {
   const onKey = e => { if (e.key === 'Escape') closeDrawer(); };
   document.addEventListener('keydown', onKey); closeDrawer.off = () => document.removeEventListener('keydown', onKey);
   Promise.resolve(build(body)).then(onSubmit => {
+    // Information-only drawers (no save step) show just a Close button.
+    if (!onSubmit) { submit.hidden = true; form.querySelector('.drawer-foot .btn:not(.primary)').textContent = 'Close'; form.addEventListener('submit', e => e.preventDefault()); return; }
     form.addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true; submit.disabled = true;
       try { await onSubmit(); closeDrawer(); } catch (x) { err.textContent = x.message; err.hidden = false; } finally { submit.disabled = false; }
@@ -1376,8 +1378,9 @@ SETTINGS.company = async root => {
 SETTINGS.account = async root => {
   const username = h('input', {value: ME.username, required: true, autocomplete: 'username', maxLength: 64});
   const name = h('input', {value: ME.name || '', maxLength: 100, autocomplete: 'name'});
-  const profile = simpleForm([h('div', {class: 'row2'}, field('Username', username, 'Used to sign in. Letters, numbers, . _ @ -'), field('Display name (optional)', name))], 'Save profile', async () => {
-    await api('account', 'PATCH', {username: username.value.trim(), name: name.value.trim()}); toast('Profile saved'); ME = null; await loadMe(); route();
+  const email = h('input', {type: 'email', value: ME.email || '', autocomplete: 'email', autocapitalize: 'none', spellcheck: false});
+  const profile = simpleForm([h('div', {class: 'row2'}, field('Username', username, 'You can also sign in with this. Letters, numbers, . _ @ -'), field('Display name (optional)', name)), field('Email', email, 'You sign in with this, and password reset links are sent here.')], 'Save profile', async () => {
+    await api('account', 'PATCH', {username: username.value.trim(), name: name.value.trim(), email: email.value.trim() || null}); toast('Profile saved'); ME = null; await loadMe(); route();
   });
   const cur = h('input', {type: 'password', required: true, autocomplete: 'current-password'}), nw = h('input', {type: 'password', required: true, minLength: 12, autocomplete: 'new-password'}), conf = h('input', {type: 'password', required: true, autocomplete: 'new-password'});
   const pw = simpleForm([field('Current password', cur), h('div', {class: 'row2'}, field('New password', nw, 'At least 12 characters.'), field('Confirm new password', conf))], 'Change password', async () => {
@@ -1427,15 +1430,27 @@ function disableMfa() {
 
 SETTINGS.team = async root => {
   const users = await api('users');
-  const list = h('ul', {class: 'list-plain'}, ...users.map(u => h('li', null,
-    h('div', {class: 'person'}, initials(u.name || u.username), two((u.name || u.username) + (u.id === ME.id ? ' (you)' : ''), '@' + u.username + ' · ' + LEVELS[levelOfUser(u)] + (u.hourly_rate_cents ? ' · ' + money(u.hourly_rate_cents) + '/hr' : '') + ' · added ' + fmtDate(u.created_at))),
-    h('div', {class: 'actions'}, u.disabled ? h('span', {class: 'badge b-gray', text: 'Disabled'}) : null, u.mfa ? h('span', {class: 'badge b-green', text: '2-step on'}) : null,
-      u.id !== ME.id && u.mfa ? btn('Reset 2-step', () => act(async () => { if (!confirm('Turn off two-step sign-in for ' + u.username + '? Use this if they lost their phone. They can turn it back on afterwards.')) return; await api('users/' + u.id + '/mfa-reset', 'POST', {}); toast('Two-step sign-in reset'); route(); }), 'sm ghost') : null,
-      u.id === ME.id ? null : btn('Reset password', () => resetPassword(u), 'sm'),
+  const pending = users.filter(u => !u.approved && !u.disabled), team = users.filter(u => u.approved || u.disabled);
+  // New employees who signed themselves up wait here until an owner approves them.
+  if (pending.length) {
+    const c = card('Waiting for approval', h('ul', {class: 'list-plain'}, ...pending.map(u => h('li', null,
+      h('div', {class: 'person'}, initials(u.name || u.email), two(u.name || u.email, (u.email || '') + ' · signed up ' + fmtDate(u.created_at))),
+      h('div', {class: 'actions'},
+        btn('Approve as crew', () => act(async () => { await api('users/' + u.id + '/decide', 'POST', {approve: true, access: 'crew'}); toast((u.name || u.email) + ' can sign in now'); route(); }), 'sm primary'),
+        btn('Approve as office', () => act(async () => { await api('users/' + u.id + '/decide', 'POST', {approve: true, access: 'office'}); toast((u.name || u.email) + ' can sign in now'); route(); }), 'sm'),
+        btn('Decline', () => act(async () => { if (!confirm('Decline ' + (u.name || u.email) + '? They won’t be able to sign in.')) return; await api('users/' + u.id + '/decide', 'POST', {approve: false}); toast('Declined'); route(); }), 'sm ghost'))))));
+    c.classList.add('card-attention'); c.style.marginBottom = '18px'; root.append(c);
+  }
+  const list = h('ul', {class: 'list-plain'}, ...team.map(u => h('li', null,
+    h('div', {class: 'person'}, initials(u.name || u.email || u.username), two((u.name || u.email || u.username) + (u.id === ME.id ? ' (you)' : ''), [u.email || '@' + u.username, LEVELS[levelOfUser(u)], u.hourly_rate_cents ? money(u.hourly_rate_cents) + '/hr' : null, 'added ' + fmtDate(u.created_at)].filter(Boolean).join(' · '))),
+    h('div', {class: 'actions'}, u.disabled ? h('span', {class: 'badge b-gray', text: u.approved ? 'Disabled' : 'Declined'}) : null, u.invited && !u.disabled ? h('span', {class: 'badge b-amber', text: 'Hasn’t set a password'}) : null, u.mfa ? h('span', {class: 'badge b-green', text: '2-step on'}) : null,
+      u.id !== ME.id && u.mfa ? btn('Reset 2-step', () => act(async () => { if (!confirm('Turn off two-step sign-in for ' + (u.name || u.username) + '? Use this if they lost their phone. They can turn it back on afterwards.')) return; await api('users/' + u.id + '/mfa-reset', 'POST', {}); toast('Two-step sign-in turned off'); route(); }), 'sm') : null,
+      u.id === ME.id || u.disabled ? null : btn(u.invited ? 'Setup link' : 'Reset password', () => passwordHelp(u), 'sm'),
       u.id === ME.id ? null : btn(u.disabled ? 'Enable' : 'Disable', () => act(async () => { await api('users/' + u.id, 'PATCH', {disabled: !u.disabled}); toast(u.disabled ? 'Account enabled' : 'Account disabled'); route(); }), 'sm' + (u.disabled ? '' : ' danger')),
       btn('Edit', () => editAccess(u), 'sm ghost')))));
   root.append(card('Team members', list, btn('Add team member', addUser, 'sm primary', 'plus')));
-  const note = h('div', {class: 'note', text: 'Owner: everything, including the team, pay rates and the activity log. Office: everything else (clients, quotes, jobs, invoices, integrations). Crew: only the jobs they’re assigned to (address, client phone, work list — no prices) and their own timesheet.'}); note.style.marginTop = '18px'; root.append(note);
+  const note = h('div', {class: 'note', text: 'Owner: everything, including the team, pay rates and the activity log. Office: everything else (clients, quotes, jobs, invoices, integrations). Crew: only the jobs they’re assigned to and their own time — no prices or customer lists. Employees can also create their own account from the sign-in page (“Create an account”); they show up above for you to approve.'});
+  note.style.marginTop = '14px'; root.append(note);
 };
 const LEVELS = {owner: 'Owner', office: 'Office', crew: 'Crew'};
 const levelOfUser = u => u.role === 'owner' ? 'owner' : u.access === 'crew' ? 'crew' : 'office';
@@ -1444,29 +1459,58 @@ const levelSelect = v => select([['crew', 'Crew — assigned jobs and own time o
 function editAccess(u) {
   openDrawer('Edit ' + (u.name || u.username), body => {
     const lv = levelSelect(levelOfUser(u)), rate = h('input', {type: 'number', min: '0', step: '0.01', value: u.hourly_rate_cents ? (u.hourly_rate_cents / 100).toFixed(2) : ''});
+    const name = h('input', {value: u.name || '', maxLength: 100}), email = h('input', {type: 'email', value: u.email || '', autocapitalize: 'none', spellcheck: false});
     if (u.id === ME.id) lv.disabled = true;
-    body.append(field('Access', lv, u.id === ME.id ? 'You can’t change your own access.' : 'Changing access signs them out so it applies right away.'), field('Hourly rate ($)', rate, 'Used for labor cost on jobs and timesheets. Only owners see it.'));
+    body.append(h('div', {class: 'row2'}, field('Name', name), field('Email', email, 'They sign in with this, and password links go here.')),
+      field('Access', lv, u.id === ME.id ? 'You can’t change your own access.' : 'Changing access signs them out so it applies right away.'), field('Hourly rate ($)', rate, 'Used for labor cost on jobs and timesheets. Only owners see it.'));
     return async () => {
       const b = {hourlyRateCents: Math.round(Number(rate.value || 0) * 100)};
+      if (name.value.trim() !== (u.name || '')) b.name = name.value.trim();
+      if (email.value.trim().toLowerCase() !== (u.email || '')) b.email = email.value.trim() || null;
       if (u.id !== ME.id && lv.value !== levelOfUser(u)) Object.assign(b, levelBody(lv.value));
       await api('users/' + u.id, 'PATCH', b); toast('Saved'); route();
     };
   }, 'Save');
 }
+// Shows a link the owner can copy and send themselves (text, email) when automatic email isn't working.
+function showLink(title, url, who) {
+  openDrawer(title, body => {
+    const box = h('input', {value: url, readOnly: true, onfocus: e => e.target.select()});
+    body.append(h('p', {class: 'muted', text: 'Send this link to ' + who + ' (text or email). It works once' + (/invite=/.test(url) ? ' and expires in 7 days.' : ' and expires in 1 hour.')}), field('Link', box),
+      btn('Copy link', () => act(async () => { await navigator.clipboard.writeText(url); toast('Link copied'); }), 'primary'));
+    return null;
+  });
+}
 function addUser() {
   openDrawer('Add team member', body => {
-    const username = h('input', {required: true, maxLength: 64, autocapitalize: 'none', placeholder: 'e.g. mike'}), name = h('input', {maxLength: 100, placeholder: 'e.g. Mike Rivera'});
-    const pw = h('input', {type: 'text', required: true, minLength: 12, value: tempPassword()}), role = levelSelect('crew');
-    body.append(field('Username', username, 'They sign in with this.'), field('Name (optional)', name), field('Temporary password', pw, 'Share this privately. They can change it under Settings → Account.'), field('Access', role));
-    return async () => { await api('users', 'POST', {username: username.value.trim(), name: name.value.trim(), password: pw.value, ...levelBody(role.value)}); toast('Team member added'); route(); };
+    const name = h('input', {maxLength: 100, placeholder: 'e.g. Mike Rivera'}), email = h('input', {type: 'email', required: true, autocapitalize: 'none', spellcheck: false, placeholder: 'name@example.com'}), role = levelSelect('crew');
+    const usePw = h('input', {type: 'checkbox'}), pw = h('input', {type: 'text', minLength: 12, value: tempPassword()});
+    const pwField = field('Temporary password', pw, 'Share it privately. They can change it under Settings → Account.'); pwField.hidden = true;
+    usePw.onchange = () => { pwField.hidden = !usePw.checked; };
+    body.append(h('div', {class: 'row2'}, field('Name', name), field('Email', email, 'They sign in with this.')), field('Access', role),
+      h('label', {class: 'check-inline'}, usePw, h('span', {text: 'Set a temporary password instead of emailing a setup link'})), pwField);
+    return async () => {
+      const r = await api('users', 'POST', {name: name.value.trim(), email: email.value.trim(), ...(usePw.checked ? {password: pw.value} : {}), ...levelBody(role.value)});
+      route();
+      if (r.sent) toast('Added — we emailed ' + email.value.trim() + ' a link to set their password');
+      else if (r.url) { toast('Added. The email couldn’t be sent, so copy the setup link instead.'); const who = name.value.trim() || email.value.trim(); setTimeout(() => showLink('Setup link for ' + who, r.url, who)); }// after this drawer closes
+      else toast('Team member added');
+    };
   }, 'Add member');
 }
-function resetPassword(u) {
-  openDrawer('Reset password for ' + u.username, body => {
-    const pw = h('input', {type: 'text', required: true, minLength: 12, value: tempPassword()});
-    body.append(h('p', {class: 'muted', text: 'They will be signed out everywhere and must use this new password.'}), field('New password', pw, 'At least 12 characters. Share it privately.'));
-    return async () => { await api('users/' + u.id, 'PATCH', {password: pw.value}); toast('Password reset'); route(); };
-  }, 'Reset password');
+// Forgot password help from Team: email a link, copy a link, or set a temporary password.
+function passwordHelp(u) {
+  const who = u.name || u.email || u.username, invite = !!u.invited;
+  openDrawer((invite ? 'Setup link for ' : 'Reset password for ') + who, body => {
+    const pw = h('input', {type: 'text', minLength: 12, value: tempPassword()});
+    body.append(h('p', {class: 'muted', text: invite ? who + ' hasn’t chosen a password yet. Send them a new setup link.' : 'Send ' + who + ' a link to choose a new password, or set a temporary one yourself.'}),
+      h('div', {class: 'actions'},
+        u.email ? btn('Email ' + (invite ? 'setup' : 'reset') + ' link to ' + u.email, () => act(async () => { await api('users/' + u.id + '/link', 'POST', {}); toast('Link emailed to ' + u.email); }), 'primary') : null,
+        btn('Copy a link instead', () => act(async () => { const r = await api('users/' + u.id + '/link', 'POST', {copy: true}); showLink((invite ? 'Setup' : 'Reset') + ' link for ' + who, r.url, who); }), '')),
+      invite ? '' : h('div', {class: 'stack pw-alt'}, field('Or set a temporary password', pw, 'At least 12 characters. They’ll be signed out everywhere. Share it privately.'),
+        btn('Set temporary password', () => act(async () => { await api('users/' + u.id, 'PATCH', {password: pw.value}); toast('Password reset'); route(); }), '')));
+    return null;
+  });
 }
 function tempPassword() { const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => a[b % a.length]).join(''); }
 

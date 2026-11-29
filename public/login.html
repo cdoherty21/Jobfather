@@ -19,14 +19,35 @@
 <body class="auth-body">
 <main class="auth-card">
   <img class="auth-logo" src="/logo.webp" alt="Jobfather" width="220" height="220">
-  <h1>Sign in</h1>
-  <p class="muted">Welcome back. Sign in to manage clients, jobs and invoices.</p>
+  <h1 id="auth-title">Sign in</h1>
+  <p class="muted" id="auth-sub">Welcome back. Sign in to manage clients, jobs and invoices.</p>
   <form id="login-form" novalidate>
     <div class="form-error" id="login-error" role="alert" hidden></div>
-    <div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+    <div class="field"><label for="username">Email</label><input id="username" name="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
     <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
     <button class="btn primary auth-submit" id="login-btn" type="submit">Sign in</button>
+    <p class="auth-links"><a href="/login?forgot">Forgot password?</a></p>
   </form>
+  <form id="signup-form" novalidate hidden>
+    <div class="form-error" id="signup-error" role="alert" hidden></div>
+    <div class="field"><label for="su-name">Your name</label><input id="su-name" name="name" autocomplete="name" maxlength="100" required></div>
+    <div class="field"><label for="su-email">Email</label><input id="su-email" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required></div>
+    <div class="field"><label for="su-password">Password</label><input id="su-password" name="password" type="password" autocomplete="new-password" minlength="12" required><div class="hint">At least 12 characters.</div></div>
+    <div class="field"><label for="su-confirm">Confirm password</label><input id="su-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
+    <button class="btn primary auth-submit" id="signup-btn" type="submit">Create account</button>
+  </form>
+  <form id="forgot-form" novalidate hidden>
+    <div class="form-error" id="forgot-error" role="alert" hidden></div>
+    <div class="field"><label for="fp-email">Email</label><input id="fp-email" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required></div>
+    <button class="btn primary auth-submit" id="forgot-btn" type="submit">Email me a reset link</button>
+  </form>
+  <form id="reset-form" novalidate hidden>
+    <div class="form-error" id="reset-error" role="alert" hidden></div>
+    <div class="field"><label for="rp-password">New password</label><input id="rp-password" name="password" type="password" autocomplete="new-password" minlength="12" required><div class="hint">At least 12 characters.</div></div>
+    <div class="field"><label for="rp-confirm">Confirm new password</label><input id="rp-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
+    <button class="btn primary auth-submit" id="reset-btn" type="submit">Save password</button>
+  </form>
+  <div class="auth-done" id="auth-done" role="status" hidden></div>
   <form id="mfa-form" novalidate hidden>
     <div class="form-error" id="mfa-error" role="alert" hidden></div>
     <p class="muted">Open your authenticator app and enter the 6-digit code for Jobfather. Lost your phone? Enter one of your recovery codes instead.</p>
@@ -34,7 +55,7 @@
     <button class="btn primary auth-submit" id="mfa-btn" type="submit">Verify</button>
     <button class="btn ghost auth-submit" id="mfa-back" type="button">Back</button>
   </form>
-  <p class="auth-foot">Forgot your password? Ask an account owner to reset it from Settings → Team.</p>
+  <p class="auth-foot" id="auth-foot"><span data-mode="login">New employee? <a href="/login?signup">Create an account</a></span><span data-mode="other" hidden><a href="/login">Back to sign in</a></span></p>
 </main>
 <script type="module" src="/login.js"></script>
 </body>
