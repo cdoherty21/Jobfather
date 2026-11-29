@@ -5,7 +5,7 @@
 import {num} from './numbers.js';
 import {randomToken,sha256,escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
-import {getCompany,brandLogo,brandStyle} from './documents.js';
+import {getCompany,brandLogo,brandStyle,venmoUrl} from './documents.js';
 import {customerOrigin,stripeConnected,createCheckout} from './stripe.js';
 import {notify} from './notify.js';
 import {getPlain,setPlain} from './settings.js';
@@ -396,7 +396,10 @@ async function invoicePage(env,link,token,inv,url){
 ${tips?`<label>Add a tip for the crew?</label><div class="tip-row">${tips}<label class="tip-opt"><input type="radio" name="tip" value="custom"><span>Other</span></label></div><input type="number" name="tip_custom" min="0" step="1" inputmode="numeric" placeholder="Tip amount in dollars" class="tip-custom" hidden>`:''}
 ${cust?.autopay?`<p class="muted small">Automatic payments are on with ${e(cust.autopay_card||'your saved card')}.</p>`:`<label class="hub-check"><input type="checkbox" name="autopay" value="1"><span>Save this card and let ${e(co.name)} charge it automatically for future invoices when they’re sent. You can ask us to stop at any time.</span></label>`}
 <button class="btn primary pay-btn" type="submit" id="pay-btn">Pay ${money(balance)} by card</button><p class="muted small">Secure payment by Stripe.${tips?' Tips go to the crew.':''}</p></form></section>`;
- }else if(balance>0)body+=`<section class="hub-card"><p class="muted">To pay, please contact us${co.phone?' at '+e(co.phone):''}.</p></section>`;
+ }
+ const venmo=balance>0&&venmoUrl(co.venmo);
+ if(venmo)body+=`<section class="hub-card venmo-card">${payable?'<h2>Or pay through Venmo</h2>':''}<a class="venmo-link" href="${e(venmo)}" target="_blank" rel="noopener">Pay through Venmo</a><p class="muted small">Send ${money(balance)} and put “Invoice ${e(num(inv))}” in the Venmo note. We’ll mark the invoice paid when it arrives.</p></section>`;
+ else if(!payable&&balance>0)body+=`<section class="hub-card"><p class="muted">To pay, please contact us${co.phone?' at '+e(co.phone):''}.</p></section>`;
  return page(co,'Invoice #'+num(inv),body,{token});
 }
 async function invoiceCheckout(env,link,token,inv,form,url){

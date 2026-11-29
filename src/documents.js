@@ -8,10 +8,12 @@ import {escapeHtml as e} from './security.js';
 import {audit} from './auth.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
-const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',homeBase:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',paymentTermsDays:'0',defaultServiceName:'Junk removal services',serviceAreas:'',brandColor:'',logoVersion:''};
-const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,homeBase:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,paymentTermsDays:3,defaultServiceName:100,serviceAreas:2000,brandColor:7};
+const COMPANY_DEFAULTS={name:'Garbage Gladiators',tagline:'Junk removal',phone:'',email:'',website:'garbagegladiators.org',address:'',homeBase:'',quoteTerms:'This quote is valid for 30 days. Final price may change if the volume or type of items differs from what was described. Payment is due on completion.',invoiceTerms:'Thank you for your business! Payment is due upon receipt.',reviewLink:'',venmo:'https://account.venmo.com/u/garbagegladiators',paymentTermsDays:'0',defaultServiceName:'Junk removal services',serviceAreas:'',brandColor:'',logoVersion:''};
+const LIMITS={name:100,tagline:100,phone:40,email:200,website:200,address:300,homeBase:300,quoteTerms:1500,invoiceTerms:1500,reviewLink:300,venmo:300,paymentTermsDays:3,defaultServiceName:100,serviceAreas:2000,brandColor:7};
 
 const taxLabel=r=>'Sales tax'+(r.tax_rate_bps?' ('+(r.tax_rate_bps/100)+'%)':'');
+// The business's Venmo page, or null. Only real Venmo https links are used, so a typo can't send clients elsewhere.
+export function venmoUrl(v){try{const u=new URL(String(v||'').trim());return u.protocol==='https:'&&/(^|\.)venmo\.com$/i.test(u.hostname)?u.href:null;}catch{return null;}}
 export async function getCompany(env){return {...COMPANY_DEFAULTS,...(await getPlain(env,'company')||{})};}
 // Branding shown to customers. Without an uploaded logo the built-in one (/gg-logo.png) is used.
 export const brandLogo=co=>co?.logoVersion?'/brand/logo?v='+encodeURIComponent(co.logoVersion):'/gg-logo.png';
@@ -47,6 +49,7 @@ export async function saveCompany(env,user,body){
  }
  if(!out.name)throw httpError(400,'Company name is required');
  if(out.brandColor&&!/^#[0-9a-fA-F]{6}$/.test(out.brandColor))throw httpError(400,'Brand color must look like #1f3f9c');
+ if(out.venmo&&!venmoUrl(out.venmo))throw httpError(400,'Venmo link should look like https://account.venmo.com/u/yourname');
  if(!/^\d{1,3}$/.test(out.paymentTermsDays||'0')||Number(out.paymentTermsDays)>120)throw httpError(400,'Payment terms must be 0–120 days');
  await setPlain(env,'company',out);
  await audit(env.DB,user.id,'company.updated',Object.keys(body).join(','));
@@ -141,5 +144,7 @@ export async function invoiceDocument(env,id){
  const balance=inv.status==='void'?0:inv.total_cents-inv.paid_cents;
  const body=itemsTable(rows)+totals([...(inv.tax_cents||inv.credit_cents?[['Subtotal',money(inv.total_cents-inv.tax_cents+inv.credit_cents)]]:[]),...(inv.credit_cents?[['Less progress billed','−'+money(inv.credit_cents)]]:[]),...(inv.tax_cents?[[taxLabel(inv),money(inv.tax_cents)]]:[]),['Total',money(inv.total_cents)],...(inv.paid_cents?[['Paid',money(inv.paid_cents)]]:[]),[inv.status==='void'?'Void':'Balance due',money(balance),'grand']]);
  const meta=[['Date',date(inv.created_at)],...(inv.scheduled_start?[['Service date',date(inv.scheduled_start)]]:[]),['Status',inv.status==='paid'?'Paid':inv.status==='void'?'Void':inv.due_date&&inv.due_date>String(inv.created_at).slice(0,10)?'Due '+date(inv.due_date+' 12:00:00'):'Due on receipt']];
- return shell('Invoice '+num(inv)+' — '+inv.name,co,'Invoice',num(inv),meta,partyHtml('Bill to',inv,inv.address),body,co.invoiceTerms);
+ const venmo=balance>0&&venmoUrl(co.venmo);
+ const pay=venmo?`<section class="doc-pay"><a href="${e(venmo)}" target="_blank" rel="noopener">Pay through Venmo</a><span>Please put “Invoice ${e(num(inv))}” in the Venmo note.</span></section>`:'';
+ return shell('Invoice '+num(inv)+' — '+inv.name,co,'Invoice',num(inv),meta,partyHtml('Bill to',inv,inv.address),body+pay,co.invoiceTerms);
 }
