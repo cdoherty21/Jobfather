@@ -1465,9 +1465,14 @@ SETTINGS.team = async root => {
     h('div', {class: 'person'}, initials(u.name || u.email || u.username), two((u.name || u.email || u.username) + (u.id === ME.id ? ' (you)' : ''), [u.email || '@' + u.username, LEVELS[levelOfUser(u)], u.hourly_rate_cents ? money(u.hourly_rate_cents) + '/hr' : null, 'added ' + fmtDate(u.created_at)].filter(Boolean).join(' · '))),
     h('div', {class: 'actions'}, u.disabled ? h('span', {class: 'badge b-gray', text: u.approved ? 'Disabled' : 'Declined'}) : null, u.invited && !u.disabled ? h('span', {class: 'badge b-amber', text: 'Hasn’t set a password'}) : null, u.mfa ? h('span', {class: 'badge b-green', text: '2-step on'}) : null,
       u.id !== ME.id && u.mfa ? btn('Reset 2-step', () => act(async () => { if (!confirm('Turn off two-step sign-in for ' + (u.name || u.username) + '? Use this if they lost their phone. They can turn it back on afterwards.')) return; await api('users/' + u.id + '/mfa-reset', 'POST', {}); toast('Two-step sign-in turned off'); route(); }), 'sm') : null,
-      u.id === ME.id || u.disabled ? null : btn(u.invited ? 'Setup link' : 'Reset password', () => passwordHelp(u), 'sm'),
+      u.id === ME.id ? btn('Change password', changeOwnPassword, 'sm') : u.disabled ? null : btn(u.invited ? 'Setup link' : 'Change password', () => passwordHelp(u), 'sm'),
       u.id === ME.id ? null : btn(u.disabled ? 'Enable' : 'Disable', () => act(async () => { await api('users/' + u.id, 'PATCH', {disabled: !u.disabled}); toast(u.disabled ? 'Account enabled' : 'Account disabled'); route(); }), 'sm' + (u.disabled ? '' : ' danger')),
-      btn('Edit', () => editAccess(u), 'sm ghost')))));
+      btn('Edit', () => editAccess(u), 'sm ghost'),
+      // Owners (and you) can't be deleted; workers can.
+      u.role === 'owner' || u.id === ME.id ? null : btn('Delete', () => act(async () => {
+        if (!confirm('Delete ' + (u.name || u.email || u.username) + '? They won’t be able to sign in and will leave the team list. Their past timesheets and job history are kept.')) return;
+        await api('users/' + u.id + '/delete', 'POST', {}); toast((u.name || u.username) + ' deleted'); route();
+      }), 'sm ghost danger')))));
   root.append(card('Team members', list, btn('Add team member', addUser, 'sm primary', 'plus')));
   const note = h('div', {class: 'note', text: 'Owner: everything, including the team, pay rates and the activity log. Office: everything else (clients, quotes, jobs, invoices, integrations). Crew: only the jobs they’re assigned to and their own time — no prices or customer lists. Employees can also create their own account from the sign-in page (“Create an account”); they show up above for you to approve.'});
   note.style.marginTop = '14px'; root.append(note);
@@ -1518,19 +1523,34 @@ function addUser() {
     };
   }, 'Add member');
 }
-// Forgot password help from Team: email a link, copy a link, or set a temporary password.
+// Your own password: needs the current one.
+function changeOwnPassword() {
+  openDrawer('Change your password', body => {
+    const cur = h('input', {type: 'password', required: true, autocomplete: 'current-password'}), nw = h('input', {type: 'password', required: true, minLength: 12, autocomplete: 'new-password'}), conf = h('input', {type: 'password', required: true, autocomplete: 'new-password'});
+    body.append(field('Current password', cur), field('New password', nw, 'At least 12 characters.'), field('Confirm new password', conf));
+    return async () => {
+      if (nw.value !== conf.value) throw new Error('New passwords don’t match');
+      await api('account/password', 'POST', {current: cur.value, next: nw.value}); toast('Password changed — your other devices were signed out');
+    };
+  }, 'Change password');
+}
+// Someone else's password (owners): set a new one directly, or send them a link to choose their own.
 function passwordHelp(u) {
   const who = u.name || u.email || u.username, invite = !!u.invited;
-  openDrawer((invite ? 'Setup link for ' : 'Reset password for ') + who, body => {
-    const pw = h('input', {type: 'text', minLength: 12, value: tempPassword()});
-    body.append(h('p', {class: 'muted', text: invite ? who + ' hasn’t chosen a password yet. Send them a new setup link.' : 'Send ' + who + ' a link to choose a new password, or set a temporary one yourself.'}),
-      h('div', {class: 'actions'},
-        u.email ? btn('Email ' + (invite ? 'setup' : 'reset') + ' link to ' + u.email, () => act(async () => { await api('users/' + u.id + '/link', 'POST', {}); toast('Link emailed to ' + u.email); }), 'primary') : null,
-        btn('Copy a link instead', () => act(async () => { const r = await api('users/' + u.id + '/link', 'POST', {copy: true}); showLink((invite ? 'Setup' : 'Reset') + ' link for ' + who, r.url, who); }), '')),
-      invite ? '' : h('div', {class: 'stack pw-alt'}, field('Or set a temporary password', pw, 'At least 12 characters. They’ll be signed out everywhere. Share it privately.'),
-        btn('Set temporary password', () => act(async () => { await api('users/' + u.id, 'PATCH', {password: pw.value}); toast('Password reset'); route(); }), '')));
-    return null;
-  });
+  openDrawer((invite ? 'Setup link for ' : 'Change password for ') + who, body => {
+    const linkBtns = h('div', {class: 'actions'},
+      u.email ? btn('Email them a ' + (invite ? 'setup' : 'reset') + ' link', () => act(async () => { await api('users/' + u.id + '/link', 'POST', {}); toast('Link emailed to ' + u.email); }), invite ? 'primary' : '') : null,
+      btn('Copy a link instead', () => act(async () => { const r = await api('users/' + u.id + '/link', 'POST', {copy: true}); showLink((invite ? 'Setup' : 'Reset') + ' link for ' + who, r.url, who); }), ''));
+    if (invite) { body.append(h('p', {class: 'muted', text: who + ' hasn’t chosen a password yet. Send them a new setup link.'}), linkBtns); return null; }
+    const pw = h('input', {type: 'text', required: true, minLength: 12, value: tempPassword(), autocomplete: 'off'}), conf = h('input', {type: 'text', required: true, autocomplete: 'off'});
+    body.append(field('New password', pw, 'At least 12 characters. Pick your own or keep this one. Share it privately.'), field('Confirm new password', conf, 'Type it again.'),
+      h('p', {class: 'muted', text: 'They’ll be signed out everywhere and use this password next time.'}),
+      h('div', {class: 'pw-alt'}, h('div', {class: 'cell-sub', text: 'Or let them choose their own:'}), linkBtns));
+    return async () => {
+      if (pw.value !== conf.value) throw new Error('The passwords don’t match');
+      await api('users/' + u.id, 'PATCH', {password: pw.value}); toast('Password changed for ' + who); route();
+    };
+  }, 'Save new password');
 }
 function tempPassword() { const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => a[b % a.length]).join(''); }
 
