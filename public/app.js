@@ -1360,6 +1360,7 @@ SETTINGS.company = async root => {
     h('div', {class: 'row2'}, field('Company name', inp('name', {max: 100})), field('Tagline', inp('tagline', {max: 100}))),
     h('div', {class: 'row2'}, field('Phone', inp('phone', {max: 40, type: 'tel'})), field('Email', inp('email', {type: 'email'}))),
     h('div', {class: 'row2'}, field('Website', inp('website')), field('Business address', inp('address', {max: 300}))),
+    field('Home base (where the trucks start)', inp('homeBase', {max: 300}), 'Day routes and job mileage start and end here. Not shown to customers. Leave empty to use the business address.'),
     field('Quote terms', inp('quoteTerms', {area: true, max: 1500}), 'Printed at the bottom of every quote.'),
     field('Invoice terms', inp('invoiceTerms', {area: true, max: 1500}), 'Printed at the bottom of every invoice.'),
     field('Payment due', (f.paymentTermsDays = select([['0', 'On receipt'], ['7', '7 days after sending'], ['15', '15 days after sending'], ['30', '30 days after sending']], co.paymentTermsDays || '0', 'Payment due')), 'Sets the due date when you send an invoice. Overdue invoices are flagged.'),
@@ -1723,7 +1724,7 @@ SETTINGS.integrations = async (root, params) => {
   root.append(stack);
 };
 // Shared helpers for feature modules loaded below (communications).
-window.JF = {jobLabel, photoGrid, h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer, docNo};
+window.JF = {addressInput, jobLabel, photoGrid, h, icon, ICONS, api, toast, openDrawer, closeDrawer, field, select, btn, card, props, two, initials, pageHead, PAGES, SETTINGS, go, route, fmtDate, fmtDateTime, money, recordForm, emptyState, crumb, simpleForm, copyRow, statusBadge, steps, ext, enc, qs, shortId, clientPicker, badge, act, intCard, dropdown, jobWhen, NAV, me: () => ME, loadMe: () => loadMe(), quoteDrawer, docNo};
 await import('/comms.js').catch(e => console.error('Communications module failed to load', e));
 const team = await import('/team.js').catch(e => { console.error('Team module failed to load', e); return null; });
 await import('/schedule.js').catch(e => console.error('Schedule module failed to load', e));

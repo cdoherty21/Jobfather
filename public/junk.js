@@ -60,6 +60,25 @@ PAGES.estimator = async (root, id, params) => {
   const site = choose([['', liveSites.length ? 'Default rates' : 'Default rates (add dumps in Settings → Junk removal)'], ...liveSites.map(x => [x.id, x.name + ' · ' + money(x.rate_per_ton_cents) + '/ton'])], liveSites.find(x => x.is_default)?.id || '');
   const equipChips = (s.equipment || []).map(e => h('label', {class: 'chip-check'}, h('input', {type: 'checkbox', value: e.name}), h('span', {text: e.name + (e.costCents ? ' · ' + money(e.costCents) : '')})));
   const milesJob = num(0, '0.5'), milesDump = num(s.milesToDump, '0.5'), equip = moneyInput(s.equipmentCentsPerJob), margin = num(s.targetMarginPct, '1');
+  // Job address → road miles for the loop: home base → job → dump → home base (free map lookup, cached).
+  const jobAddr = window.JF.addressInput(forQuote?.property_address || '');
+  const routeNote = h('div', {class: 'cell-sub'});
+  let backMiles = 0;
+  const lookupMiles = async () => {
+    const a = jobAddr.value.trim(); if (!a) { routeNote.textContent = ''; backMiles = 0; return; }
+    routeNote.textContent = 'Working out the miles…';
+    try {
+      const t = await api('distance/trip?' + new URLSearchParams({address: a, ...(site.value ? {siteId: site.value} : {})}));
+      if (t.homeToJob) milesJob.value = t.homeToJob.miles;
+      if (t.jobToDump) milesDump.value = t.jobToDump.miles;
+      backMiles = t.dumpToHome?.miles || 0;
+      const est = [t.homeToJob, t.jobToDump, t.dumpToHome].some(x => x?.source === 'estimate');
+      routeNote.textContent = t.missing.length ? 'Couldn’t work out: ' + t.missing.join(', ') + '. Enter the miles yourself.'
+        : 'Home base → job ' + t.homeToJob.miles + ' mi · job → ' + (t.dump?.name || 'dump') + ' ' + t.jobToDump.miles + ' mi · ' + (t.dump?.name || 'dump') + ' → home base ' + t.dumpToHome.miles + ' mi' + (est ? ' (approximate)' : ' (road miles)');
+      recalc();
+    } catch (e) { routeNote.textContent = e.message; }
+  };
+  jobAddr.addEventListener('change', lookupMiles);
   margin.max = '90';
   const densityHint = h('div', {class: 'cell-sub'});
   const form = h('div', {class: 'card-body stack'},
@@ -68,7 +87,8 @@ PAGES.estimator = async (root, id, params) => {
     h('div', {class: 'row2'}, field('Other volume (cu yd)', extraVol, 'Loose junk, piles, debris'), field('Other weight (lb)', extraWt)), densityHint,
     h('h4', {text: 'Crew & time'}), h('div', {class: 'row2'}, field('Crew size', crew), field('Hours on site', hours)), field('Hourly wage', wage),
     h('h4', {text: 'Trucks, dump & travel'}), h('div', {class: 'row2'}, field('Truck', truck), trailers.length ? field('Trailer', trailer) : ''), liveSites.length ? field('Disposal site', site) : '',
-    h('div', {class: 'row2'}, field('Miles to the job (one way)', milesJob), field('Miles job → dump (one way)', milesDump)),
+    field('Job address', jobAddr, 'Fills in the miles for home base → job → dump → home base.'), routeNote,
+    h('div', {class: 'row2'}, field('Miles home base → job', milesJob), field('Miles job → dump (one way)', milesDump)),
     equipChips.length ? h('div', {class: 'field'}, h('label', {text: 'Equipment needed'}), h('div', {class: 'chip-row'}, ...equipChips)) : '',
     h('div', {class: 'row2'}, field(equipChips.length ? 'Other equipment cost' : 'Equipment for this job', equip, 'Rentals, dumpster, dolly…'), field('Target margin (%)', margin)));
   if (equipChips.length) equip.value = '0.00';
@@ -76,7 +96,7 @@ PAGES.estimator = async (root, id, params) => {
   let last = null, timer = null, seq = 0;
   const input = () => ({items, crew: Number(crew.value) || 0, hours: Number(hours.value) || 0, wageCents: cents(wage.value), extraVolume: Number(extraVol.value) || 0, extraWeight: Number(extraWt.value) || 0,
     vehicleIds: [truck.value, trailer.value].filter(Boolean), siteId: site.value || null, equipment: equipChips.map(l => l.querySelector('input')).filter(x => x.checked).map(x => x.value),
-    milesToJob: Number(milesJob.value) || 0, milesToDump: Number(milesDump.value) || 0, equipmentCents: cents(equip.value), targetMarginPct: Number(margin.value) || 0});
+    milesToJob: Number(milesJob.value) || 0, milesToDump: Number(milesDump.value) || 0, milesDumpToHome: backMiles, equipmentCents: cents(equip.value), targetMarginPct: Number(margin.value) || 0});
   const recalc = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
   const run = async () => {
     const my = ++seq; let d;
@@ -129,7 +149,8 @@ PAGES.estimator = async (root, id, params) => {
   for (const el of [crew, hours, wage, extraVol, extraWt, milesJob, milesDump, equip, margin]) el.addEventListener('input', recalc);
   for (const el of [truck, trailer, site]) el.addEventListener('change', recalc);
   for (const c of equipChips) c.addEventListener('change', recalc);
-  site.addEventListener('change', () => { const x = liveSites.find(y => y.id === site.value); if (x?.miles_from_shop != null) milesDump.value = x.miles_from_shop; });
+  site.addEventListener('change', () => { if (jobAddr.value.trim()) return lookupMiles(); const x = liveSites.find(y => y.id === site.value); if (x?.miles_from_shop != null) milesDump.value = x.miles_from_shop; });
+  if (jobAddr.value.trim()) lookupMiles();
   drawItems(); recalc();
   root.append(h('div', {class: 'grid detail'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Job details'})), form), h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Estimate'})), result)));
 };
@@ -184,7 +205,7 @@ function siteForm(x) {
     const rate = moneyInput(x?.rate_per_ton_cents || 0), min = moneyInput(x?.min_fee_cents || 0), miles = num(x?.miles_from_shop ?? '', '0.5');
     const accepts = h('input', {value: x?.accepts || '', maxLength: 300, placeholder: 'e.g. household junk, C&D, no tires'});
     const def = h('input', {type: 'checkbox', checked: !!x?.is_default}), active = h('input', {type: 'checkbox', checked: x ? !!x.active : true});
-    body.append(field('Name', name), field('Address', addr), h('div', {class: 'row2'}, field('Rate per ton', rate), field('Minimum fee per load', min)), field('Miles from your shop', miles, 'Used as the default distance to the dump'), field('What it takes', accepts),
+    body.append(field('Name', name), field('Address', addr), h('div', {class: 'row2'}, field('Rate per ton', rate), field('Minimum fee per load', min)), field('Miles from your home base', miles, 'Leave empty to work it out from the address. Used as the default distance to the dump'), field('What it takes', accepts),
       h('label', {class: 'check-inline'}, def, h('span', {text: 'Use by default'})), h('label', {class: 'check-inline'}, active, h('span', {text: 'In use'})));
     return async () => { await api('junk/sites' + (x ? '/' + x.id : ''), x ? 'PATCH' : 'POST', {name: name.value, address: addr.value, rate_per_ton_cents: cents(rate.value), min_fee_cents: cents(min.value), miles_from_shop: miles.value === '' ? null : Number(miles.value), accepts: accepts.value, is_default: def.checked, active: active.checked}); toast('Saved'); route(); };
   }, 'Save');
