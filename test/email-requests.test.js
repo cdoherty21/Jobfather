@@ -122,3 +122,23 @@ test('with Google Drive storage on, the customer’s photos are copied into Driv
  assert.ok([...drive.values()].some(f=>f.name==='Customer requests'));
  const img=await c.raw('/api/request-photos/'+photos[0].id);assert.equal(img.status,200);assert.deepEqual(Buffer.from(await img.arrayBuffer()),JPEG);
 });
+
+test('a Gmail API that isn’t switched on is explained plainly, with the link to switch it on',async()=>{
+ const c=makeClient();await c.signIn();
+ await setSecret(c.env,'google_calendar',G);
+ const msg='Gmail API has not been used in project 123456789 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/gmail.googleapis.com/overview?project=123456789 then retry.';
+ globalThis.fetch=async url=>{if(String(url).includes('gmail.googleapis.com'))return Response.json({error:{code:403,message:msg,status:'PERMISSION_DENIED',details:[{reason:'SERVICE_DISABLED'}]}},{status:403});throw new Error('unexpected '+url);};
+ const st=(await c.call('email-requests')).body;
+ assert.equal(st.gmailReady,true);
+ assert.equal(st.gmailProblem.code,'api_disabled');
+ assert.match(st.gmailProblem.message,/Gmail API isn.t switched on/);
+ assert.equal(st.gmailProblem.url,'https://console.developers.google.com/apis/api/gmail.googleapis.com/overview?project=123456789');
+ const r=await c.call('email-requests/recent');
+ assert.equal(r.status,400);assert.match(r.body.error,/switched on/);assert.match(r.body.url,/gmail\.googleapis\.com/);
+ // Missing permission → reconnect advice.
+ globalThis.fetch=async()=>Response.json({error:{code:403,message:'Request had insufficient authentication scopes.',status:'PERMISSION_DENIED'}},{status:403});
+ assert.equal((await c.call('email-requests')).body.gmailProblem.code,'scope');
+ // Working Gmail: no problem shown.
+ fakeGmail();
+ assert.equal((await c.call('email-requests')).body.gmailProblem,null);
+});

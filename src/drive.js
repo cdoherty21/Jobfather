@@ -5,7 +5,7 @@
 // If Drive is unreachable when a photo is taken, the photo is kept in the database instead (never lost) and can be
 // moved later with "Move photos to Drive".
 import {getSecret,getPlain,setPlain} from './settings.js';
-import {accessToken,DRIVE_SCOPE} from './google.js';
+import {accessToken,DRIVE_SCOPE,googleApiError} from './google.js';
 import {audit} from './auth.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
@@ -19,7 +19,7 @@ export async function driveOn(env){return (await driveSettings(env)).enabled&&aw
 async function call(env,url,init={}){
  const s=await accessToken(env);
  const res=await fetch(url,{...init,headers:{...(init.headers||{}),Authorization:'Bearer '+s.tokens.accessToken}});
- if(!res.ok){const d=await res.json().catch(()=>({}));throw Object.assign(new Error('Google Drive: '+(d.error?.message||res.status)),{status:res.status===404?404:res.status===403?403:502});}
+ if(!res.ok){const d=await res.json().catch(()=>({}));if(res.status===404)throw Object.assign(new Error('Google Drive: not found'),{status:404});throw googleApiError('drive',res.status,d);}
  return res;
 }
 const q=s=>"'"+String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'";

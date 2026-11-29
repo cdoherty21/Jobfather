@@ -476,7 +476,7 @@ export default {
   catch(e){
    const status=e.status||500;
    if(status>=500&&!e.status){console.error(e);const u=new URL(request.url);const l=logError(env,request.method+' '+u.pathname,e);if(ctx?.waitUntil)ctx.waitUntil(l);}
-   return json({error:e.status?e.message:'Something went wrong. Try again.'},status);
+   return json({error:e.status?e.message:'Something went wrong. Try again.',...(e.status&&e.url?{url:e.url}:{}),...(e.status&&e.code?{code:e.code}:{})},status);
   }
  },
  // Every 10 minutes. Each task's result is recorded for Settings → Usage & health; old logs are cleaned up daily.
