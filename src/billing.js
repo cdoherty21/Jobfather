@@ -121,3 +121,4 @@ export async function deleteQuote(env,user,id){
  await audit(D,user.id,'quote.deleted','#'+(q.number??id));
  return {ok:true,requestId:q.request_id||null};
 }
+

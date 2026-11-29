@@ -743,11 +743,11 @@ async function clientDetail(root, id) {
   const newMenu = dropdown('New', [['Property', () => recordForm('properties', null, {customer_id: id})], ['Request', () => recordForm('requests', null, {customer_id: id}, x => go('requests/' + enc(x)))], ['Quote', () => recordForm('quotes', null, {customer_id: id, total_cents: 0}, x => go('quotes/' + enc(x)))], ['Job', () => recordForm('jobs', null, {customer_id: id}, x => go('jobs/' + enc(x)))]]);
   root.append(crumb('#/clients', 'Clients'));
   root.append(h('div', {class: 'detail-head'}, h('div', {class: 'detail-title'}, initials(c.name, true), h('div', null, h('h1', {text: c.name}), h('div', {class: 'meta'}, c.lead ? h('span', {class: 'badge b-amber', text: 'Lead'}) : null, h('span', {text: (c.lead ? 'Lead since ' : 'Client since ') + fmtDate(c.created_at)})))),
-    h('div', {class: 'actions'}, (window.JFComms && window.JFComms.contactButtons(c)) || (c.phone ? h('a', {class: 'btn', href: 'tel:' + c.phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call'})) : null), c.email ? h('a', {class: 'btn', href: 'mailto:' + c.email}, icon('mail'), h('span', {text: 'Email'})) : null, btn('Edit', () => recordForm('customers', c), '', 'edit'), newMenu)));
+    h('div', {class: 'actions'}, (window.JFComms && window.JFComms.contactButtons(c)) || (c.phone ? h('a', {class: 'btn', href: 'tel:' + c.phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call'})) : null), c.email ? h('a', {class: 'btn', href: 'mailto:' + c.email}, icon('mail'), h('span', {text: 'Email'})) : null, btn('Edit', () => recordForm('customers', c), '', 'edit'), newMenu, deleteButton('Delete', 'Delete ' + c.name + '? Their requests, service addresses and client hub links are removed; texts and emails stay in Communications. This can’t be undone.', 'customers/' + enc(c.id), () => { toast(c.name + ' deleted'); go('clients'); }))));
   const owed = invoices.filter(i => ['sent', 'partial'].includes(i.status)).reduce((n, i) => n + i.total_cents - i.paid_cents, 0);
   const rowsOf = (items, type, render) => items.length ? h('ul', {class: 'list-plain'}, ...items.map(x => h('li', null, h('a', {href: '#/' + type + '/' + enc(x.id)}, render(x)), badge(type, x.status)))) : h('div', {class: 'empty', text: 'None yet'});
   const main = h('div', {class: 'stack'},
-    card('Properties', props_.length ? h('ul', {class: 'list-plain'}, ...props_.map(p => h('li', null, h('span', {class: 'person'}, icon('pin'), h('span', {text: p.address})), h('button', {class: 'btn sm ghost', type: 'button', text: 'Edit', onclick: () => recordForm('properties', p)})))) : h('div', {class: 'empty', text: 'No properties yet'}), btn('Add property', () => recordForm('properties', null, {customer_id: id}), 'sm', 'plus')),
+    card('Properties', props_.length ? h('ul', {class: 'list-plain'}, ...props_.map(p => h('li', null, h('span', {class: 'person'}, icon('pin'), h('span', {text: p.address})), h('div', {class: 'actions'}, h('button', {class: 'btn sm ghost', type: 'button', text: 'Edit', onclick: () => recordForm('properties', p)}), canDelete() ? btn('Remove', () => { if (!confirm('Remove ' + p.address + '?')) return; act(async () => { await api('properties/' + enc(p.id) + '/delete', 'POST', {}); toast('Address removed'); route(); }); }, 'sm ghost danger') : null)))) : h('div', {class: 'empty', text: 'No properties yet'}), btn('Add property', () => recordForm('properties', null, {customer_id: id}), 'sm', 'plus')),
     card('Requests', rowsOf(reqs, 'requests', r => two(r.description.slice(0, 80), fmtDate(r.created_at)))),
     card('Quotes', rowsOf(quotes, 'quotes', q => two('Quote #' + docNo(q) + ' · ' + money(q.total_cents), q.property_address || fmtDate(q.created_at)))),
     card('Jobs', rowsOf(jobs, 'jobs', j => two(j.title, jobWhen(j)))),
@@ -794,7 +794,7 @@ PAGES.requests = async (root, id, params) => {
     const r = await api('requests/' + enc(id));
     root.append(crumb('#/requests', 'Requests'));
     const c = await api('customers/' + enc(r.customer_id)).catch(() => ({}));
-    const actions = [btn('Edit', () => recordForm('requests', r), '', 'edit')];
+    const actions = [btn('Edit', () => recordForm('requests', r), '', 'edit'), deleteButton('Delete', 'Delete this request from ' + (r.customer_name || 'this client') + '? Its photos are removed too' + (r.status === 'quoted' ? '; any quote made from it is kept' : '') + '. This can’t be undone.', 'requests/' + enc(r.id), () => { toast('Request deleted'); go('requests'); })];
     // A website lead becomes a client here; the same step fills in a draft quote from the request.
     if (c.lead || ['new', 'reviewing'].includes(r.status)) actions.push(btn(c.lead ? 'Convert to client' : 'Convert to quote', () => requestToClient(r, c), 'primary', c.lead ? 'users' : null));
     if (r.status === 'new') actions.unshift(btn('Mark as assessment', () => act(() => patch('requests', r.id, {status: 'reviewing'}, 'Request moved to assessment'))));
@@ -845,10 +845,7 @@ async function quoteDetail(root, id) {
   if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
   if (['declined', 'expired'].includes(q.status)) actions.push(btn('Revise and resend', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote reopened as a new version'); route(); })));
   // Quotes with a job can't be deleted; the server also keeps signed quotes and ones with a deposit.
-  if (!jobs.length && ME?.access !== 'crew') actions.push(btn('Delete', () => {
-    if (!confirm('Delete quote #' + docNo(q) + ' for ' + (q.customer_name || 'this client') + '? Its line items and history are removed. This can’t be undone.')) return;
-    act(async () => { await api('quotes/' + enc(q.id) + '/delete', 'POST', {}); toast('Quote #' + docNo(q) + ' deleted'); go(q.request_id ? 'requests/' + enc(q.request_id) : 'quotes'); });
-  }, 'ghost danger', 'trash'));
+  if (!jobs.length) actions.push(deleteButton('Delete', 'Delete quote #' + docNo(q) + ' for ' + (q.customer_name || 'this client') + '? Its line items and history are removed. This can’t be undone.', 'quotes/' + enc(q.id), () => { toast('Quote #' + docNo(q) + ' deleted'); go(q.request_id ? 'requests/' + enc(q.request_id) : 'quotes'); }));
   root.append(crumb('#/quotes', 'Quotes'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Quote #' + docNo(q)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('quotes', q.status), h('span', {text: 'for '}), clientLink(q.customer_id, q.customer_name)))), h('div', {class: 'actions'}, ...actions)));
 
@@ -858,7 +855,7 @@ async function quoteDetail(root, id) {
     tbody.append(h('tr', {class: it.optional ? 'optional-row' + (off ? ' off' : '') : ''},
       h('td', null, h('span', {class: 'cell-main', text: it.description}), it.optional ? h('span', {class: 'tag', text: 'Optional'}) : null),
       h('td', {class: 'num', text: String(it.quantity)}), h('td', {class: 'num', text: money(it.unit_price_cents)}), h('td', {class: 'num', text: off ? '—' : money(lineTotal(it))}),
-      h('td', {class: 'num'}, draft ? h('div', {class: 'actions'}, it.optional ? btn(it.selected ? 'Remove' : 'Include', () => act(async () => { await api('quote_line_items/' + enc(it.id), 'PATCH', {selected: !it.selected}); await api('workflows/quote-recalculate', 'POST', {id: q.id}); route(); }), 'sm') : null, btn('Edit', () => lineItemForm(q, it, items.length), 'sm ghost')) : null)));
+      h('td', {class: 'num'}, draft ? h('div', {class: 'actions'}, it.optional ? btn(it.selected ? 'Remove' : 'Include', () => act(async () => { await api('quote_line_items/' + enc(it.id), 'PATCH', {selected: !it.selected}); await api('workflows/quote-recalculate', 'POST', {id: q.id}); route(); }), 'sm') : null, btn('Edit', () => lineItemForm(q, it, items.length), 'sm ghost'), btn('Remove', () => act(async () => { if (!confirm('Remove “' + it.description.slice(0, 60) + '” from the quote?')) return; await api('quote_line_items/' + enc(it.id) + '/delete', 'POST', {}); toast('Line item removed'); route(); }), 'sm ghost danger')) : null)));
   }
   const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
     : emptyState('No line items', draft ? 'Add services like truck loads, appliance haul-away or labor hours.' : 'This quote was priced as a single total.');
@@ -911,6 +908,12 @@ async function requestOnQuote(q, items, main, draft) {
   if (r.email_link) body.append(h('p', null, h('a', {class: 'btn sm ghost', href: r.email_link, target: '_blank', rel: 'noopener noreferrer'}, icon('right'), h('span', {text: 'Open the original email in Gmail'}))));
   main.append(card('From the request', body, h('a', {class: 'btn sm ghost', href: '#/requests/' + enc(r.id), text: 'View request'}), draft && !already ? btn('Add as line item', addLine, 'sm', 'plus') : null));
   if (draft && !items.length) main.prepend(h('div', {class: 'note'}, h('span', {text: 'This quote was made from a request and has no line items yet. '}), h('button', {class: 'btn sm', type: 'button', text: 'Add “' + (r.description.length > 60 ? r.description.slice(0, 60) + '…' : r.description) + '” as a line item', onclick: addLine})));
+}
+// One Delete button for every record type: confirm, call the server (which refuses records worth keeping and
+// explains why), then go somewhere sensible. Hidden from crew accounts.
+const canDelete = () => ME?.access !== 'crew';
+function deleteButton(label, question, path, after, cls = 'ghost danger') {
+  return canDelete() ? btn(label, () => { if (!confirm(question)) return; act(async () => { const r = await api(path + '/delete', 'POST', {}); after(r); }); }, cls, 'trash') : null;
 }
 function sendQuoteDrawer(q, kind = 'quote') {
   const inv = kind === 'invoice';
@@ -1081,11 +1084,12 @@ async function jobDetail(root, id) {
   if (j.status === 'completed' && !invoices.length) actions.push(btn('Create invoice', () => act(async () => { const r = await api('workflows/job-to-invoice', 'POST', {id: j.id}); toast('Draft invoice created'); go('invoices/' + enc(r.id)); }), 'gold', 'invoice'));
   if (invoices.length) actions.push(h('a', {class: 'btn', href: '#/invoices/' + enc(invoices[0].id)}, icon('invoice'), h('span', {text: 'View invoice'})));
   if (window.JFComms) { const omw = window.JFComms.onMyWayButton(j); if (omw) actions.push(omw); }
+  if (!invoices.length) actions.push(deleteButton('Delete', 'Delete this job for ' + (j.customer_name || 'this client') + '? Its costs, photos, checklists and crew assignments are removed' + (j.quote_id ? ', and its quote can be converted again' : '') + '. This can’t be undone.', 'jobs/' + enc(j.id), () => { toast('Job deleted'); go(j.quote_id ? 'quotes/' + enc(j.quote_id) : 'jobs'); }));
   root.append(crumb('#/jobs', 'Jobs'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.customer_name || j.title}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: 'Job #' + shortId(j.id) + (j.title && j.title !== j.customer_name ? ' · ' + j.title : '') + ' · '}), clientLink(j.customer_id, 'Client record')))), h('div', {class: 'actions'}, ...actions)));
   const cost = expenses.reduce((n, e) => n + e.amount_cents, 0), revenue = j.quote_id ? j.quote_total_cents || 0 : j.price_cents || 0, weight = expenses.reduce((n, e) => n + (e.weight_lb || 0), 0);
   const expList = expenses.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Category'}), h('th', {class: 'num', text: 'Weight'}), h('th', {class: 'num', text: 'Amount'}), h('th', {class: 'num', text: ''}))),
-    h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, fmtDate(e.created_at))), h('td', {class: 'num', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn('Edit', () => recordForm('expenses', e), 'sm ghost')))))))
+    h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, fmtDate(e.created_at))), h('td', {class: 'num', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn('Edit', () => recordForm('expenses', e), 'sm ghost'), canDelete() ? btn('Remove', () => { if (!confirm('Remove this ' + e.category.toLowerCase() + ' cost (' + money(e.amount_cents) + ')?')) return; act(async () => { await api('expenses/' + enc(e.id) + '/delete', 'POST', {}); toast('Cost removed'); route(); }); }, 'sm ghost danger') : null))))))
     : emptyState('No costs recorded', 'Log dump tickets, labor and fuel to see actual profit on this job.');
   const main = h('div', {class: 'stack'},
     card('Visit', h('div', {class: 'card-body'}, props([['When', jobWhen(j)], ['Service location', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
@@ -1123,6 +1127,7 @@ async function invoiceDetail(root, id) {
   if (['sent', 'partial'].includes(inv.status) && stripeOn) actions.push(btn('Copy payment link', () => act(async () => { const r = await api('invoices/' + enc(inv.id) + '/pay-link', 'POST', {}); try { await navigator.clipboard.writeText(r.url); toast('Stripe payment link copied (' + money(r.amount) + ') — text or email it to the client'); } catch { prompt('Copy this payment link:', r.url); } }), '', 'card'));
   actions.push(h('a', {class: 'btn', href: '/print/invoice/' + enc(inv.id), target: '_blank', rel: 'noopener'}, icon('invoice'), h('span', {text: 'Print / PDF'})));
   if (['sent', 'partial'].includes(inv.status)) actions.push(btn('Record payment', () => paymentForm(inv), 'gold', 'card'));
+  if (inv.status === 'draft') actions.push(deleteButton('Delete', 'Delete draft invoice #' + docNo(inv) + '? The job can be invoiced again. This can’t be undone.', 'invoices/' + enc(inv.id), r => { toast('Invoice deleted'); go(r.jobId ? 'jobs/' + enc(r.jobId) : 'invoices'); }));
   if (['draft', 'sent'].includes(inv.status)) actions.push(btn('Void', () => { if (confirm('Void this invoice? This cannot be undone from the app.')) act(() => patch('invoices', inv.id, {status: 'void'}, 'Invoice voided')); }, 'danger'));
   root.append(crumb('#/invoices', 'Invoices'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Invoice #' + docNo(inv)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('invoices', inv.status), h('span', {text: 'for '}), clientLink(inv.customer_id, inv.customer_name)))), h('div', {class: 'actions'}, ...actions)));
