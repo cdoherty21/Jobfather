@@ -110,3 +110,38 @@ test('owners invite by email: a second owner sets their own password from the li
  assert.ok(ex.tables.users.some(u=>u.email==='sales@garbagegladiators.org'));assert.equal(ex.tables.password_resets,undefined);
  assert.ok(!JSON.stringify(ex.tables.users).includes('password_hash'));
 });
+
+test('team: owners first in their set order; workers can be deleted (owners and yourself can’t); owners change passwords',async()=>{
+ const c=makeClient();await c.signIn();
+ const me=(await c.call('auth/me')).body.id;
+ const ant=(await c.call('users','POST',{name:'Anthony',username:'anthony',password:'anthony-password-123',role:'owner'})).body.id;
+ const eth=(await c.call('users','POST',{name:'Ethan',email:'ethan@example.com',password:'ethan-password-12345',role:'member',access:'crew'})).body.id;
+ await c.env.DB.prepare('UPDATE users SET list_position=1 WHERE id=?').bind(ant).run();await c.env.DB.prepare('UPDATE users SET list_position=2 WHERE id=?').bind(me).run();
+ assert.deepEqual((await c.call('users')).body.map(u=>u.name||u.username).slice(0,3),['Anthony','Owner','Ethan']);
+ // Ethan has history: a time entry and an upcoming job.
+ const e=makeClient();Object.assign(e.env,c.env);await e.signIn('ethan@example.com','ethan-password-12345');
+ await e.call('time/clock-in','POST',{});await e.call('time/clock-out','POST',{});
+ const cust=(await c.call('customers','POST',{name:'Jane'})).body.id;
+ const job=(await c.call('jobs','POST',{customer_id:cust,status:'scheduled',scheduled_start:'2027-01-05T15:00:00.000Z'})).body.id;
+ await c.call('jobs/'+encodeURIComponent(job)+'/crew','POST',{userIds:[eth]});
+ // Owners and yourself can't be deleted.
+ assert.equal((await c.call('users/'+ant+'/delete','POST',{})).status,400);
+ assert.equal((await c.call('users/'+me+'/delete','POST',{})).status,400);
+ assert.equal((await e.call('users/'+eth+'/delete','POST',{})).status,403,'crew can’t delete');
+ assert.equal((await c.call('users/'+eth+'/delete','POST',{})).status,200);
+ assert.ok(!(await c.call('users')).body.some(u=>u.id===eth),'gone from the team list');
+ assert.equal((await e.call('auth/me')).status,401,'signed out');
+ assert.equal((await e.signIn('ethan@example.com','ethan-password-12345')).status,401,'can’t sign in');
+ const range='from='+new Date(Date.now()-3600000).toISOString()+'&to='+new Date(Date.now()+3600000).toISOString();
+ assert.equal((await c.call('time/entries?'+range)).body.filter(t=>t.user_id===eth)[0].user_name,'Ethan','timesheet history kept');
+ assert.equal((await c.call('jobs/'+encodeURIComponent(job)+'/crew')).body.length??0,0,'removed from upcoming jobs');
+ assert.ok(!(await c.call('team/members')).body.some(m=>m.id===eth),'not offered for new jobs');
+ // The email can be used again.
+ assert.equal((await post(c,'/api/auth/signup',{name:'Ethan Again',email:'ethan@example.com',password:'ethan-password-67890'})).status,200);
+ assert.ok((await c.call('users')).body.some(u=>u.email==='ethan@example.com'&&!u.approved));
+ // Owners change each other's password; your own needs the current one.
+ assert.equal((await c.call('users/'+ant,'PATCH',{password:'new-anthony-pass-1'})).status,200);
+ const a=makeClient();Object.assign(a.env,c.env);assert.equal((await a.signIn('anthony','new-anthony-pass-1')).status,200);
+ assert.equal((await a.call('account/password','POST',{current:'wrong-password-123',next:'another-pass-12345'})).status,400);
+ assert.equal((await a.call('account/password','POST',{current:'new-anthony-pass-1',next:'another-pass-12345'})).status,200);
+});

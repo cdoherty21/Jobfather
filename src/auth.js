@@ -21,7 +21,7 @@ export async function audit(db,userId,action,detail){
 export async function currentUser(request,env){
  const token=cookieValue(request,COOKIE);
  if(!token||token.length>100)return null;
- return await env.DB.prepare("SELECT u.id,u.username,u.name,u.email,u.role,u.access FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND u.disabled=0 AND u.approved=1").bind(await sha256(token)).first();
+ return await env.DB.prepare("SELECT u.id,u.username,u.name,u.email,u.role,u.access FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND u.disabled=0 AND u.approved=1 AND u.deleted_at IS NULL").bind(await sha256(token)).first();
 }
 
 async function tooMany(db,key,max){
@@ -39,7 +39,7 @@ export async function login(request,env){
  const db=env.DB,ip=request.headers.get('CF-Connecting-IP')||'unknown',ukey='u:'+username.toLowerCase(),ikey='ip:'+ip;
  if(await tooMany(db,ukey,MAX_USER_FAILS)||await tooMany(db,ikey,MAX_IP_FAILS))throw httpError(429,'Too many attempts. Wait 15 minutes and try again.');
  // Sign in with email address or username.
- let user=await db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE OR (email IS NOT NULL AND lower(email)=lower(?)) ORDER BY username=? COLLATE NOCASE DESC LIMIT 1').bind(username,username,username).first();
+ let user=await db.prepare('SELECT * FROM users WHERE deleted_at IS NULL AND (username=? COLLATE NOCASE OR (email IS NOT NULL AND lower(email)=lower(?))) ORDER BY username=? COLLATE NOCASE DESC LIMIT 1').bind(username,username,username).first();
  // First sign-in: with no accounts yet, "owner" + the DEV_PASSWORD secret creates the owner account.
  if(!user){
   // (Self sign-ups waiting for approval don't count: they can't stop the owner from setting up.)
@@ -108,7 +108,27 @@ export async function updateAccount(request,env,user){
 const requireOwner=user=>{if(user.role!=='owner')throw httpError(403,'Only an owner can manage team members');};
 export async function listUsers(env,user){
  requireOwner(user);
- return (await env.DB.prepare("SELECT id,username,name,email,role,access,hourly_rate_cents,disabled,approved,password_hash='!invite' AS invited,created_at,totp_enabled_at IS NOT NULL AS mfa FROM users ORDER BY approved,created_at").all()).results;
+ return (await env.DB.prepare("SELECT id,username,name,email,role,access,hourly_rate_cents,disabled,approved,password_hash='!invite' AS invited,created_at,totp_enabled_at IS NOT NULL AS mfa FROM users WHERE deleted_at IS NULL ORDER BY role='owner' DESC,coalesce(list_position,9999),approved DESC,created_at").all()).results;
+}
+// Removes a worker: they can't sign in and leave the team list, but their name stays on past timesheets and jobs.
+// Owners and your own account can't be removed. Their email is freed so it can be used again.
+export async function deleteUser(env,user,id){
+ requireOwner(user);
+ const t=await env.DB.prepare('SELECT id,username,name,email,role FROM users WHERE id=? AND deleted_at IS NULL').bind(id).first();
+ if(!t)throw httpError(404,'User not found');
+ if(t.role==='owner')throw httpError(400,'Owners can’t be deleted');
+ if(t.id===user.id)throw httpError(400,'You can’t delete your own account');
+ const open="SELECT id FROM jobs WHERE status IN ('unscheduled','scheduled','in_progress')";
+ await env.DB.batch([
+  env.DB.prepare("UPDATE users SET disabled=1,deleted_at=datetime('now'),email=NULL,username=substr('deleted-'||substr(id,1,8)||'-'||username,1,64) WHERE id=?").bind(id),
+  env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM password_resets WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM push_subscriptions WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM crew_members WHERE user_id=?').bind(id),
+  env.DB.prepare(`DELETE FROM job_assignments WHERE user_id=? AND job_id IN (${open})`).bind(id),
+ ]);
+ await audit(env.DB,user.id,'user.deleted',(t.name||t.username)+(t.email?' <'+t.email+'>':''));
+ return {deleted:true};
 }
 // Owners add people by email (they get a "set your password" link) or with a username + temporary password.
 export async function createUser(request,env,user,origin){

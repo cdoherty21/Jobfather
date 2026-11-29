@@ -1,6 +1,7 @@
 // Entry point: public routes, session auth, then the signed-in app and API.
 import {mfaStatus,mfaSetup,mfaEnable,mfaDisable,completeChallenge} from './mfa.js';
 import {exportData} from './backup.js';
+import {deleteUser} from './auth.js';
 import {hubRequest,createHubLink,hubLinkStatus,revokeHubLinks,sendQuote,reviseQuote,quoteActivity,deliveryOptions,getHubSettings,saveHubSettings} from './hub.js';
 import {listNotifications,markNotificationsRead} from './notify.js';
 import {listRules,saveRule,listRuns,decideRun,automationsTick,automationsScheduled,listTasks,saveTask} from './automations.js';
@@ -164,8 +165,8 @@ async function route(request,env,ctx){
  if(path==='/api/account/password'&&method==='POST'){await changePassword(request,env,user);return json({ok:true});}
  if(path==='/api/users'&&method==='GET')return json(await listUsers(env,user));
  if(path==='/api/users'&&method==='POST')return json(await createUser(request,env,user,origin),201);
- m=/^\/api\/users\/([0-9a-f-]{36})\/(link|decide)$/.exec(path);
- if(m&&method==='POST'){const b=await request.json();return json(m[2]==='link'?await ACCOUNTS.sendLink(env,user,m[1],b,origin):await ACCOUNTS.decideSignup(env,user,m[1],b));}
+ m=/^\/api\/users\/([0-9a-f-]{36})\/(link|decide|delete)$/.exec(path);
+ if(m&&method==='POST'){const b=await request.json();if(m[2]==='delete')return json(await deleteUser(env,user,m[1]));return json(m[2]==='link'?await ACCOUNTS.sendLink(env,user,m[1],b,origin):await ACCOUNTS.decideSignup(env,user,m[1],b));}
  m=/^\/api\/users\/([0-9a-f-]{36})$/.exec(path);
  if(m&&method==='PATCH'){await updateUser(request,env,user,m[1]);return json({ok:true});}
  if(path==='/api/audit'&&method==='GET'){if(user.role!=='owner')return json({error:'Owners only'},403);return json((await env.DB.prepare('SELECT a.action,a.detail,a.created_at,u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100').all()).results);}
