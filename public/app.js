@@ -884,7 +884,7 @@ async function quoteDetail(root, id) {
   if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
   if (['declined', 'expired'].includes(q.status)) actions.push(btn('Revise and resend', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote reopened as a new version'); route(); })));
   // Quotes with a job can't be deleted; the server also keeps signed quotes and ones with a deposit.
-  if (!jobs.length) actions.push(deleteButton('Delete', 'Delete quote #' + docNo(q) + ' for ' + (q.customer_name || 'this client') + '? Its line items and history are removed. This can’t be undone.', 'quotes/' + enc(q.id), () => { toast('Quote #' + docNo(q) + ' deleted'); go(q.request_id ? 'requests/' + enc(q.request_id) : 'quotes'); }));
+  actions.push(deleteButton('Delete', 'Delete quote #' + docNo(q) + ' for ' + (q.customer_name || 'this client') + '? Its line items and history are removed. This can’t be undone.', 'quotes/' + enc(q.id), () => { toast('Quote #' + docNo(q) + ' deleted'); go(q.request_id ? 'requests/' + enc(q.request_id) : 'quotes'); }, 'ghost danger', jobs.length ? 'This quote has a job, so it can’t be deleted. If the job was a mistake, delete the job first, then the quote.' : null));
   root.append(crumb('#/quotes', 'Quotes'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: 'Quote #' + docNo(q)}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('quotes', q.status), h('span', {text: 'for '}), clientLink(q.customer_id, q.customer_name)))), h('div', {class: 'actions'}, ...actions)));
 
@@ -956,9 +956,10 @@ async function requestOnQuote(q, items, main, draft) {
 }
 // One Delete button for every record type: confirm, call the server (which refuses records worth keeping and
 // explains why), then go somewhere sensible. Hidden from crew accounts.
-const canDelete = () => ME?.access !== 'crew';
-function deleteButton(label, question, path, after, cls = 'ghost danger') {
-  return canDelete() ? btn(label, () => { if (!confirm(question)) return; act(async () => { const r = await api(path + '/delete', 'POST', {}); after(r); }); }, cls, 'trash') : null;
+const canDelete = () => ME?.role === 'owner' || ME?.access !== 'crew';
+// blocked: a reason it can't be deleted; the button still shows and explains instead of silently disappearing.
+function deleteButton(label, question, path, after, cls = 'ghost danger', blocked = null) {
+  return canDelete() ? btn(label, () => { if (blocked) { alert(blocked); return; } if (!confirm(question)) return; act(async () => { const r = await api(path + '/delete', 'POST', {}); after(r); }); }, cls, 'trash') : null;
 }
 function sendQuoteDrawer(q, kind = 'quote') {
   const inv = kind === 'invoice';
@@ -1129,7 +1130,7 @@ async function jobDetail(root, id) {
   if (j.status === 'completed' && !invoices.length) actions.push(btn('Create invoice', () => act(async () => { const r = await api('workflows/job-to-invoice', 'POST', {id: j.id}); toast('Draft invoice created'); go('invoices/' + enc(r.id)); }), 'gold', 'invoice'));
   if (invoices.length) actions.push(h('a', {class: 'btn', href: '#/invoices/' + enc(invoices[0].id)}, icon('invoice'), h('span', {text: 'View invoice'})));
   if (window.JFComms) { const omw = window.JFComms.onMyWayButton(j); if (omw) actions.push(omw); }
-  if (!invoices.length) actions.push(deleteButton('Delete', 'Delete this job for ' + (j.customer_name || 'this client') + '? Its costs, photos, checklists and crew assignments are removed' + (j.quote_id ? ', and its quote can be converted again' : '') + '. This can’t be undone.', 'jobs/' + enc(j.id), () => { toast('Job deleted'); go(j.quote_id ? 'quotes/' + enc(j.quote_id) : 'jobs'); }));
+  actions.push(deleteButton('Delete', 'Delete this job for ' + (j.customer_name || 'this client') + '? Its costs, photos, checklists and crew assignments are removed' + (j.quote_id ? ', and its quote can be converted again' : '') + '. This can’t be undone.', 'jobs/' + enc(j.id), () => { toast('Job deleted'); go(j.quote_id ? 'quotes/' + enc(j.quote_id) : 'jobs'); }, 'ghost danger', invoices.length ? 'This job has an invoice, so it’s kept for your records. To take it off the schedule, use Edit and set the status to Cancelled. (If the invoice is still a draft, delete the invoice first, then the job.)' : null));
   root.append(crumb('#/jobs', 'Jobs'));
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.customer_name || j.title}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: 'Job #' + shortId(j.id) + (j.title && j.title !== j.customer_name ? ' · ' + j.title : '') + ' · '}), clientLink(j.customer_id, 'Client record')))), h('div', {class: 'actions'}, ...actions)));
   const cost = expenses.reduce((n, e) => n + e.amount_cents, 0), revenue = j.quote_id ? j.quote_total_cents || 0 : j.price_cents || 0, weight = expenses.reduce((n, e) => n + (e.weight_lb || 0), 0);
