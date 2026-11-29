@@ -121,11 +121,11 @@ function toast(msg, error, action) {
 
 /* ---------- Drawer forms ---------- */
 const FIELDS = {
-  customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {row: [{k: 'phone', label: 'Phone', type: 'tel'}, {k: 'email', label: 'Email', type: 'email'}]}, {k: 'address', label: 'Address', type: 'address', createOnly: true, hint: 'Start typing and pick the matching address. Saved as the client’s property.'}, {k: 'job_notes', label: 'Job notes', type: 'textarea', createOnly: true, ph: 'What needs to go? Items, volume, stairs/access, preferred dates…', hint: 'Saved as a new request for this client so it’s ready to quote.'}, {row: [{k: 'tax_exempt', label: 'Tax-exempt client', type: 'bool', when: () => ME?.taxOn}, {k: 'tax_exempt_id', label: 'Exemption certificate #', when: () => ME?.taxOn}]}],
-  properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'address', label: 'Street address', type: 'address', req: true}],
+  customers: [{k: 'name', label: 'Client name', req: true, ph: 'e.g. Acme Storage or Jane Smith'}, {row: [{k: 'phone', label: 'Phone', type: 'tel'}, {k: 'email', label: 'Email', type: 'email'}]}, {k: 'addresses', type: 'addresses', createOnly: true}, {k: 'billing', type: 'billing', editOnly: true}, {k: 'job_notes', label: 'Job notes', type: 'textarea', createOnly: true, ph: 'What needs to go? Items, volume, stairs/access, preferred dates…', hint: 'Saved as a new request for this client so it’s ready to quote.'}, {row: [{k: 'tax_exempt', label: 'Tax-exempt client', type: 'bool', when: () => ME?.taxOn}, {k: 'tax_exempt_id', label: 'Exemption certificate #', when: () => ME?.taxOn}]}],
+  properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'site', type: 'site'}],
   requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
-  quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}, {k: 'deposit_pct_bps', label: 'Or deposit as % of total', type: 'pct', hint: 'If set, the deposit follows the total (e.g. 25). Leave empty to use the amount above.'}],
-  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Property', type: 'property'}, {k: 'price_cents', label: 'Price', type: 'money', when: v => !v.quote_id, hint: 'What you’ll charge, before tax. The invoice starts from this. (Jobs made from a quote use the quote’s total.)'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Service location', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}, {k: 'deposit_pct_bps', label: 'Or deposit as % of total', type: 'pct', hint: 'If set, the deposit follows the total (e.g. 25). Leave empty to use the amount above.'}],
+  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Service location', type: 'property'}, {k: 'instructions', label: 'Job Description', type: 'textarea', ph: 'What needs to be done: items, access, gate code, parking, who to call on arrival…', hint: 'Your crew sees this on their phone.'}, {k: 'price_cents', label: 'Price', type: 'money', when: v => !v.quote_id, hint: 'What you’ll charge, before tax. The invoice starts from this. (Jobs made from a quote use the quote’s total.)'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
 };
@@ -176,16 +176,17 @@ function select(opts, value, placeholder = 'Select…') {
 function recordForm(table, record, prefill = {}, after) {
   const editing = !!record, noun = NOUN[table];
   openDrawer((editing ? 'Edit ' : 'New ') + noun, async body => {
-    const controls = {}, values = {...prefill, ...(record || {})};
+    const controls = {}, special = {}, values = {...prefill, ...(record || {})};
     let propertySel = null, schedule = null, newClient = null, created = null;
     const loadProperties = async customerId => {
       if (!propertySel) return;
       propertySel.disabled = customerId === NEW_CLIENT;
       if (customerId === NEW_CLIENT) { propertySel.replaceChildren(h('option', {value: '', text: 'Uses the new client’s address (if entered)'})); return; }
       const opts = customerId ? await options('properties?' + qs({customer_id: customerId, limit: 100}), p => p.address) : [];
-      propertySel.replaceChildren(h('option', {value: '', text: customerId ? (opts.length ? 'No property' : 'No properties for this client') : 'Choose a client first'}));
+      propertySel.replaceChildren(h('option', {value: '', text: customerId ? (opts.length ? 'No service location' : 'No sites saved for this client') : 'Choose a client first'}));
       for (const [v, l] of opts) propertySel.append(h('option', {value: v, text: l}));
       if (values.property_id) propertySel.value = values.property_id;
+      else if (opts.length === 1 && !editing) propertySel.value = opts[0][0];// one site: use it
     };
     const build = async f => {
       if (f.when && !f.when(values)) return null;
@@ -204,6 +205,9 @@ function recordForm(table, record, prefill = {}, after) {
         controls[f.k] = {c, f};
         return h('div', null, field(f.label + (f.req ? '' : ' (optional)'), picker.input, allowNew && !v ? 'Start typing a name, phone or email. Not on file yet? Choose “Add new client”.' : null), newClient ? newClient.node : null);
       }
+      else if (f.type === 'addresses') { const a = addressPair(); special[f.k] = {f, a}; return a.node; }
+      else if (f.type === 'billing') { const a = addressParts(billingParts(record), 'Billing Address'); special[f.k] = {f, a}; return a.node; }
+      else if (f.type === 'site') { const a = addressParts(record ? (record.street ? record : splitAddress(record.address)) : {}, 'Site Address'); special[f.k] = {f, a}; return a.node; }
       else if (f.type === 'schedule') { schedule = scheduleInput(values); return h('div', {class: 'field'}, h('label', {text: f.label}), schedule.node, f.hint ? h('div', {class: 'hint', text: f.hint}) : null); }
       else if (f.type === 'property') { c = propertySel = h('select'); }
       else if (f.type === 'job') c = select(await options('jobs?limit=100', r => r.title + ' · ' + (r.customer_name || '')), v, 'Select a job');
@@ -242,6 +246,14 @@ function recordForm(table, record, prefill = {}, after) {
         if (!raw) { if (editing && f.type !== 'status' && f.type !== 'money' && record[k] != null) out[k] = null; continue; }
         out[k] = f.type === 'money' ? Math.round(Number(raw) * 100) : f.type === 'number' ? Number(raw) : f.type === 'datetime' ? new Date(raw).toISOString() : raw;
       }
+      // Addresses: billing goes on the client; a site address is a property (edited separately from billing).
+      const nul = p => p && Object.fromEntries(PARTS.map(k => [k, p[k] || null]));
+      for (const {f, a} of Object.values(special)) {
+        const v = nul(a.collect());
+        if (f.type === 'addresses') out.addresses = v ? a.collect() : null;
+        else if (f.type === 'billing') { const b = toBilling(v); if (PARTS.some(k => (b['billing_' + k] || null) !== (record?.['billing_' + k] || null))) Object.assign(out, b); }
+        else if (f.type === 'site') { if (!v) throw new Error('Enter the site address'); Object.assign(out, v); }
+      }
       if (sched) {
         if (sched.scheduled_start) Object.assign(out, sched);
         else if (editing && record.scheduled_start) { Object.assign(out, {scheduled_start: null, scheduled_end: null}); if ((out.status || record.status) === 'scheduled') out.status = 'unscheduled'; }
@@ -265,17 +277,22 @@ function recordForm(table, record, prefill = {}, after) {
 const NEW_CLIENT = '__new_client';
 // Creates a client the same way as the Clients page: the address becomes a property, job notes become a request.
 async function createClient(d) {
-  const {address, job_notes, ...core} = d;
-  const res = await api('customers', 'POST', core);
-  const propertyId = address ? (await api('properties', 'POST', {customer_id: res.id, address})).id : null;
+  const {address, addresses, job_notes, ...core} = d;
+  const clean = p => p && Object.fromEntries(PARTS.map(k => [k, p[k] || null]));
+  const billing = clean(addresses?.billing), site = clean(addresses?.site) || (address ? {address} : null);
+  const res = await api('customers', 'POST', {...core, ...(billing ? toBilling(billing) : {})});
+  const propertyId = site ? (await api('properties', 'POST', {customer_id: res.id, ...site})).id : null;
   if (job_notes) await api('requests', 'POST', {customer_id: res.id, description: job_notes});
   return {id: res.id, name: core.name, propertyId, notes: !!job_notes};
 }
 // Inline "new client" section for pickers, built from the same fields as the client form.
 function newClientFields(withNotes) {
   const inputs = {};
+  let pair = null;
   const make = f => {
     if (f.when && !f.when({})) return '';
+    if (f.editOnly) return '';
+    if (f.type === 'addresses') { pair = addressPair(); return pair.node; }
     if (f.type === 'bool') { const c = h('input', {type: 'checkbox'}); inputs[f.k] = c; return h('label', {class: 'field check'}, c, h('span', {text: f.label})); }
     const c = f.type === 'address' ? addressInput('') : f.type === 'textarea' ? h('textarea', {placeholder: f.ph || ''}) : h('input', {type: f.type || 'text', placeholder: f.ph || '', maxLength: 4000});
     inputs[f.k] = c;
@@ -289,7 +306,7 @@ function newClientFields(withNotes) {
   return {
     node,
     show(on, name) { node.hidden = !on; inputs.name.required = on; if (!on) return; if (name && !inputs.name.value) inputs.name.value = name; (inputs.name.value ? inputs.phone || inputs.name : inputs.name).focus(); },
-    collect() { const out = {}; for (const [k, c] of Object.entries(inputs)) { if (c.type === 'checkbox') { if (c.checked) out[k] = true; continue; } const v = c.value.trim(); if (v) out[k] = v; } if (!out.name) throw new Error('Enter the new client’s name'); return out; },
+    collect() { const out = {}; if (pair) out.addresses = pair.collect(); for (const [k, c] of Object.entries(inputs)) { if (c.type === 'checkbox') { if (c.checked) out[k] = true; continue; } const v = c.value.trim(); if (v) out[k] = v; } if (!out.name) throw new Error('Enter the new client’s name'); return out; },
   };
 }
 
@@ -345,14 +362,14 @@ function scheduleInput(v) {
 /* ---------- Address autofill ---------- */
 // Text input with a suggestion dropdown (ARIA combobox). Typing freely is always allowed.
 let acSeq = 0;
-function addressInput(value) {
+function addressInput(value, onPick) {
   const listId = 'ac' + (++acSeq);
   const input = h('input', {value, autocomplete: 'off', spellcheck: false, placeholder: 'Start typing an address…', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId, maxLength: 300});
   const list = h('div', {class: 'ac-list', id: listId, role: 'listbox', hidden: true});
   h('div', {class: 'ac'}, input, list);
   let timer, seq = 0, items = [], active = -1;
   const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; };
-  const choose = i => { input.value = items[i].label; close(); input.dispatchEvent(new Event('change')); };
+  const choose = i => { if (onPick && items[i].street) { input.value = items[i].street; onPick(items[i]); } else input.value = items[i].label; close(); input.dispatchEvent(new Event('change')); };
   const paint = () => {
     list.replaceChildren(...(items.length ? items.map((it, i) => h('div', {role: 'option', id: listId + '-' + i, 'aria-selected': String(i === active), onmousedown: e => { e.preventDefault(); choose(i); }}, icon('pin'), h('span', {text: it.label}))) : [h('div', {class: 'ac-empty', text: 'No matches — keep typing, or just enter the address as is.'})]));
     list.hidden = false; input.setAttribute('aria-expanded', 'true');
@@ -373,6 +390,56 @@ function addressInput(value) {
   input.addEventListener('blur', () => setTimeout(close, 100));
   return input;
 }
+
+/* ---------- Address parts (billing / site) ---------- */
+// Splits an older one-line address ("12 Elm St, Apt 4, Penfield, NY 14526") so it can be edited field by field.
+function splitAddress(line) {
+  const parts = String(line || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (!parts.length) return {};
+  const out = {street: parts[0]}; let rest = parts.slice(1);
+  if (rest.length && /^(usa|us|united states)$/i.test(rest[rest.length - 1])) rest = rest.slice(0, -1);
+  const m = /^([A-Za-z .]{2,30}?)\s*(\d{5}(?:-\d{4})?)?$/.exec(rest[rest.length - 1] || '');
+  if (rest.length >= 2 && m) { out.state = m[1]; out.zip = m[2] || ''; rest = rest.slice(0, -1); }
+  if (rest.length) { out.city = rest.pop(); }
+  if (rest.length) out.unit = rest.join(', ');
+  return out;
+}
+const PARTS = ['street', 'unit', 'city', 'state', 'zip'];
+// One address: street (with suggestions that fill the rest), unit, then city / state / ZIP on one row.
+function addressParts(init = {}, title) {
+  const inp = {};
+  inp.unit = h('input', {value: init.unit || '', maxLength: 60, autocomplete: 'off', placeholder: 'Apt, suite or unit'});
+  inp.city = h('input', {value: init.city || '', maxLength: 100, autocomplete: 'off'});
+  inp.state = h('input', {value: init.state || '', maxLength: 30, autocomplete: 'off', placeholder: 'NY'});
+  inp.zip = h('input', {value: init.zip || '', maxLength: 10, inputMode: 'numeric', autocomplete: 'off'});
+  inp.street = addressInput(init.street || '', it => { inp.city.value = it.city || inp.city.value; inp.state.value = it.state || inp.state.value; inp.zip.value = it.zip || inp.zip.value; inp.unit.focus(); });
+  const head = title ? h('div', {class: 'addr-title', text: title}) : null;
+  const node = h('div', {class: 'addr'}, head, field('Street address', inp.street), field('Apartment, suite or unit (optional)', inp.unit),
+    h('div', {class: 'addr-row'}, field('City', inp.city), field('State', inp.state), field('ZIP code', inp.zip)));
+  return {
+    node, head,
+    // Parts, or null when left empty. A partly filled address must at least have a street.
+    collect() {
+      const v = Object.fromEntries(PARTS.map(k => [k, inp[k].value.trim()]));
+      if (!PARTS.some(k => v[k])) return null;
+      if (!v.street) { inp.street.focus(); throw new Error('Enter the street address' + (title ? ' (' + title.toLowerCase() + ')' : '')); }
+      return v;
+    },
+  };
+}
+// The "new client" address: one Billing & Site address, or two when the site is different. Typing is kept when
+// the box is ticked or unticked.
+function addressPair(init = {}) {
+  const billing = addressParts(init.billing, 'Billing & Site Address'), site = addressParts(init.site, 'Site Address');
+  const different = h('input', {type: 'checkbox'});
+  const siteWrap = h('div', {class: 'addr-site', hidden: true}, site.node);
+  different.addEventListener('change', () => { siteWrap.hidden = !different.checked; billing.head.textContent = different.checked ? 'Billing Address' : 'Billing & Site Address'; });
+  const node = h('div', {class: 'addr-pair'}, billing.node, h('label', {class: 'check-inline addr-toggle'}, different, h('span', {text: 'Site address is different from billing address'})), siteWrap);
+  return {node, collect() { const b = billing.collect(); return {billing: b, site: different.checked ? site.collect() : b}; }};
+}
+const billingParts = r => Object.fromEntries(PARTS.map(k => [k, r?.['billing_' + k] || '']));
+const toBilling = p => Object.fromEntries(PARTS.map(k => ['billing_' + k, p ? p[k] || null : null]));
+const formatParts = p => p ? [p.street, p.unit, p.city, [p.state, p.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
 
 /* ---------- Client search box ---------- */
 // Combobox over existing clients (name, phone or email). The selected client id lives in a hidden input so
@@ -562,13 +629,14 @@ async function listPage(root, params, cfg) {
   const status = params.get('status') || '', page = Math.max(0, Number(params.get('page')) || 0), q = params.get('q') || '';
   const size = 25;
   const [rows, dash] = await Promise.all([
-    api(cfg.table + '?' + qs({limit: size + 1, offset: page * size, status: status || null, q: q || null})),
+    api(cfg.table + '?' + qs({limit: size + 1, offset: page * size, status: status || null, q: q || null, ...(cfg.query ? cfg.query(params) : {})})),
     cfg.tabs ? api('dashboard') : null,
   ]);
   const more = rows.length > size; rows.length = Math.min(rows.length, size);
   root.append(pageHead(cfg.title, cfg.sub, cfg.extra ? cfg.extra() : null, cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
   const card = h('div', {class: 'card'});
-  const link = o => '#/' + cfg.path + (qs(o) ? '?' + qs(o) : '');
+  const keep = cfg.keep ? cfg.keep(params) : {};
+  const link = o => '#/' + cfg.path + (qs({...keep, ...o}) ? '?' + qs({...keep, ...o}) : '');
   if (cfg.tabs) {
     const counts = dash.status[cfg.table] || {}, total = Object.values(counts).reduce((a, b) => a + b, 0);
     const tabs = h('div', {class: 'tabs', role: 'tablist'});
@@ -576,6 +644,7 @@ async function listPage(root, params, cfg) {
       tabs.append(h('a', {href: link({status: s}), class: s === status ? 'active' : '', role: 'tab', 'aria-selected': s === status}, h('span', {text: label}), h('span', {class: 'count', text: s ? counts[s] || 0 : total})));
     card.append(tabs);
   }
+  if (cfg.views) card.append(h('div', {class: 'tabs', role: 'tablist'}, ...cfg.views(params).map(([href, label, on]) => h('a', {href, class: on ? 'active' : '', role: 'tab', 'aria-selected': on, text: label}))));
   if (cfg.search) {
     const input = h('input', {type: 'search', placeholder: 'Search by name', value: q, 'aria-label': 'Search ' + cfg.title.toLowerCase()});
     let t; input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { location.hash = link({q: input.value.trim()}); }, 300); });
@@ -652,8 +721,12 @@ PAGES[''] = async root => {
 
 PAGES.clients = async (root, id, params) => {
   if (id) return clientDetail(root, id);
+  // Leads (from website/email requests, no quote or job yet) are kept apart from clients.
+  const leads = params.get('leads') === '1';
   await listPage(root, params, {table: 'customers', path: 'clients', title: 'Clients', newLabel: 'New client', search: true,
-    emptyTitle: 'Add your first client', emptyText: 'Clients hold properties, requests, quotes, jobs and invoices.',
+    query: () => ({lead: leads ? 1 : 0}), keep: () => (leads ? {leads: 1} : {}),
+    views: () => [['#/clients', 'Clients', !leads], ['#/clients?leads=1', 'Leads', leads]],
+    emptyTitle: leads ? 'No leads' : 'Add your first client', emptyText: leads ? 'People who sent a request from your website appear here until you quote them or book a job.' : 'Clients hold properties, requests, quotes, jobs and invoices.',
     href: r => '#/clients/' + enc(r.id),
     cols: [
       {label: 'Name', render: r => h('div', {class: 'person'}, initials(r.name), two(r.name, r.email))},
@@ -666,7 +739,7 @@ async function clientDetail(root, id) {
   const [props_, reqs, quotes, jobs, invoices] = await Promise.all(['properties', 'requests', 'quotes', 'jobs', 'invoices'].map(t => api(t + '?' + qs({customer_id: id, limit: 100}))));
   const newMenu = dropdown('New', [['Property', () => recordForm('properties', null, {customer_id: id})], ['Request', () => recordForm('requests', null, {customer_id: id}, x => go('requests/' + enc(x)))], ['Quote', () => recordForm('quotes', null, {customer_id: id, total_cents: 0}, x => go('quotes/' + enc(x)))], ['Job', () => recordForm('jobs', null, {customer_id: id}, x => go('jobs/' + enc(x)))]]);
   root.append(crumb('#/clients', 'Clients'));
-  root.append(h('div', {class: 'detail-head'}, h('div', {class: 'detail-title'}, initials(c.name, true), h('div', null, h('h1', {text: c.name}), h('div', {class: 'meta'}, h('span', {text: 'Client since ' + fmtDate(c.created_at)})))),
+  root.append(h('div', {class: 'detail-head'}, h('div', {class: 'detail-title'}, initials(c.name, true), h('div', null, h('h1', {text: c.name}), h('div', {class: 'meta'}, c.lead ? h('span', {class: 'badge b-amber', text: 'Lead'}) : null, h('span', {text: (c.lead ? 'Lead since ' : 'Client since ') + fmtDate(c.created_at)})))),
     h('div', {class: 'actions'}, (window.JFComms && window.JFComms.contactButtons(c)) || (c.phone ? h('a', {class: 'btn', href: 'tel:' + c.phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call'})) : null), c.email ? h('a', {class: 'btn', href: 'mailto:' + c.email}, icon('mail'), h('span', {text: 'Email'})) : null, btn('Edit', () => recordForm('customers', c), '', 'edit'), newMenu)));
   const owed = invoices.filter(i => ['sent', 'partial'].includes(i.status)).reduce((n, i) => n + i.total_cents - i.paid_cents, 0);
   const rowsOf = (items, type, render) => items.length ? h('ul', {class: 'list-plain'}, ...items.map(x => h('li', null, h('a', {href: '#/' + type + '/' + enc(x.id)}, render(x)), badge(type, x.status)))) : h('div', {class: 'empty', text: 'None yet'});
@@ -677,7 +750,7 @@ async function clientDetail(root, id) {
     card('Jobs', rowsOf(jobs, 'jobs', j => two(j.title, jobWhen(j)))),
     card('Invoices', rowsOf(invoices, 'invoices', i => two('Invoice #' + docNo(i) + ' · ' + money(i.total_cents), i.job_title))));
   const side = h('div', {class: 'stack'},
-    card('Contact', h('div', {class: 'card-body'}, props([['Phone', c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—'], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—']]))),
+    card('Contact information', h('div', {class: 'card-body'}, props([['Name', c.name], ['Phone', c.phone ? h('a', {href: 'tel:' + c.phone.replace(/[^+0-9]/g, ''), text: c.phone}) : '—'], ['Email', c.email ? h('a', {href: 'mailto:' + c.email, text: c.email}) : '—'], ['Billing address', c.billing_street ? h('span', {class: 'addr-lines'}, h('span', {text: [c.billing_street, c.billing_unit].filter(Boolean).join(', ')}), h('br'), h('span', {text: [c.billing_city, [c.billing_state, c.billing_zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')})) : h('button', {class: 'btn sm ghost', type: 'button', text: 'Add billing address', onclick: () => recordForm('customers', c)})]]))),
     hubCard(c),
     card('Billing', h('div', {class: 'card-body'}, props([['Current balance', h('strong', {class: 'mono', text: money(owed)})], ['Lifetime invoiced', money(invoices.filter(i => i.status !== 'void').reduce((n, i) => n + i.total_cents, 0))], ['Lifetime paid', money(invoices.reduce((n, i) => n + i.paid_cents, 0))]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
@@ -898,7 +971,7 @@ async function jobDetail(root, id) {
     h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, fmtDate(e.created_at))), h('td', {class: 'num', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn('Edit', () => recordForm('expenses', e), 'sm ghost')))))))
     : emptyState('No costs recorded', 'Log dump tickets, labor and fuel to see actual profit on this job.');
   const main = h('div', {class: 'stack'},
-    card('Visit', h('div', {class: 'card-body'}, props([['When', jobWhen(j)], ['Property', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
+    card('Visit', h('div', {class: 'card-body'}, props([['When', jobWhen(j)], ['Service location', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
     card('Job costs', expList, btn('Add cost', () => recordForm('expenses', null, {job_id: j.id}), 'sm', 'plus')));
   const profit = revenue - cost;
   const side = h('div', {class: 'stack'},

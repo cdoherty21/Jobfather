@@ -152,3 +152,60 @@ test('invoice line items reach QuickBooks as separate lines that add up to the t
  assert.deepEqual(q.Line.map(l=>[l.Description,l.SalesItemLineDetail.Qty,l.SalesItemLineDetail.UnitPrice,l.Amount]),[['Full truck load',1,550,550],['Mattress fee',2,25,50]]);
  assert.equal(q.Line.reduce((n,l)=>n+l.Amount,0),600);
 });
+
+test('addresses: QuickBooks billing → billing, shipping → a site; matched not duplicated; address changes update; only billing is sent; leads wait',async()=>{
+ const {c,qb,syncAll}=await setup();
+ let t=Date.parse('2026-06-01T00:00:00Z');
+ const put=rec=>{const prev=qb.db.Customer.get(rec.Id);qb.db.Customer.set(rec.Id,{SyncToken:prev?String(Number(prev.SyncToken)+1):'0',...prev,...rec,MetaData:{LastUpdatedTime:new Date(t+=60000).toISOString()}});};
+ const addr=(l1,city,st,zip,l2)=>({Line1:l1,...(l2?{Line2:l2}:{}),City:city,CountrySubDivisionCode:st,PostalCode:zip});
+ // Already in Jobfather (with their own billing address and site) — must be matched, not duplicated.
+ const dana=(await c.call('customers','POST',{name:'Dana Wu',billing_street:'1 Oak St',billing_city:'Penfield',billing_state:'NY',billing_zip:'14526'})).body.id;
+ await c.call('properties','POST',{customer_id:dana,street:'1 Oak St',city:'Penfield',state:'NY',zip:'14526'});
+ const eve=(await c.call('customers','POST',{name:'Eve Stone',email:'eve@example.com'})).body.id;
+ put({Id:'501',DisplayName:'Acme Rentals',BillAddr:addr('PO Box 40','Rochester','NY','14604'),ShipAddr:addr('77 Main St','Fairport','NY','14450','Suite 3')});
+ put({Id:'502',DisplayName:'Ben Hart',BillAddr:addr('12 Pine Rd','Webster','New York','14580')});
+ put({Id:'503',DisplayName:'Carl Box',BillAddr:{Line1:'PO Box 9',Line2:'Penfield, NY 14526'}});
+ put({Id:'504',DisplayName:'Dana Wu',BillAddr:addr('9 Other Ave','Pittsford','NY','14534'),ShipAddr:addr('1 Oak Street','Penfield','NY','14526')});
+ put({Id:'505',DisplayName:'Eve M. Stone',PrimaryEmailAddr:{Address:'EVE@example.com'},BillAddr:addr('3 Elm St','Brighton','NY','14618')});
+ await syncAll();
+ const q=sql=>c.env.DB.prepare(sql).all().then(r=>r.results);
+ const byQb=async id=>(await q(`SELECT * FROM customers WHERE qb_id='${id}'`));
+ const props=async cid=>(await q(`SELECT address,qb_ship FROM properties WHERE customer_id='${cid}' ORDER BY address`));
+ const [acme]=await byQb('501');
+ assert.deepEqual([acme.billing_street,acme.billing_city,acme.billing_zip],['PO Box 40','Rochester','14604']);
+ assert.deepEqual(await props(acme.id),[{address:'77 Main St, Suite 3, Fairport, NY 14450',qb_ship:1}],'shipping address became the site');
+ const [ben]=await byQb('502');assert.equal(ben.billing_state,'NY');
+ assert.deepEqual(await props(ben.id),[{address:'12 Pine Rd, Webster, NY 14580',qb_ship:0}],'no shipping address: billed where the work is');
+ const [carl]=await byQb('503');assert.equal(carl.billing_street,'PO Box 9');assert.equal(carl.billing_city,'Penfield');
+ assert.deepEqual(await props(carl.id),[],'a PO box is never a site');
+ const [d]=await byQb('504');assert.equal(d.id,dana,'matched by name');assert.equal(d.billing_street,'1 Oak St','Jobfather’s billing address kept');
+ assert.equal((await props(dana)).length,1,'same site (1 Oak St = 1 Oak Street) not duplicated');
+ const [e]=await byQb('505');assert.equal(e.id,eve,'matched by email');
+ const count=async()=>(await q('SELECT (SELECT count(*) FROM customers) c,(SELECT count(*) FROM properties) p'))[0];
+ const before=await count();
+ // Importing again changes nothing.
+ for(const id of ['501','502','504'])put({Id:id});
+ await syncAll();assert.deepEqual(await count(),before,'no duplicate clients or sites');
+ // Address change in QuickBooks: same client, billing updated, sites untouched.
+ put({Id:'502',BillAddr:addr('500 New Rd','Webster','NY','14580')});
+ await syncAll();
+ const [ben2]=await byQb('502');assert.equal(ben2.id,ben.id);assert.equal(ben2.billing_street,'500 New Rd');
+ assert.deepEqual(await props(ben.id),[{address:'12 Pine Rd, Webster, NY 14580',qb_ship:0}]);assert.deepEqual(await count(),before);
+ // Out to QuickBooks: billing address only — never a job site.
+ const fay=(await c.call('customers','POST',{name:'Fay Ng',billing_street:'8 Bay St',billing_unit:'Apt 1',billing_city:'Rochester',billing_state:'NY',billing_zip:'14607'})).body.id;
+ await c.call('properties','POST',{customer_id:fay,street:'20 Lake Rd',city:'Webster',state:'NY',zip:'14580'});
+ const gus=(await c.call('customers','POST',{name:'Gus Site Only'})).body.id;
+ await c.call('properties','POST',{customer_id:gus,street:'30 Hill Rd',city:'Penfield',state:'NY',zip:'14526'});
+ await syncAll();
+ const qf=[...qb.db.Customer.values()].find(x=>x.DisplayName==='Fay Ng');
+ assert.deepEqual(qf.BillAddr,{Line1:'8 Bay St',Line2:'Apt 1',City:'Rochester',CountrySubDivisionCode:'NY',PostalCode:'14607'});assert.equal(qf.ShipAddr,undefined);
+ assert.equal([...qb.db.Customer.values()].find(x=>x.DisplayName==='Gus Site Only').BillAddr,undefined,'a site is never sent as the billing address');
+ // Editing the billing address syncs; editing a site doesn't.
+ await c.call('customers/'+fay,'PATCH',{billing_street:'9 Bay St'});await syncAll();
+ assert.equal([...qb.db.Customer.values()].find(x=>x.DisplayName==='Fay Ng').BillAddr.Line1,'9 Bay St');
+ // Leads don't reach QuickBooks.
+ const key=(await c.call('integrations/website')).body.key;
+ await c.raw('/intake/website',{method:'POST',headers:{'Content-Type':'application/json','X-Intake-Key':key},body:JSON.stringify({entry_id:'Q1',form_id:'1',fields:[{type:'name',label:'Name',value:'Lena Lead'},{type:'email',label:'Email',value:'lena@example.com'},{type:'textarea',label:'Describe',value:'Couch'}]})});
+ await syncAll();
+ assert.ok(![...qb.db.Customer.values()].some(x=>x.DisplayName==='Lena Lead'));
+});

@@ -114,6 +114,22 @@ Settings → Integrations → **Google Drive storage**. First enable the free "G
 - **Only if you use them:** Stripe card fees per payment; Twilio per text/minute plus a phone number once you set it up. Usage & health (Settings) shows both.
 - **Not done because it would cost money or needs your OK:** Tap to Pay on a phone (needs a native app and Stripe Terminal — use the “Collect on site” QR code instead), live-traffic routing, AI photo estimates, the AI receptionist, paid Google review for permanent Gmail-reading access with a personal Gmail.
 
+## Billing and site addresses
+- **New client:** one **Billing & Site Address** section (street, apt/suite/unit, city, state, ZIP; start typing the street to pick a suggestion). If the work happens somewhere else, tick **Site address is different from billing address** and fill in both.
+- **Client page:** **Contact information** shows the name, phone, email and billing address. The **Properties** card lists every site address; a client can have several. **Edit** on the client changes only the billing address, and **Edit** on a property changes only that site.
+- **Jobs and quotes:** pick the **Service location** (if a client has only one site, it's picked for you). Jobs, the schedule, crew phones, Google Calendar, directions, maps and dispatch use the site address.
+- **Invoices and quotes:** these show the billing address under "Bill to". When the work site is different, they also show a separate **Service location**. Older clients without a billing address show the site as before.
+- **Leads:** someone who only sent a website or email request is a **lead** (Clients → **Leads** tab). They become a client when you make a quote or job for them. Leads are never sent to QuickBooks.
+
+## Importing your QuickBooks customers
+When QuickBooks is connected, its customers come in on the first sync:
+- the QuickBooks **billing** address becomes the client's billing address;
+- the **shipping** address, if there is one, becomes a site. If there's no shipping address, the billing address is also used as the site (never a PO box).
+- Existing Jobfather clients are matched by name, or by email when it's unique, so nobody is duplicated. Their Jobfather billing address is kept, and a matching site isn't added twice.
+- An address changed later in QuickBooks updates the billing address on the same client.
+
+Only billing addresses are sent to QuickBooks; site addresses never are.
+
 ## Good to know
 - **Card payments:** recorded automatically. Owners can refund from the invoice's Payments card; the refund goes through Stripe and is recorded here.
 - **Sync problems:** QuickBooks errors (e.g. a duplicate invoice number) appear on the QuickBooks card under **Needs attention**. Fix the cause, then click **Retry failed items**. Editing the record also retries it.

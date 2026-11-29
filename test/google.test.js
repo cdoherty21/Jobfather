@@ -90,3 +90,16 @@ test('all-day ICS feed entries use DATE values',async()=>{
  const ics=await (await c.raw(new URL(url).pathname)).text();
  assert.match(ics,/DTSTART;VALUE=DATE:20261201/);assert.match(ics,/DTEND;VALUE=DATE:20261203/);
 });
+
+test('calendar events use the job’s site address, never the billing address',async()=>{
+ const log=[],events=new Map();globalThis.fetch=googleMock(log,events);
+ const c=await connected();
+ const cust=(await c.call('customers','POST',{name:'Bob Ray',billing_street:'PO Box 12',billing_city:'Penfield',billing_state:'NY',billing_zip:'14526'})).body.id;
+ const site=(await c.call('properties','POST',{customer_id:cust,street:'88 Lake Rd',city:'Webster',state:'NY',zip:'14580'})).body.id;
+ const job=(await c.call('jobs','POST',{customer_id:cust,property_id:site,scheduled_start:'2026-12-01T15:00:00.000Z',scheduled_end:'2026-12-01T17:00:00.000Z',status:'scheduled'})).body.id;
+ const ev=events.get(eventId(job));
+ assert.equal(ev.location,'88 Lake Rd, Webster, NY 14580');assert.equal(ev.summary,'Bob Ray');
+ // Editing the billing address leaves the event alone; moving the site updates it.
+ await c.call('customers/'+cust,'PATCH',{billing_street:'PO Box 99'});
+ assert.equal(events.get(eventId(job)).location,'88 Lake Rd, Webster, NY 14580');
+});

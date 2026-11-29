@@ -198,7 +198,7 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
     - an equipment list from setting `junk.equipment`
     - the 5 closest comparable past jobs
   - **Quotes:** "Estimate with items" on draft quotes opens `#/estimator?quote=ID` → "Apply to quote" adds a line, the internal cost and the saved estimate. The quotes list has "Estimate a job".
-  - **Jobs:** truck, trailer and disposal site on each job; the truck report splits a shared job between truck and trailer. Instructions for the crew are editable on the job page and shown on the crew's phone.
+  - **Jobs:** truck, trailer and disposal site on each job; the truck report splits a shared job between truck and trailer. The Job Description is editable on the job page and shown on the crew's phone.
   - **Clients** (`src/records.js`, `public/records.js`): `/api/customers/:id/summary` (lifetime revenue, paid, balance, jobs, average, first/last job, referrals, payments, photos across jobs) and internal notes.
   - **Privacy:** costs stay staff-only, since crew can't open quotes, summaries or sites.
 - **U5 (done):** migration 0025.
@@ -228,6 +228,18 @@ Audit result: most requested capabilities already existed, so this upgrade mostl
   - `src/emailrequests.js` reads the Gravity Forms notification emails during the Gmail sync (matched by sender and an optional subject). It parses the HTML table or plain "Label: value" text and creates the client and request through the same code as the website intake. Each request is created only once (`gmail:<id>` external id, plus a same-client/same-text check against the snippet path).
   - Photos are stored as pointers (Gmail attachment part or website URL) in `request_photos`, or as a Drive copy when Drive storage is on. Requests link to quotes (`quotes.request_id`) and so to jobs; crew see them only on their assigned jobs.
   - `src/drive.js` is optional Google Drive storage with the drive.file scope: a folder per job for photos and tickets, a move-existing tool, delete sync, and a fallback to the database if Drive fails.
+- **Billing vs site addresses (done):** migration 0030.
+  - **Billing address:** `customers.billing_*` holds the address in parts. It's used for invoices and quotes ("Bill to") and is the only address sent to QuickBooks.
+  - **Site addresses:** properties gain parts (street, unit, city, state, zip). `properties.address` stays the one-line address used by maps, Google Calendar, routes and dispatch; it's rebuilt from the parts, and older one-line addresses are split into parts on write. A duplicate site for the same client returns the existing property.
+  - **Supporting changes:** `src/address.js` holds the shared helpers. Address search returns the separate parts. A changed site address is looked up on the map again.
+  - **QuickBooks:** BillAddr ↔ billing address. ShipAddr becomes a site (`qb_ship=1`); with no ShipAddr, the billing address is used as the site unless it's a PO box. Matching is by qb_id, then name, then a unique email, so there are no duplicate clients or sites. A blank QuickBooks address never erases ours.
+  - **Leads:** `customers.lead=1` is set for website/email/AI intake. Leads are hidden from the Clients list (Leads tab) and from QuickBooks push. Triggers clear the flag when a quote or job is created.
+  - **UI:**
+    - a Billing & Site Address form with a "different site" checkbox wherever clients are created (Clients, inline "Add new client" in job/quote/request forms, quick quote);
+    - billing-only fields on Edit client, and site fields on properties;
+    - "Service location" pickers;
+    - a Contact information card;
+    - "Instructions for the crew" renamed to **Job Description** (same `jobs.instructions` field), now on the Create/Edit job form too.
 
 ## Not done yet (in the owner's order)
 1. **Phase 1 leftovers:**
