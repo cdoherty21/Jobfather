@@ -77,7 +77,7 @@ test('sending an invoice sets the due date from payment terms; the client views 
  assert.match(path,/^\/hub\/[A-Za-z0-9_-]{43}\/invoices\//);
  // Hub page: no online payment until Stripe is connected.
  let html=await (await c.raw(path)).text();
- assert.match(html,/Mattress/);assert.match(html,/Thanks for choosing us!/);assert.match(html,/\$600\.00/);assert.match(html,/please contact us/);
+ assert.match(html,/Mattress/);assert.match(html,/Thanks for choosing us!/);assert.match(html,/\$600\.00/);assert.match(html,/Pay through Venmo/);assert.ok(!/please contact us/.test(html),'Venmo shown instead of “contact us”');
  assert.ok((await c.call('invoices/'+J(inv))).body.viewed_at);
  assert.ok((await c.call('notifications')).body.items.some(n=>n.kind==='invoice_viewed'));
  await setSecret(c.env,'stripe',{secretKey:'sk_test_x',webhookSecret:'whsec_abc',webhookId:'we_1',webhookVersion:2,mode:'test',accountName:'GG'});

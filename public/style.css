@@ -355,6 +355,10 @@ details summary{cursor:pointer;font-weight:600;color:var(--text-2);font-size:13p
 .doc-sign{display:grid;grid-template-columns:2fr 1fr;gap:28px;margin-top:56px}
 .doc-sign div{display:flex;flex-direction:column;color:#667085;font-size:12px}
 .doc-sign span{border-bottom:1px solid #98a2b3;height:28px;margin-bottom:6px}
+.doc-pay{margin-top:24px;display:flex;flex-direction:column;gap:4px}
+.doc-pay a{font-weight:700;font-size:15px;color:#008cff;text-decoration:underline}
+.doc-pay span{color:#475467;font-size:12px}
+.venmo-link{display:inline-block;font-weight:700;font-size:16px;color:#008cff;text-decoration:underline;margin:2px 0 8px}
 .doc-terms{margin-top:36px;padding-top:14px;border-top:1px solid #e4e7ec}
 .doc-terms p{margin:0;color:#475467;font-size:12px;line-height:1.55;white-space:pre-line}
 @page{size:letter;margin:0}
