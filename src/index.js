@@ -19,7 +19,7 @@ import {runScheduled,logError,usage,listErrors,clearErrors,retention,saveRetenti
 import {getNumbering,saveNumbering} from './numbers.js';
 import {notificationPrefs,saveNotificationPrefs} from './notify.js';
 import {listSites,saveSite,junkSettings,saveJunkSettings,listVehicles,saveVehicle,listMaintenance,addMaintenance,listItems,saveItem,addStarterItems,estimateJob,attachEstimate,getInventory,saveInventory,jobJunk,setJobVehicle,setReceipt,getReceipt} from './junk.js';
-import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem} from './billing.js';
+import {sendInvoice,uninvoicedJobs,batchInvoice,deleteLineItem,deleteQuote} from './billing.js';
 import {listTemplates,saveTemplate,STARTER,jobForms,attachForm,saveForm,incompleteRequired,listPhotos,addPhoto,photoFile,deletePhoto,storageUsage} from './forms.js';
 import {createSeries,getSeries,listSeries,stopSeries,seriesScheduled,dayRoute,notifyReschedule} from './schedule.js';
 import {levelOf,crewAllowed,teamMembers,jobCrew,setJobCrew,timeStatus,clockIn,clockOut,listEntries,addEntry,updateEntry,deleteEntry,approveEntries,exportEntries,jobLabor,crewJobs,crewJob,crewJobStatus,crewExpense,setLocationConsent} from './team.js';
@@ -392,6 +392,8 @@ async function route(request,env,ctx){
  if(m&&method==='POST'){const b=await request.json().catch(()=>({}));const r=await sendInvoice(env,user,origin,decodeURIComponent(m[1]),{sms:b.sms===true,email:b.email===true,message:b.message});const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
  if(path==='/api/billing/uninvoiced'&&method==='GET')return json(await uninvoicedJobs(env));
  if(path==='/api/billing/batch'&&method==='POST'){const r=await batchInvoice(env,user,origin,await request.json());const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
+ m=/^\/api\/quotes\/([^/]+)\/delete$/.exec(path);
+ if(m&&method==='POST')return json(await deleteQuote(env,user,decodeURIComponent(m[1])));
  m=/^\/api\/(invoice|quote)_line_items\/([^/]+)\/delete$/.exec(path);
  if(m&&method==='POST')return json(await deleteLineItem(env,m[1],decodeURIComponent(m[2])));
  // Job forms / checklists and photos
