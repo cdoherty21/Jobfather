@@ -32,6 +32,7 @@ export async function deleteJob(env,user,id){
  if(j.gcal_event){const {removeJobEvent}=await import('./google.js');await removeJobEvent(env,id).catch(()=>{});}
  await D.batch([
   D.prepare('DELETE FROM expenses WHERE job_id=?').bind(id),
+  D.prepare('DELETE FROM job_income WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_photos WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_forms WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_assignments WHERE job_id=?').bind(id),
@@ -143,4 +144,14 @@ export async function deleteExpense(env,user,id){
  await D.batch([D.prepare('DELETE FROM expense_receipts WHERE expense_id=?').bind(id),D.prepare('DELETE FROM expenses WHERE id=?').bind(id)]);
  await audit(D,user.id,'expense.deleted',e.category+' '+(e.amount_cents/100).toFixed(2));
  return {ok:true,jobId:e.job_id};
+}
+
+// Scrap/recycling income entered wrong.
+export async function deleteJobIncome(env,user,id){
+ requireOffice(user);const D=env.DB;
+ const x=await D.prepare('SELECT id,job_id,amount_cents FROM job_income WHERE id=?').bind(id).first();
+ if(!x)throw httpError(404,'Income not found');
+ await D.prepare('DELETE FROM job_income WHERE id=?').bind(id).run();
+ await audit(D,user.id,'job_income.deleted',(x.amount_cents/100).toFixed(2));
+ return {ok:true,jobId:x.job_id};
 }

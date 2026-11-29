@@ -23,6 +23,7 @@ const ALIASES={
  end:['enddate','end','finished','finisheddate'],
  title:['service','jobtype','type','title','job','junkormoving','servicetype','work'],
  price:['price','amount','total','revenue','charged','jobtotal','invoicetotal'],
+ scrap:['scrapincome','scrap','recyscrap','recycling','recyclingscrap','recyclingandscrap','scrapmetal','scraprevenue'],
  method:['paymentmethod','paymenttype','payment','paidby','paidwith','method','status'],
  notes:['notes','note','description','details','comments','jobnotes','instructions'],
 };
@@ -55,7 +56,7 @@ export function parseJobDates(text,now=new Date()){
 }
 
 function money(v){
- const s=String(v??'').trim();if(!s||/^[-–—]$/.test(s))return {cents:0};
+ const s=String(v??'').trim();if(!/\d/.test(s))return {cents:0};// blank, "-", "$ -" (spreadsheet zero)
  if(/^\(.*\)$/.test(s)||/^-\s*\$?\d/.test(s))return {error:'Price can’t be negative'};
  const n=Number(s.replace(/[$,\s]/g,''));
  if(!Number.isFinite(n)||n>10_000_000)return {error:'Price “'+s+'” isn’t a number'};
@@ -94,11 +95,13 @@ async function analyse(db,csv){
   const address=readAddress(get);
   if(!address&&(get('street')||get('city')||get('zip')))warnings.push('Address couldn’t be read, so it was left off');
   const dates=parseJobDates(get('date')+(get('end')?' - '+get('end'):''));
-  const price=money(get('price')),pay=payment(get('method'),price.cents||0);
+  const price=money(get('price')),pay=payment(get('method'),price.cents||0),scrap=money(get('scrap'));
   Object.assign(row,{client:name,phone:phone||null,email:email||null,address:address?formatAddress(address):null,date:dates.start||get('date')||null,endDate:dates.end&&dates.end!==dates.start?dates.end:null,title:titleOf(get('title')),priceCents:price.cents??null,payment:pay.label});
   if(!name){row.status='error';row.reason='No client name';continue;}
   if(dates.error){row.status='error';row.reason=dates.error;continue;}
   if(price.error){row.status='error';row.reason=price.error;continue;}
+  if(scrap.error){row.status='error';row.reason='Scrap income: '+scrap.error.toLowerCase();continue;}
+  row.scrapCents=scrap.cents||0;
   if(pay.warn)warnings.push(pay.warn);
   // Which client: on file (phone/email, then an exact name), earlier in this file, or new.
   const keys=[pd.length===10?'p:'+pd:null,email?'e:'+email.toLowerCase():null,'n:'+name.toLowerCase()].filter(Boolean);
@@ -132,7 +135,7 @@ async function analyse(db,csv){
 const publicRow=r=>Object.fromEntries(Object.entries(r).filter(([k])=>!k.startsWith('_')));
 const summary=(rows,pending)=>({total:rows.length,new:rows.filter(r=>r.status==='new').length,duplicates:rows.filter(r=>r.status==='duplicate').length,errors:rows.filter(r=>r.status==='error').length,warnings:rows.filter(r=>r.warnings.length).length,
  newClients:pending.filter(c=>rows.some(r=>r.status==='new'&&r._cust===c)).length,
- paidCents:rows.filter(r=>r.status==='new'&&r._pay.kind==='paid').reduce((a,r)=>a+r.priceCents,0),unpaidCents:rows.filter(r=>r.status==='new'&&r._pay.kind==='unpaid').reduce((a,r)=>a+r.priceCents,0)});
+ paidCents:rows.filter(r=>r.status==='new'&&r._pay.kind==='paid').reduce((a,r)=>a+r.priceCents,0),scrapCents:rows.filter(r=>r.status==='new').reduce((a,r)=>a+(r.scrapCents||0),0),unpaidCents:rows.filter(r=>r.status==='new'&&r._pay.kind==='unpaid').reduce((a,r)=>a+r.priceCents,0)});
 
 export async function importJobs(env,user,body){
  if(levelOf(user)==='crew')throw httpError(403,'Ask an owner or office manager to import jobs');
@@ -150,16 +153,16 @@ export async function importJobs(env,user,body){
  // New clients (only those with a job being added) and their addresses.
  for(const c of pending){
   if(!add.some(r=>r._cust===c))continue;
-  const a=c.address;
-  cur.push(D.prepare('INSERT INTO customers(id,name,email,phone,qb_sync_needed,lead,billing_street,billing_unit,billing_city,billing_state,billing_zip,billing_from_site,created_at) VALUES (?,?,?,?,?,0,?,?,?,?,?,?,?)')
-   .bind(c.id,c.name,c.email,c.phone,toQb?1:0,a?.street||null,a?.unit||null,a?.city||null,a?.state||null,a?.zip||null,a?1:0,noon(c.since)));
+  // The file's addresses are where the work was done (service addresses), so new clients get no billing address.
+  cur.push(D.prepare('INSERT INTO customers(id,name,email,phone,qb_sync_needed,lead,created_at) VALUES (?,?,?,?,?,0,?)')
+   .bind(c.id,c.name,c.email,c.phone,toQb?1:0,noon(c.since)));
   ids.push(c.id);
   if(cur.length>=60)flush();
  }
  const used=new Set(add.map(r=>r._propertyId).filter(Boolean));
  for(const list of [...props.values(),...pending.map(c=>c.props)])for(const p of list)if(p.isNew&&used.has(p.id)){
   const owner=add.find(r=>r._propertyId===p.id)._cust.id;
-  cur.push(D.prepare('INSERT INTO properties(id,customer_id,address,street,unit,city,state,zip) VALUES (?,?,?,?,?,?,?,?)').bind(p.id,owner,formatAddress(p.parts),p.parts.street,p.parts.unit,p.parts.city,p.parts.state,p.parts.zip));
+  cur.push(D.prepare('INSERT INTO properties(id,customer_id,address,street,unit,city,state,zip,service_only) VALUES (?,?,?,?,?,?,?,?,1)').bind(p.id,owner,formatAddress(p.parts),p.parts.street,p.parts.unit,p.parts.city,p.parts.state,p.parts.zip));
   if(cur.length>=60)flush();
  }
  flush();
@@ -168,6 +171,8 @@ export async function importJobs(env,user,body){
   cur.push(D.prepare("INSERT INTO jobs(id,customer_id,property_id,title,price_cents,scheduled_start,scheduled_end,all_day,status,instructions,imported) VALUES (?,?,?,?,?,?,?,1,'completed',?,1)")
    .bind(jobId,r._cust.id,r._propertyId,r.title,r.priceCents,dayStart(start),nextDay(end),r._notes));
   cur.push(D.prepare('UPDATE jobs SET gcal_sync_needed=0 WHERE id=?').bind(jobId));
+  // Scrap and recycling money: revenue from the job, recorded on its own (never on the client's invoice).
+  if(r.scrapCents>0)cur.push(D.prepare("INSERT INTO job_income(id,job_id,kind,amount_cents,note,imported,created_at) VALUES (?,?,'scrap',?,'Recycling & scrap',1,?)").bind(crypto.randomUUID(),jobId,r.scrapCents,noon(end)));
   ids.push(jobId);
   if(pay.kind!=='none'){
    const invId=crypto.randomUUID();

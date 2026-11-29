@@ -102,3 +102,50 @@ test('job import: a unit typed with the street or in its own column is the same 
  assert.equal((await db.prepare('SELECT count(*) n FROM properties').first()).n,1);
  assert.equal((await db.prepare('SELECT count(*) n FROM jobs WHERE property_id IS NOT NULL').first()).n,1);
 });
+
+test('job import: file addresses are service addresses only (no billing address, even later); scrap income recorded on its own and counted as revenue',async()=>{
+ const c=makeClient();await c.signIn();const db=c.env.DB;
+ const csv='Client,Phone,Address,Date,Price,Payment Method,Recy & Scrap\nSim Corp,585-279-3258,"275 Mount Read Blvd, Rochester, NY 14611",4/22/26 - 4/26/26,"$5,000.00",Check,"$5,846.00"\nNo Scrap,585-111-0000,"1 Elm St, Penfield, NY 14526",4/23/26,$100,Cash,$ -';
+ const p=(await c.call('jobs/import','POST',{csv})).body;
+ assert.equal(p.scrapCents,584600);assert.equal(p.rows[0].scrapCents,584600);assert.equal(p.rows[1].scrapCents,0);
+ await c.call('jobs/import','POST',{csv,commit:true});
+ const cu=await db.prepare("SELECT * FROM customers WHERE name='Sim Corp'").first();
+ assert.equal(cu.billing_street,null);assert.equal(cu.billing_from_site,0);
+ assert.equal((await db.prepare('SELECT service_only s FROM properties WHERE customer_id=?').bind(cu.id).first()).s,1);
+ const {backfillAddresses}=await import('../src/address.js');await backfillAddresses(c.env);
+ assert.equal((await db.prepare('SELECT billing_street b FROM customers WHERE id=?').bind(cu.id).first()).b,null,'background task leaves it empty');
+ // A site added by hand still fills an empty billing address, as before.
+ await c.call('properties','POST',{customer_id:cu.id,street:'9 Oak Ave',city:'Webster',state:'NY',zip:'14580'});
+ assert.equal((await db.prepare('SELECT billing_street b FROM customers WHERE id=?').bind(cu.id).first()).b,'9 Oak Ave');
+ // Scrap: separate from the invoice and payment.
+ const job=await db.prepare('SELECT id FROM jobs WHERE customer_id=?').bind(cu.id).first();
+ const inc=(await c.call('job_income?job_id='+job.id)).body;
+ assert.deepEqual(inc.map(x=>[x.kind,x.amount_cents,x.imported,x.created_at]),[['scrap',584600,1,'2026-04-26 12:00:00']]);
+ assert.equal((await db.prepare('SELECT total_cents t FROM invoices WHERE job_id=?').bind(job.id).first()).t,500000);
+ assert.equal((await db.prepare("SELECT count(*) n FROM job_income").first()).n,1);
+ // Reports: scrap in revenue, kept apart from invoiced and cash.
+ const q='from=2026-04-01T00:00:00.000Z&to=2026-05-01T00:00:00.000Z&tz=America/New_York';
+ const rev=(await c.call('reports/revenue?'+q)).body;
+ assert.equal(rev.totals.invoiced,5100);assert.equal(rev.totals.scrap,5846);assert.equal(rev.totals.total_revenue,10946);assert.equal(rev.totals.collected,5100);
+ const prof=(await c.call('reports/profit?'+q)).body;
+ assert.equal(prof.rows.find(r=>r.client==='Sim Corp').revenue,10846);assert.equal(prof.rows.find(r=>r.client==='Sim Corp').scrap,5846);
+});
+
+test('scrap income can be added, edited and removed on any job; crew can’t see or change it',async()=>{
+ const c=makeClient();await c.signIn();
+ const cust=(await c.call('customers','POST',{name:'Jo'})).body.id;
+ const job=(await c.call('jobs','POST',{customer_id:cust,title:'Garage',status:'completed'})).body.id;
+ const id=(await c.call('job_income','POST',{job_id:job,amount_cents:4200,note:'Copper'})).body.id;
+ assert.equal((await c.call('job_income/'+id,'PATCH',{amount_cents:4500})).status,200);
+ assert.equal((await c.call('job_income?job_id='+job)).body[0].amount_cents,4500);
+ assert.equal((await c.call('job_income','POST',{job_id:job,amount_cents:0})).status,400);
+ await c.call('users','POST',{username:'carl',password:'crew-password-123456',role:'member',access:'crew'});
+ const cc=makeClient();Object.assign(cc.env,c.env);await cc.signIn('carl','crew-password-123456');
+ assert.equal((await cc.call('job_income?job_id='+job)).status,403);
+ assert.equal((await cc.call('job_income/'+id+'/delete','POST',{})).status,403);
+ assert.equal((await c.call('job_income/'+id+'/delete','POST',{})).status,200);
+ assert.equal((await c.call('job_income?job_id='+job)).body.length,0);
+ // Deleting a job removes its scrap income.
+ await c.call('job_income','POST',{job_id:job,amount_cents:100});
+ assert.equal((await c.call('jobs/'+job+'/delete','POST',{})).status,200);
+});

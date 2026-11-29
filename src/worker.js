@@ -9,6 +9,7 @@ const specs={
  jobs:{fields:['customer_id','quote_id','property_id','title','price_cents','scheduled_start','scheduled_end','all_day','status','instructions'],required:['customer_id'],status:['unscheduled','scheduled','in_progress','completed','cancelled']},
  invoices:{fields:['job_id','total_cents','status','due_date','message'],required:['job_id','total_cents'],status:['draft','sent','void'],filters:['job_id']},
  expenses:{fields:['job_id','category','amount_cents','weight_lb'],required:['job_id','category','amount_cents'],filters:['job_id']},
+ job_income:{fields:['job_id','kind','amount_cents','note'],required:['job_id','amount_cents'],filters:['job_id'],order:'created_at,id'},
  invoice_line_items:{fields:['invoice_id','description','quantity','unit_price_cents','position','catalog_item_id','unit_cost_cents','taxable'],required:['invoice_id','description','quantity','unit_price_cents'],filters:['invoice_id'],order:'invoice_id,position,created_at,id'},
  quote_line_items:{fields:['quote_id','description','quantity','unit_price_cents','optional','selected','position','catalog_item_id','unit_cost_cents','taxable'],required:['quote_id','description','quantity','unit_price_cents'],filters:['quote_id'],order:'quote_id,position,created_at,id'}
 };

@@ -62,7 +62,7 @@ export async function backfillAddresses(env,{limit=50}={}){
   const x=parseAddress(p.address);if(!x?.street)continue;
   await D.prepare('UPDATE properties SET street=?,unit=?,city=?,state=?,zip=? WHERE id=? AND street IS NULL').bind(x.street,x.unit,x.city,x.state?stateCode(x.state):null,x.zip,p.id).run();split++;
  }
- const rows=(await D.prepare(`SELECT c.id,p.street,p.unit,p.city,p.state,p.zip FROM customers c JOIN properties p ON p.id=(SELECT id FROM properties x WHERE x.customer_id=c.id AND x.street IS NOT NULL AND x.qb_ship=0 ORDER BY x.rowid LIMIT 1)
+ const rows=(await D.prepare(`SELECT c.id,p.street,p.unit,p.city,p.state,p.zip FROM customers c JOIN properties p ON p.id=(SELECT id FROM properties x WHERE x.customer_id=c.id AND x.street IS NOT NULL AND x.qb_ship=0 AND x.service_only=0 ORDER BY x.rowid LIMIT 1)
   WHERE c.billing_street IS NULL LIMIT ?`).bind(limit).all()).results;
  for(const r of rows){await D.prepare('UPDATE customers SET billing_street=?,billing_unit=?,billing_city=?,billing_state=?,billing_zip=?,billing_from_site=1 WHERE id=? AND billing_street IS NULL').bind(r.street,r.unit,r.city,r.state,r.zip,r.id).run();billed++;}
  return {split,billed};

@@ -129,9 +129,10 @@ const FIELDS = {
   quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Service location', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}, {k: 'deposit_pct_bps', label: 'Or deposit as % of total', type: 'pct', hint: 'If set, the deposit follows the total (e.g. 25). Leave empty to use the amount above.'}],
   jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Service location', type: 'property'}, {k: 'instructions', label: 'Job Description', type: 'textarea', ph: 'What needs to be done: items, access, gate code, parking, who to call on arrival…', hint: 'Your crew sees this on their phone.'}, {k: 'price_cents', label: 'Price', type: 'money', when: v => !v.quote_id, hint: 'What you’ll charge, before tax. The job’s invoice uses this price. (Jobs made from a quote use the quote’s total.)'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  job_income: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'amount_cents', label: 'Amount received', type: 'money', req: true}, {k: 'note', label: 'Note', ph: 'e.g. Copper and steel at the scrap yard, 340 lb'}],
   expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
 };
-const NOUN = {customers: 'client', properties: 'property', requests: 'request', quotes: 'quote', jobs: 'job', invoices: 'invoice', expenses: 'expense'};
+const NOUN = {job_income: 'scrap income', customers: 'client', properties: 'property', requests: 'request', quotes: 'quote', jobs: 'job', invoices: 'invoice', expenses: 'expense'};
 const EDITABLE_STATUS = {requests: ['new', 'reviewing', 'quoted', 'closed'], quotes: ['draft', 'sent', 'approved', 'declined', 'expired'], jobs: ['unscheduled', 'scheduled', 'in_progress', 'completed', 'cancelled'], invoices: ['draft', 'sent', 'void']};
 const LINKED = ['customer_id', 'property_id', 'job_id', 'quote_id'];
 
@@ -779,7 +780,6 @@ function importDrawer(cfg) {
   let csv = null, preview = null;
   openDrawer(cfg.title, body => {
     const file = h('input', {type: 'file', accept: '.csv,text/csv'});
-    const qb = h('input', {type: 'checkbox'});
     const out = h('div');
     const show = p => {
       const tag = r => r.status === 'new' ? h('span', {class: 'badge b-green', text: 'New'}) : r.status === 'duplicate' ? h('span', {class: 'badge b-gray', text: 'Skip'}) : h('span', {class: 'badge b-amber', text: 'Error'});
@@ -801,28 +801,27 @@ function importDrawer(cfg) {
       catch (e) { out.replaceChildren(h('div', {class: 'note error', text: e.message})); }
     });
     body.append(h('div', {class: 'note', text: cfg.help}), field('CSV file', file),
-      h('label', {class: 'field check'}, qb, h('span', {text: cfg.qbLabel})),
-      h('div', {class: 'hint', text: 'Leave this off if they’re already in QuickBooks, so you don’t get duplicates there.'}), out);
+      out);
     return async () => {
       if (!preview) throw new Error('Choose a CSV file first');
       if (!preview.new) throw new Error('There’s nothing new to add from this file');
-      const r = await api(cfg.path, 'POST', {csv, commit: true, quickbooks: qb.checked});
+      const r = await api(cfg.path, 'POST', {csv, commit: true});
       toast(cfg.done(r));
       route();
     };
   }, cfg.title);
 }
 const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
-const importClients = () => importDrawer({title: 'Import clients', path: 'customers/import', column: 'Client', qbLabel: 'Also send these clients to QuickBooks',
+const importClients = () => importDrawer({title: 'Import clients', path: 'customers/import', column: 'Client',
   help: 'Upload a CSV with a header row. Recognised columns: Name (or First Name and Last Name), Company, Phone, Email, Street Address, Unit, City, State, Zip, Notes, Lead Source, Other Addresses (separated by |) and Client Since. Clients already in Jobfather (same phone or email) are skipped. No one is texted or emailed.',
   cell: r => [r.name || '—', [r.phone, r.email].filter(Boolean).join(' · '), r.address],
   extra: r => r.otherAddresses.length ? '+' + r.otherAddresses.length + ' more address' + (r.otherAddresses.length > 1 ? 'es' : '') : '',
   headline: p => plural(p.new, 'new client') + ' will be added.', done: r => plural(r.added, 'client') + ' imported'});
-const importJobs = () => importDrawer({title: 'Import past jobs', path: 'jobs/import', column: 'Job', qbLabel: 'Also send these invoices and payments to QuickBooks',
-  help: 'Upload a CSV with a header row, one row per job. Needed: Client (or Name) and Date. Also read: Phone, Email, Street Address, City, State, Zip, Service, Price, Payment Method, Lead Source and Notes. Each job is added as completed, with a paid invoice and payment, or an open invoice when the payment method says “Not paid” (no invoice for $0 or “Free”). Clients are matched by phone, email or name, and added if they’re new. No one is texted, emailed or reminded, and nothing goes on the calendar.',
+const importJobs = () => importDrawer({title: 'Import past jobs', path: 'jobs/import', column: 'Job',
+  help: 'Upload a CSV with a header row, one row per job. Needed: Client (or Name) and Date. Also read: Phone, Email, Street Address, City, State, Zip, Service, Price, Payment Method, Scrap Income, Lead Source and Notes. Addresses are saved as service addresses (new clients get no billing address). Scrap income is recorded on the job as revenue, not charged to the client. Each job is added as completed, with a paid invoice and payment, or an open invoice when the payment method says “Not paid” (no invoice for $0 or “Free”). Clients are matched by phone, email or name, and added if they’re new. No one is texted, emailed or reminded, and nothing goes on the calendar.',
   cell: r => [(r.title || 'Job') + ' · ' + (r.date ? fmtDate(r.date + 'T12:00:00') : '—') + (r.endDate ? ' – ' + fmtDate(r.endDate + 'T12:00:00') : ''), (r.client || '—') + (r.clientMatch === 'New client' ? ' (new client)' : ''), r.address],
-  extra: r => r.priceCents != null ? money(r.priceCents) + ' · ' + r.payment : '',
-  headline: p => plural(p.new, 'job') + ' will be added' + (p.newClients ? ', with ' + plural(p.newClients, 'new client') : '') + ': ' + money(p.paidCents) + ' paid' + (p.unpaidCents ? ', ' + money(p.unpaidCents) + ' still owed' : '') + '.',
+  extra: r => r.priceCents != null ? money(r.priceCents) + ' · ' + r.payment + (r.scrapCents ? ' · Scrap ' + money(r.scrapCents) : '') : '',
+  headline: p => plural(p.new, 'job') + ' will be added' + (p.newClients ? ', with ' + plural(p.newClients, 'new client') : '') + ': ' + money(p.paidCents) + ' paid' + (p.unpaidCents ? ', ' + money(p.unpaidCents) + ' still owed' : '') + (p.scrapCents ? ', plus ' + money(p.scrapCents) + ' scrap income' : '') + '.',
   done: r => plural(r.added, 'job') + ' imported'});
 async function clientDetail(root, id) {
   const c = await api('customers/' + enc(id));
@@ -1176,7 +1175,7 @@ function priceForm(j) {
   }, 'Save price');
 }
 async function jobDetail(root, id) {
-  const [j, expenses, invoices] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5}))]);
+  const [j, expenses, invoices, income] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5})), api('job_income?' + qs({job_id: id, limit: 100})).catch(() => [])]);
   const actions = [btn('Edit', () => recordForm('jobs', j), '', 'edit')];
   if (j.status === 'unscheduled') actions.push(btn('Schedule', () => recordForm('jobs', j), 'primary', 'calendar'));
   if (j.status === 'scheduled') actions.push(btn('Start job', () => act(() => patch('jobs', j.id, {status: 'in_progress'}, 'Job started')), 'primary'));
@@ -1193,10 +1192,16 @@ async function jobDetail(root, id) {
     : emptyState('No costs recorded', 'Log dump tickets, labor and fuel to see actual profit on this job.');
   const main = h('div', {class: 'stack'},
     card('Visit', h('div', {class: 'card-body'}, props([['When', jobWhen(j)], ['Service location', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
-    card('Job costs', expList, btn('Add cost', () => recordForm('expenses', null, {job_id: j.id}), 'sm', 'plus')));
-  const profit = revenue - cost;
+    card('Job costs', expList, btn('Add cost', () => recordForm('expenses', null, {job_id: j.id}), 'sm', 'plus')),
+    // Scrap/recycling money from this job: revenue, but never on the client's invoice.
+    card('Scrap income', income.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Note'}), h('th', {class: 'num', text: 'Amount'}), h('th', {class: 'num', text: ''}))),
+      h('tbody', null, ...income.map(x => h('tr', null, h('td', null, two(x.note || 'Scrap & recycling', fmtDate(x.created_at))), h('td', {class: 'num', text: money(x.amount_cents)}),
+        h('td', {class: 'num'}, btn('Edit', () => recordForm('job_income', x), 'sm ghost'), canDelete() ? btn('Remove', () => { if (!confirm('Remove this scrap income (' + money(x.amount_cents) + ')?')) return; act(async () => { await api('job_income/' + enc(x.id) + '/delete', 'POST', {}); toast('Scrap income removed'); route(); }); }, 'sm ghost danger') : null))))))
+      : emptyState('No scrap income', 'Record money from scrap metal or recycling sold from this job. It counts toward revenue but isn’t charged to the client.'),
+      btn('Add scrap income', () => recordForm('job_income', null, {job_id: j.id}), 'sm', 'plus')));
+  const scrap = income.reduce((n, x) => n + x.amount_cents, 0), profit = revenue + scrap - cost;
   const side = h('div', {class: 'stack'},
-    card('Profitability', h('div', {class: 'card-body'}, props([j.quote_id ? ['Job value (quote)', h('a', {href: '#/quotes/' + enc(j.quote_id), text: money(revenue)})] : ['Price', h('span', null, h('strong', {class: 'mono', text: j.price_cents != null ? money(j.price_cents) : 'Not set'}), ' ', btn(j.price_cents != null ? 'Change' : 'Set price', () => priceForm(j), 'sm ghost'))], ['Actual costs', money(cost)], ['Disposal weight', weight ? weight.toLocaleString() + ' lb' : '—'], ['Profit', h('strong', {class: 'mono ' + (profit >= 0 ? 'profit-pos' : 'profit-neg'), text: money(profit) + (revenue ? ' · ' + Math.round(profit / revenue * 100) + '%' : '')})]]))),
+    card('Profitability', h('div', {class: 'card-body'}, props([j.quote_id ? ['Job value (quote)', h('a', {href: '#/quotes/' + enc(j.quote_id), text: money(revenue)})] : ['Price', h('span', null, h('strong', {class: 'mono', text: j.price_cents != null ? money(j.price_cents) : 'Not set'}), ' ', btn(j.price_cents != null ? 'Change' : 'Set price', () => priceForm(j), 'sm ghost'))], ...(scrap ? [['Scrap income', money(scrap)]] : []), ['Actual costs', money(cost)], ['Disposal weight', weight ? weight.toLocaleString() + ' lb' : '—'], ['Profit', h('strong', {class: 'mono ' + (profit >= 0 ? 'profit-pos' : 'profit-neg'), text: money(profit) + (revenue + scrap ? ' · ' + Math.round(profit / (revenue + scrap) * 100) + '%' : '')})]]))),
     card('Client', h('div', {class: 'card-body'}, props([['Client', clientLink(j.customer_id, j.customer_name)]]))));
   root.append(h('div', {class: 'grid detail'}, main, side));
   if (window.JFTeam) await window.JFTeam.jobCards(j, main, side).catch(e => console.error(e));

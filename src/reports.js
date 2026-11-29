@@ -128,14 +128,15 @@ export async function jobProfit(env,from,to){
  const rows=(await env.DB.prepare(`SELECT j.id,j.title,j.scheduled_start,c.name customer_name,
    (SELECT coalesce(sum(i.total_cents),0) FROM invoices i WHERE i.job_id=j.id AND i.status IN ('sent','partial','paid')) invoiced,
    (SELECT total_cents FROM quotes q WHERE q.id=j.quote_id) quoted,(SELECT estimated_cost_cents FROM quotes q WHERE q.id=j.quote_id) est_cost,
-   (SELECT coalesce(sum(amount_cents),0) FROM expenses e WHERE e.job_id=j.id) expenses,(SELECT count(*) FROM expenses e WHERE e.job_id=j.id) n_exp,
+   (SELECT coalesce(sum(amount_cents),0) FROM expenses e WHERE e.job_id=j.id) expenses,(SELECT coalesce(sum(amount_cents),0) FROM job_income x WHERE x.job_id=j.id) scrap,(SELECT count(*) FROM expenses e WHERE e.job_id=j.id) n_exp,
    (SELECT coalesce(sum((julianday(t.ended_at)-julianday(t.started_at))*1440*u.hourly_rate_cents/60.0),0) FROM time_entries t JOIN users u ON u.id=t.user_id WHERE t.job_id=j.id AND t.ended_at IS NOT NULL) labor,
    (SELECT count(*) FROM time_entries t JOIN users u ON u.id=t.user_id WHERE t.job_id=j.id AND u.hourly_rate_cents=0) unrated
   FROM jobs j JOIN customers c ON c.id=j.customer_id WHERE j.status='completed' AND j.scheduled_start>=? AND j.scheduled_start<? ORDER BY j.scheduled_start`).bind(iso(from),iso(to)).all()).results;
  const jobs=rows.map(r=>{
-  const revenue=r.invoiced||r.quoted||0,cost=r.expenses+Math.round(r.labor);
+  // Revenue = what the client pays (invoice, else quote) + scrap/recycling income from the job.
+  const revenue=(r.invoiced||r.quoted||0)+r.scrap,cost=r.expenses+Math.round(r.labor);
   const complete=(r.n_exp>0||r.labor>0)&&!r.unrated;
-  return {id:r.id,title:r.title,date:r.scheduled_start,customer:r.customer_name,revenueCents:revenue,invoiced:!!r.invoiced,expensesCents:r.expenses,laborCents:Math.round(r.labor),costCents:cost,
+  return {id:r.id,title:r.title,date:r.scheduled_start,customer:r.customer_name,revenueCents:revenue,scrapCents:r.scrap,invoiced:!!r.invoiced,expensesCents:r.expenses,laborCents:Math.round(r.labor),costCents:cost,
    estimatedCostCents:r.est_cost||null,profitCents:complete?revenue-cost:null,marginPct:complete&&revenue?pct(revenue-cost,revenue):null,costsComplete:complete,
    note:!complete?(r.unrated?'Labor logged by someone without an hourly rate':'No costs recorded'):r.labor>0?null:'No labor hours recorded — margin may be high'};
  });
@@ -163,20 +164,22 @@ export async function runReport(env,user,name,url){
  if(name==='revenue'){
   const inv=(await D.prepare("SELECT coalesce(sent_at,created_at) at,total_cents FROM invoices WHERE status IN ('sent','partial','paid') AND coalesce(sent_at,created_at)>=? AND coalesce(sent_at,created_at)<?").bind(F,T).all()).results;
   const pay=(await D.prepare('SELECT created_at at,amount_cents,tip_cents,refunded_cents FROM payments WHERE created_at>=? AND created_at<?').bind(F,T).all()).results;
-  const m={};const b=k=>m[k]??={month:k,invoiced:0,invoices:0,collected:0,tips:0,refunds:0};
+  const scrap=(await D.prepare('SELECT created_at at,amount_cents FROM job_income WHERE created_at>=? AND created_at<?').bind(F,T).all()).results;
+  const m={};const b=k=>m[k]??={month:k,invoiced:0,invoices:0,collected:0,tips:0,refunds:0,scrap:0};
   for(const i of inv){const x=b(monthKey(parse(i.at),tz));x.invoiced+=i.total_cents;x.invoices++;}
   for(const p of pay){const x=b(monthKey(parse(p.at),tz));x.collected+=p.amount_cents;x.tips+=p.tip_cents;x.refunds+=p.refunded_cents;}
-  rows=Object.values(m).sort((a,b)=>a.month.localeCompare(b.month)).map(x=>({month:x.month,invoices:x.invoices,invoiced:money(x.invoiced),collected:money(x.collected),refunds:money(x.refunds),net_collected:money(x.collected-x.refunds),tips:money(x.tips)}));
-  columns=[['month','Month'],['invoices','Invoices sent'],['invoiced','Revenue (invoiced)','money'],['collected','Cash collected','money'],['refunds','Refunds','money'],['net_collected','Net cash','money'],['tips','Tips (not revenue)','money']];
-  totals=sumRows(rows,['invoices','invoiced','collected','refunds','net_collected','tips']);
-  notes.push('Revenue is the value of invoices sent in the period. Cash collected is money actually received in the period. They differ when clients pay later or pay deposits early.');
+  for(const s of scrap){b(monthKey(parse(s.at),tz)).scrap+=s.amount_cents;}
+  rows=Object.values(m).sort((a,b)=>a.month.localeCompare(b.month)).map(x=>({month:x.month,invoices:x.invoices,invoiced:money(x.invoiced),scrap:money(x.scrap),total_revenue:money(x.invoiced+x.scrap),collected:money(x.collected),refunds:money(x.refunds),net_collected:money(x.collected-x.refunds),tips:money(x.tips)}));
+  columns=[['month','Month'],['invoices','Invoices sent'],['invoiced','Revenue (invoiced)','money'],['scrap','Scrap income','money'],['total_revenue','Total revenue','money'],['collected','Cash collected','money'],['refunds','Refunds','money'],['net_collected','Net cash','money'],['tips','Tips (not revenue)','money']];
+  totals=sumRows(rows,['invoices','invoiced','scrap','total_revenue','collected','refunds','net_collected','tips']);
+  notes.push('Scrap income is money from scrap and recycling sold after jobs; it isn’t charged to clients, so it isn’t in invoices or cash collected. Revenue is the value of invoices sent in the period. Cash collected is money actually received in the period. They differ when clients pay later or pay deposits early.');
  }else if(name==='profit'){
   const p=await jobProfit(env,from,to);
-  rows=p.jobs.map(j=>({date:localYmd(parse(j.date),tz),job:j.title,client:j.customer,revenue:money(j.revenueCents),expenses:money(j.expensesCents),labor:money(j.laborCents),estimated_cost:money(j.estimatedCostCents),profit:money(j.profitCents),margin:j.marginPct,note:j.note||(j.invoiced?'':'Not invoiced yet — using quote total')}));
-  columns=[['date','Date'],['job','Job'],['client','Client'],['revenue','Revenue','money'],['expenses','Expenses','money'],['labor','Labor','money'],['estimated_cost','Estimated cost','money'],['profit','Gross profit','money'],['margin','Margin %','pct'],['note','Note']];
+  rows=p.jobs.map(j=>({date:localYmd(parse(j.date),tz),job:j.title,client:j.customer,revenue:money(j.revenueCents),scrap:money(j.scrapCents),expenses:money(j.expensesCents),labor:money(j.laborCents),estimated_cost:money(j.estimatedCostCents),profit:money(j.profitCents),margin:j.marginPct,note:j.note||(j.invoiced?'':'Not invoiced yet — using quote total')}));
+  columns=[['date','Date'],['job','Job'],['client','Client'],['revenue','Revenue','money'],['scrap','Of which scrap income','money'],['expenses','Expenses','money'],['labor','Labor','money'],['estimated_cost','Estimated cost','money'],['profit','Gross profit','money'],['margin','Margin %','pct'],['note','Note']];
   const s=p.summary;
   totals={revenue:money(s.revenueCents),profit:money(s.profitCents),margin:s.marginPct,job:s.jobsWithCosts+' of '+s.jobs+' jobs have costs'};
-  notes.push('Gross profit = revenue − job expenses − labor (hours × hourly rate). Jobs with no costs recorded show no profit and are left out of the totals. Net profit (after overhead like insurance, truck payments and rent) isn’t shown because those costs aren’t tracked here — QuickBooks is the source for that.');
+  notes.push('Revenue includes scrap and recycling income from the job. Gross profit = revenue − job expenses − labor (hours × hourly rate). Jobs with no costs recorded show no profit and are left out of the totals. Net profit (after overhead like insurance, truck payments and rent) isn’t shown because those costs aren’t tracked here — QuickBooks is the source for that.');
  }else if(name==='services'){
   rows=(await D.prepare(`SELECT coalesce(c.name,'Other (typed lines)') service,coalesce(c.category,'') category,sum(li.quantity) qty,sum(CAST(round(li.quantity*li.unit_price_cents) AS INTEGER)) sales,
     sum(CASE WHEN li.unit_cost_cents IS NULL THEN NULL ELSE CAST(round(li.quantity*li.unit_cost_cents) AS INTEGER) END) cost,count(DISTINCT i.id) invoices
