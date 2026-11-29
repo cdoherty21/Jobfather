@@ -870,6 +870,7 @@ async function quoteDetail(root, id) {
   if (window.JFCatalog) { const row = await window.JFCatalog.quoteCostRow(q).catch(() => null); if (row) side.lastChild.querySelector('.card-body').append(row); await window.JFCatalog.fieldsCard('quote', q.id, side); }
   if (window.JFJunk) await window.JFJunk.quoteCard(q, side).catch(e => console.error(e));
   root.append(h('div', {class: 'grid detail'}, main, side));
+  if (q.request_id) await requestOnQuote(q, items, main, draft);
   if (q.changes_requested && q.status === 'sent') main.prepend(h('div', {class: 'note warn', text: 'The client asked for changes: “' + (q.client_note || '') + '”. Click Revise, update the quote, then send the new version.'}));
   else if (q.status === 'declined' && q.client_note) main.prepend(h('div', {class: 'note', text: 'Client’s reason for declining: “' + q.client_note + '”'}));
   if (q.message) side.prepend(card('Message to client', h('div', {class: 'card-body'}, h('p', {class: 'request-text', text: q.message}))));
@@ -882,6 +883,26 @@ async function quoteDetail(root, id) {
   const LABEL = {sent: 'Sent', viewed: 'Viewed by client', approved: 'Approved by client', declined: 'Declined by client', changes_requested: 'Client asked for changes', revised: 'Revised', deposit_paid: 'Deposit paid', job_created: 'Job created'};
   if (a.events.length) side.append(card('History', h('ul', {class: 'list-plain timeline'}, ...a.events.map(e => h('li', null, two(LABEL[e.kind] || e.kind, [e.detail, e.actor === 'customer' ? 'by client' : e.user_name || e.username ? 'by ' + (e.user_name || e.username) : ''].filter(Boolean).join(' · ')), h('span', {class: 'cell-sub', text: fmtDateTime(e.created_at)}))))));
   if (a.revisions.length) side.append(card('Earlier versions', h('ul', {class: 'list-plain'}, ...a.revisions.map(r => h('li', null, two('Version ' + r.version + ' · ' + money(r.snapshot.total_cents), r.snapshot.items.map(i => i.description).join(', ').slice(0, 120) || 'Single total'), h('span', {class: 'cell-sub', text: fmtDate(r.created_at)}))))));
+}
+// A quote made from a request shows what the client asked for and the photos from their email or the website form.
+// On a draft, the request text can be added as a line item (a quote made from a request with no lines gets a prompt).
+async function requestOnQuote(q, items, main, draft) {
+  const r = await api('requests/' + enc(q.request_id)).catch(() => null);
+  if (!r) return;
+  const saved = await api('requests/' + enc(r.id) + '/photos').catch(() => []);
+  let links = []; try { links = saved.length ? [] : JSON.parse(r.photos || '[]'); } catch {}
+  const already = items.some(i => i.description.trim() === r.description.trim());
+  const addLine = () => act(async () => {
+    await api('quote_line_items', 'POST', {quote_id: q.id, description: r.description.slice(0, 4000), quantity: 1, unit_price_cents: 0, position: items.length, optional: false, selected: true});
+    await api('workflows/quote-recalculate', 'POST', {id: q.id});
+    toast('Request added as a line item — add the price'); route();
+  });
+  const body = h('div', {class: 'card-body'}, h('p', {class: 'request-text', text: r.description}));
+  if (saved.length) body.append(photoGrid(saved, 'from the customer'));
+  else if (links.length) body.append(h('div', {class: 'photo-links'}, h('div', {class: 'cell-sub', text: links.length + ' photo' + (links.length > 1 ? 's' : '') + ' from the customer'}), ...links.map((u, i) => h('a', {class: 'btn sm', href: u, target: '_blank', rel: 'noopener noreferrer'}, icon('right'), h('span', {text: 'Photo ' + (i + 1)})))));
+  if (r.email_link) body.append(h('p', null, h('a', {class: 'btn sm ghost', href: r.email_link, target: '_blank', rel: 'noopener noreferrer'}, icon('right'), h('span', {text: 'Open the original email in Gmail'}))));
+  main.append(card('From the request', body, h('a', {class: 'btn sm ghost', href: '#/requests/' + enc(r.id), text: 'View request'}), draft && !already ? btn('Add as line item', addLine, 'sm', 'plus') : null));
+  if (draft && !items.length) main.prepend(h('div', {class: 'note'}, h('span', {text: 'This quote was made from a request and has no line items yet. '}), h('button', {class: 'btn sm', type: 'button', text: 'Add “' + (r.description.length > 60 ? r.description.slice(0, 60) + '…' : r.description) + '” as a line item', onclick: addLine})));
 }
 function sendQuoteDrawer(q, kind = 'quote') {
   const inv = kind === 'invoice';
