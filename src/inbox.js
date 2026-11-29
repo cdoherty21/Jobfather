@@ -57,10 +57,11 @@ export async function syncReplies(env){
   done++;seen.add(id);
   if(await env.DB.prepare('SELECT 1 FROM email_log WHERE provider_id=?').bind(id).first())continue;
   const m=await gmail(env,'messages/'+encodeURIComponent(id)+'?format=full');
-  if((m.labelIds||[]).some(l=>['SENT','DRAFT','SPAM','TRASH'].includes(l)))continue;
-  // The website form's notification email → a new client request (checked before the "from me" rule,
-  // since some forms send from the business's own address).
+  if((m.labelIds||[]).some(l=>['DRAFT','SPAM','TRASH'].includes(l)))continue;
+  // The website form's notification email → a new client request. Checked before the "sent by me" rules: many
+  // websites send these from the business's own address to itself, which Gmail labels both Sent and Inbox.
   if(er.isRequestEmail(reqCfg,m)){const r=await er.importRequestEmail(env,m);if(r.id&&!r.duplicate)requests++;continue;}
+  if((m.labelIds||[]).includes('SENT'))continue;
   const from=addr(header(m,'from'));if(!from||from===me)continue;
   // Which client? Our own thread first, then the sender's address.
   const mine=m.threadId?await env.DB.prepare("SELECT customer_id FROM email_log WHERE thread_id=? AND customer_id IS NOT NULL ORDER BY created_at DESC LIMIT 1").bind(m.threadId).first():null;
