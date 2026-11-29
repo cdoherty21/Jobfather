@@ -835,11 +835,16 @@ PAGES.quotes = async (root, id, params) => {
 async function quoteDetail(root, id) {
   const [q, items, jobs] = await Promise.all([api('quotes/' + enc(id)), api('quote_line_items?' + qs({quote_id: id, limit: 100})), api('jobs?' + qs({quote_id: id, limit: 1}))]);
   const draft = q.status === 'draft';
+  // An approved quote stays editable until its job is billed; the job (and a draft invoice) follow the changes.
+  const jobInvoices = jobs.length ? await api('invoices?' + qs({job_id: jobs[0].id, limit: 20})).catch(() => []) : [];
+  const billed = jobInvoices.some(i => ['sent', 'partial', 'paid'].includes(i.status));
+  const editable = draft || (q.status === 'approved' && !billed);
   const counted = items.filter(i => !i.optional || i.selected), lineTotal = i => Math.round(i.quantity * i.unit_price_cents);
   const subtotal = counted.reduce((n, i) => n + lineTotal(i), 0);
   const actions = [];
   actions.push(h('a', {class: 'btn', href: '/print/quote/' + enc(q.id), target: '_blank', rel: 'noopener'}, icon('quote'), h('span', {text: 'Print / PDF'})));
   if (draft) actions.push(btn('Edit', () => recordForm('quotes', q), '', 'edit'), btn('Send to client', () => sendQuoteDrawer(q), 'primary', 'send'));
+  else if (editable) actions.push(btn('Edit', () => recordForm('quotes', q), '', 'edit'));
   if (q.status === 'sent') actions.push(btn('Revise', () => act(async () => { await api('quotes/' + enc(q.id) + '/revise', 'POST', {}); toast('Quote is a draft again — make changes, then send the new version'); route(); }), '', 'edit'), btn('Resend', () => sendQuoteDrawer(q), '', 'send'), dropdown('Record response', [['Client approved (in person / by phone)', () => act(() => patch('quotes', q.id, {status: 'approved'}, 'Quote approved'))], ['Client declined', () => act(() => patch('quotes', q.id, {status: 'declined'}, 'Quote declined'))]]));
   if (['draft', 'sent', 'approved'].includes(q.status) && !jobs.length) actions.push(btn('Convert to job', () => convertQuote(q, items), 'gold', 'truck'));
   if (jobs.length) actions.push(h('a', {class: 'btn', href: '#/jobs/' + enc(jobs[0].id)}, icon('truck'), h('span', {text: 'View job'})));
@@ -855,18 +860,18 @@ async function quoteDetail(root, id) {
     tbody.append(h('tr', {class: it.optional ? 'optional-row' + (off ? ' off' : '') : ''},
       h('td', null, h('span', {class: 'cell-main', text: it.description}), it.optional ? h('span', {class: 'tag', text: 'Optional'}) : null),
       h('td', {class: 'num', text: String(it.quantity)}), h('td', {class: 'num', text: money(it.unit_price_cents)}), h('td', {class: 'num', text: off ? '—' : money(lineTotal(it))}),
-      h('td', {class: 'num'}, draft ? h('div', {class: 'actions'}, it.optional ? btn(it.selected ? 'Remove' : 'Include', () => act(async () => { await api('quote_line_items/' + enc(it.id), 'PATCH', {selected: !it.selected}); await api('workflows/quote-recalculate', 'POST', {id: q.id}); route(); }), 'sm') : null, btn('Edit', () => lineItemForm(q, it, items.length), 'sm ghost'), btn('Remove', () => act(async () => { if (!confirm('Remove “' + it.description.slice(0, 60) + '” from the quote?')) return; await api('quote_line_items/' + enc(it.id) + '/delete', 'POST', {}); toast('Line item removed'); route(); }), 'sm ghost danger')) : null)));
+      h('td', {class: 'num'}, editable ? h('div', {class: 'actions'}, it.optional ? btn(it.selected ? 'Remove' : 'Include', () => act(async () => { await api('quote_line_items/' + enc(it.id), 'PATCH', {selected: !it.selected}); await api('workflows/quote-recalculate', 'POST', {id: q.id}); route(); }), 'sm') : null, btn('Edit', () => lineItemForm(q, it, items.length), 'sm ghost'), btn('Remove', () => act(async () => { if (!confirm('Remove “' + it.description.slice(0, 60) + '” from the quote?')) return; await api('quote_line_items/' + enc(it.id) + '/delete', 'POST', {}); toast('Line item removed'); route(); }), 'sm ghost danger')) : null)));
   }
   const table = items.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Product / service'}), h('th', {class: 'num', text: 'Qty'}), h('th', {class: 'num', text: 'Unit price'}), h('th', {class: 'num', text: 'Total'}), h('th', {class: 'num', text: ''}))), tbody))
-    : emptyState('No line items', draft ? 'Add services like truck loads, appliance haul-away or labor hours.' : 'This quote was priced as a single total.');
+    : emptyState('No line items', editable ? 'Add services like truck loads, appliance haul-away or labor hours.' : 'This quote was priced as a single total.');
   const mismatch = items.length && subtotal !== q.total_cents - (q.tax_cents || 0);
   const totals = h('div', {class: 'totals'},
     items.length ? h('div', null, h('span', {class: 'muted', text: 'Subtotal'}), h('span', {class: 'mono', text: money(subtotal)})) : null,
     q.tax_cents ? h('div', null, h('span', {class: 'muted', text: 'Sales tax (' + (q.tax_rate_bps / 100) + '%)'}), h('span', {class: 'mono', text: money(q.tax_cents)})) : null,
     q.deposit_cents ? h('div', null, h('span', {class: 'muted', text: 'Deposit' + (q.deposit_pct_bps ? ' (' + (q.deposit_pct_bps / 100) + '%)' : '')}), h('span', {class: 'mono', text: money(q.deposit_cents)})) : null,
     h('div', {class: 'grand'}, h('span', {text: 'Quote total'}), h('span', {class: 'mono', text: money(q.total_cents)})),
-    mismatch && draft ? btn('Update total to ' + money(subtotal), () => act(async () => { await api('workflows/quote-recalculate', 'POST', {id: q.id}); toast('Quote total updated'); route(); }), 'sm gold') : null);
-  const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), draft ? h('div', {class: 'actions'}, window.JFCatalog && !(ME?.featuresOff || []).includes('catalog') ? btn('From catalog', () => window.JFCatalog.addFromCatalog('quote', q.id), 'sm', 'tag') : null, btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus')) : null), table, totals));
+    mismatch && editable ? btn('Update total to ' + money(subtotal), () => act(async () => { await api('workflows/quote-recalculate', 'POST', {id: q.id}); toast('Quote total updated'); route(); }), 'sm gold') : null);
+  const main = h('div', {class: 'stack'}, h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('h3', {text: 'Line items'}), editable ? h('div', {class: 'actions'}, window.JFCatalog && !(ME?.featuresOff || []).includes('catalog') ? btn('From catalog', () => window.JFCatalog.addFromCatalog('quote', q.id), 'sm', 'tag') : null, btn('Add line item', () => lineItemForm(q, null, items.length), 'sm', 'plus')) : null), table, totals));
   const margin = q.total_cents ? Math.round((q.total_cents - q.estimated_cost_cents) / q.total_cents * 100) : 0;
   const side = h('div', {class: 'stack'},
     card('Quote details', h('div', {class: 'card-body'}, props([['Client', clientLink(q.customer_id, q.customer_name)], ['Property', q.property_address || '—'], ['Created', fmtDate(q.created_at)]]))),
@@ -875,7 +880,13 @@ async function quoteDetail(root, id) {
   if (window.JFCatalog) { const row = await window.JFCatalog.quoteCostRow(q).catch(() => null); if (row) side.lastChild.querySelector('.card-body').append(row); await window.JFCatalog.fieldsCard('quote', q.id, side); }
   if (window.JFJunk) await window.JFJunk.quoteCard(q, side).catch(e => console.error(e));
   root.append(h('div', {class: 'grid detail'}, main, side));
-  if (q.request_id) await requestOnQuote(q, items, main, draft);
+  if (q.request_id) await requestOnQuote(q, items, main, editable);
+  if (q.status === 'approved') {
+    const draftInv = jobInvoices.find(i => i.status === 'draft' && i.kind !== 'progress');
+    main.prepend(editable
+      ? h('div', {class: 'note'}, h('span', {text: 'This quote is approved, and you can still change it. ' + (jobs.length ? (draftInv ? 'The job’s value and its draft invoice update' : 'The job’s value updates') + ' automatically. ' : '') + 'Nothing is sent to the client.'}), jobs.length ? h('a', {href: '#/jobs/' + enc(jobs[0].id), text: ' View job'}) : null)
+      : h('div', {class: 'note', text: 'This job has been billed, so the quote is locked. Change the invoice instead.'}));
+  }
   if (q.changes_requested && q.status === 'sent') main.prepend(h('div', {class: 'note warn', text: 'The client asked for changes: “' + (q.client_note || '') + '”. Click Revise, update the quote, then send the new version.'}));
   else if (q.status === 'declined' && q.client_note) main.prepend(h('div', {class: 'note', text: 'Client’s reason for declining: “' + q.client_note + '”'}));
   if (q.message) side.prepend(card('Message to client', h('div', {class: 'card-body'}, h('p', {class: 'request-text', text: q.message}))));
@@ -885,7 +896,7 @@ async function quoteDetail(root, id) {
   if (a.depositPaidCents) side.querySelector('.props')?.append(...props([['Deposit paid', h('strong', {class: 'mono profit-pos', text: money(a.depositPaidCents)})]]).children);
   const sig = a.signatures[0];
   if (sig) side.append(card('Electronic signature', h('div', {class: 'card-body'}, props([['Signed by', sig.signer_name], ['When', fmtDateTime(sig.signed_at)], ['Total approved', money(sig.total_cents)], ['Version', String(sig.version)], ['IP address', sig.ip || '—'], ['Device', (sig.user_agent || '—').slice(0, 80)], ['Fingerprint', h('code', {class: 'cell-sub', text: sig.document_hash.slice(0, 16) + '…'})]]))));
-  const LABEL = {sent: 'Sent', viewed: 'Viewed by client', approved: 'Approved by client', declined: 'Declined by client', changes_requested: 'Client asked for changes', revised: 'Revised', deposit_paid: 'Deposit paid', job_created: 'Job created'};
+  const LABEL = {edited: 'Edited after approval', sent: 'Sent', viewed: 'Viewed by client', approved: 'Approved by client', declined: 'Declined by client', changes_requested: 'Client asked for changes', revised: 'Revised', deposit_paid: 'Deposit paid', job_created: 'Job created'};
   if (a.events.length) side.append(card('History', h('ul', {class: 'list-plain timeline'}, ...a.events.map(e => h('li', null, two(LABEL[e.kind] || e.kind, [e.detail, e.actor === 'customer' ? 'by client' : e.user_name || e.username ? 'by ' + (e.user_name || e.username) : ''].filter(Boolean).join(' · ')), h('span', {class: 'cell-sub', text: fmtDateTime(e.created_at)}))))));
   if (a.revisions.length) side.append(card('Earlier versions', h('ul', {class: 'list-plain'}, ...a.revisions.map(r => h('li', null, two('Version ' + r.version + ' · ' + money(r.snapshot.total_cents), r.snapshot.items.map(i => i.description).join(', ').slice(0, 120) || 'Single total'), h('span', {class: 'cell-sub', text: fmtDate(r.created_at)}))))));
 }

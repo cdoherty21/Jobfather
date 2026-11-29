@@ -5,7 +5,7 @@ import {levelOf} from './team.js';
 import {getCompany,brandLogo} from './documents.js';
 import {createHubLink,hubOrigin} from './hub.js';
 import {sendEmail,documentEmail,validEmail} from './email.js';
-import {workflow} from './workflows.js';
+import {workflow,editableQuote} from './workflows.js';
 
 const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const money=c=>'$'+((c||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -89,8 +89,8 @@ export async function deleteLineItem(env,table,id){
   await env.DB.prepare('DELETE FROM invoice_line_items WHERE id=?').bind(id).run();
   return (await workflow(env.DB,'invoice-recalculate',{id:li.invoice_id})).body;
  }
- const li=await env.DB.prepare("SELECT li.quote_id FROM quote_line_items li JOIN quotes q ON q.id=li.quote_id WHERE li.id=? AND q.status='draft'").bind(id).first();
- if(!li)throw httpError(409,'Only draft quotes can be changed');
+ const li=await env.DB.prepare("SELECT li.quote_id FROM quote_line_items li JOIN quotes q ON q.id=li.quote_id WHERE li.id=? AND "+editableQuote('q')).bind(id).first();
+ if(!li)throw httpError(409,'Only draft quotes, or approved quotes not billed yet, can be changed');
  await env.DB.prepare('DELETE FROM quote_line_items WHERE id=?').bind(id).run();
  const r=await workflow(env.DB,'quote-recalculate',{id:li.quote_id});
  return r.status===200?r.body:{id:li.quote_id};

@@ -1,5 +1,5 @@
 import {estimate} from './costing.js';
-import {workflow} from './workflows.js';
+import {workflow,editableQuote} from './workflows.js';
 import {cleanParts,formatAddress,parseAddress,addressKey,PARTS} from './address.js';
 const specs={
  customers:{fields:['name','email','phone','tax_exempt','tax_exempt_id','billing_street','billing_unit','billing_city','billing_state','billing_zip','lead'],required:['name']},
@@ -30,7 +30,7 @@ const selects={
 };
 readOnly.payments.order='created_at DESC,id';
 // Re-checked inside the UPDATE so a concurrent payment or quote status change cannot slip through.
-const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND q.status='draft')",invoice_line_items:" AND EXISTS (SELECT 1 FROM invoices i WHERE i.id=invoice_line_items.invoice_id AND i.status='draft')"};
+const updateGuards={invoices:" AND status IN ('draft','sent','void')",quote_line_items:" AND EXISTS (SELECT 1 FROM quotes q WHERE q.id=quote_line_items.quote_id AND "+editableQuote('q')+")",invoice_line_items:" AND EXISTS (SELECT 1 FROM invoices i WHERE i.id=invoice_line_items.invoice_id AND i.status='draft')"};
 const notNull=k=>k==='status'||k.endsWith('_cents')||['quantity','optional','selected','position','all_day','taxable','tax_exempt','deposit_pct_bps','lead'].includes(k);
 // Addresses: a client's billing address and a property's site address are cleaned up together (state codes, ZIP
 // check) and a property's one-line address — used by maps, directions and calendars — is built from its parts.
@@ -76,7 +76,7 @@ export function validate(table,body,partial=false){
 }
 async function checkLinks(db,table,row){
  if(table==='invoice_line_items'){const i=await db.prepare('SELECT status FROM invoices WHERE id=?').bind(row.invoice_id).first();if(!i||i.status!=='draft')throw new Error('Line items can only change on draft invoices');}
- if(table==='quote_line_items'){const q=await db.prepare('SELECT status FROM quotes WHERE id=?').bind(row.quote_id).first();if(!q||q.status!=='draft')throw new Error('Line items can only change on draft quotes');}
+ if(table==='quote_line_items'){const q=await db.prepare('SELECT 1 FROM quotes q WHERE q.id=? AND '+editableQuote('q')).bind(row.quote_id).first();if(!q)throw new Error('Line items can only change on draft quotes, or approved quotes not billed yet');}
  if(row.property_id){const p=await db.prepare('SELECT customer_id FROM properties WHERE id=?').bind(row.property_id).first();if(!p||p.customer_id!==row.customer_id)throw new Error('Property belongs to another customer');}
  if(table==='jobs'&&row.quote_id){const q=await db.prepare('SELECT customer_id,property_id FROM quotes WHERE id=?').bind(row.quote_id).first();if(!q||q.customer_id!==row.customer_id||(q.property_id&&q.property_id!==row.property_id))throw new Error('Quote belongs to another customer or property');}
 }

@@ -7,6 +7,22 @@ export async function taxFor(db,customerId){
  const c=customerId?await db.prepare('SELECT tax_exempt FROM customers WHERE id=?').bind(customerId).first():null;
  return c?.tax_exempt?0:t.rateBps;
 }
+// A quote can be changed while it's a draft, and after approval until its job is billed (an invoice sent or paid).
+// Pass the quotes table alias; the SQL is true when that quote is editable.
+export const editableQuote=a=>`(${a}.status='draft' OR (${a}.status='approved' AND NOT EXISTS (SELECT 1 FROM jobs jx JOIN invoices ix ON ix.job_id=jx.id WHERE jx.quote_id=${a}.id AND ix.status IN ('sent','partial','paid'))))`;
+// After an approved quote changes, its job's draft invoice is rebuilt from the quote's chosen lines. (The job's
+// value is read from the quote, so it follows on its own.) Progress invoices are left alone.
+async function refreshDraftInvoices(db,quoteId){
+ const invs=(await db.prepare("SELECT i.id FROM invoices i JOIN jobs j ON j.id=i.job_id WHERE j.quote_id=? AND i.status='draft' AND i.kind<>'progress'").bind(quoteId).all()).results;
+ for(const {id} of invs){
+  await db.batch([
+   db.prepare('DELETE FROM invoice_line_items WHERE invoice_id=?').bind(id),
+   db.prepare("INSERT INTO invoice_line_items(id,invoice_id,description,quantity,unit_price_cents,position,catalog_item_id,unit_cost_cents,taxable) SELECT ?||':'||li.id,?,li.description,li.quantity,li.unit_price_cents,li.position,li.catalog_item_id,li.unit_cost_cents,li.taxable FROM quote_line_items li WHERE li.quote_id=? AND (li.optional=0 OR li.selected=1)").bind(id,id,quoteId),
+  ]);
+  await workflow(db,'invoice-recalculate',{id});
+ }
+ return invs.length;
+}
 export async function workflow(db,action,input){
  if(!input||typeof input!=='object'||Array.isArray(input))return {status:400,body:{error:'Invalid input'}};
  const sourceId=input.id;
@@ -58,13 +74,18 @@ export async function workflow(db,action,input){
  if(action==='quote-recalculate'){
  // Sums required items plus selected optional items, adds sales tax on taxable items, and works out a
  // percentage deposit. Only draft quotes with at least one line item.
- const q=await db.prepare("SELECT id,customer_id,deposit_pct_bps FROM quotes WHERE id=? AND status='draft' AND EXISTS (SELECT 1 FROM quote_line_items li WHERE li.quote_id=quotes.id)").bind(sourceId).first();
- if(!q)return {status:409,body:{error:'Quote must be a draft with at least one line item'}};
+ const q=await db.prepare("SELECT id,customer_id,deposit_pct_bps,status,total_cents FROM quotes WHERE id=? AND "+editableQuote('quotes')+" AND EXISTS (SELECT 1 FROM quote_line_items li WHERE li.quote_id=quotes.id)").bind(sourceId).first();
+ if(!q)return {status:409,body:{error:'Quote must be a draft (or approved and not billed yet) with at least one line item'}};
  const t=await db.prepare("SELECT coalesce(sum(CAST(round(quantity*unit_price_cents) AS INTEGER)),0) sub,coalesce(sum(CASE WHEN taxable=1 THEN CAST(round(quantity*unit_price_cents) AS INTEGER) ELSE 0 END),0) taxable FROM quote_line_items WHERE quote_id=? AND (optional=0 OR selected=1)").bind(sourceId).first();
  const rate=await taxFor(db,q.customer_id),tax=Math.round(t.taxable*rate/10000),total=t.sub+tax;
  const dep=q.deposit_pct_bps>0?Math.round(total*q.deposit_pct_bps/10000):null;
- await db.prepare("UPDATE quotes SET subtotal_cents=?,tax_rate_bps=?,tax_cents=?,total_cents=?,deposit_cents=coalesce(?,deposit_cents) WHERE id=? AND status='draft'").bind(t.sub,rate,tax,total,dep,sourceId).run();
- return {status:200,body:{id:sourceId,total_cents:total,subtotal_cents:t.sub,tax_cents:tax,deposit_cents:dep}};
+ await db.prepare("UPDATE quotes SET subtotal_cents=?,tax_rate_bps=?,tax_cents=?,total_cents=?,deposit_cents=coalesce(?,deposit_cents) WHERE id=? AND "+editableQuote('quotes')).bind(t.sub,rate,tax,total,dep,sourceId).run();
+ let invoices=0;
+ if(q.status==='approved'){
+  invoices=await refreshDraftInvoices(db,sourceId);
+  if(total!==q.total_cents)await db.prepare("INSERT INTO quote_events(quote_id,kind,detail,actor) VALUES (?,'edited',?,'staff')").bind(sourceId,'Total '+(q.total_cents/100).toFixed(2)+' → '+(total/100).toFixed(2)).run();
+ }
+ return {status:200,body:{id:sourceId,total_cents:total,subtotal_cents:t.sub,tax_cents:tax,deposit_cents:dep,invoicesUpdated:invoices}};
  }
  if(action==='invoice-recalculate'){
  // Draft invoices only: subtotal of lines, less anything billed on progress invoices, plus sales tax.
