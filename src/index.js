@@ -148,7 +148,7 @@ async function route(request,env,ctx){
  m=/^\/print\/receipt\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return receiptDocument(env,decodeURIComponent(m[1]));
  m=/^\/print\/(quote|invoice)\/([^/]+)$/.exec(path);
- if(m&&method==='GET'){const id=decodeURIComponent(m[2]);return m[1]==='quote'?quoteDocument(env,id):invoiceDocument(env,id);}
+ if(m&&method==='GET'){const id=decodeURIComponent(m[2]);return m[1]==='quote'?quoteDocument(env,id):invoiceDocument(env,id,origin);}
  if(!path.startsWith('/api/')){if(!['GET','HEAD'].includes(method))return json({error:'Method not allowed'},405);return asset(request,env);}
 
  // Sign-out also clears this browser's cached app files and storage, so a shared device keeps nothing.
