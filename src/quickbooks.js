@@ -289,7 +289,7 @@ export async function qbSync(env){
    });
 
   if(opts.expenseAccountId&&opts.payFromAccountId){
-   for(const x of (await DB.prepare('SELECT e.*,j.title job_title,j.customer_id cid FROM expenses e JOIN jobs j ON j.id=e.job_id WHERE e.qb_sync_needed=1 AND e.qb_error IS NULL ORDER BY e.created_at LIMIT 10').all()).results)
+   for(const x of (await DB.prepare('SELECT e.*,j.title job_title,j.customer_id cid FROM expenses e JOIN jobs j ON j.id=e.job_id WHERE e.qb_sync_needed=1 AND e.qb_error IS NULL AND (e.source IS NULL OR e.source<>\'labor\') ORDER BY e.created_at LIMIT 10').all()).results)
     await step(env,result,'expenses','expenses',x,async()=>{
      const cust=await ensureCustomer(env,x.cid);
      const acct=opts.categoryAccounts?.[x.category]||opts.expenseAccountId;

@@ -79,8 +79,8 @@ export async function saveJobRoute(env,user,jobId,b){
  if(!r.complete)throw httpError(400,r.problem);
  let expenseId=saved?.expense_id&&await D.prepare('SELECT id FROM expenses WHERE id=? AND job_id=?').bind(saved.expense_id,jobId).first()?saved.expense_id:null;
  const write=[];
- if(expenseId)write.push(D.prepare('UPDATE expenses SET amount_cents=?,category=? WHERE id=?').bind(r.costCents,CATEGORY,expenseId));
- else{expenseId=crypto.randomUUID();write.push(D.prepare('INSERT INTO expenses(id,job_id,category,amount_cents) VALUES (?,?,?,?)').bind(expenseId,jobId,CATEGORY,r.costCents));}
+ if(expenseId)write.push(D.prepare("UPDATE expenses SET amount_cents=?,category=?,source='mileage' WHERE id=?").bind(r.costCents,CATEGORY,expenseId));
+ else{expenseId=crypto.randomUUID();write.push(D.prepare("INSERT INTO expenses(id,job_id,category,amount_cents,source) VALUES (?,?,?,?,'mileage')").bind(expenseId,jobId,CATEGORY,r.costCents));}
  write.push(D.prepare('INSERT INTO job_routes(job_id,stops,legs,miles,rate_cents,expense_id,updated_at) VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(job_id) DO UPDATE SET stops=excluded.stops,legs=excluded.legs,miles=excluded.miles,expense_id=excluded.expense_id,updated_at=CURRENT_TIMESTAMP')
   .bind(jobId,JSON.stringify(stops),JSON.stringify(r.legs),r.miles,r.rateCents,expenseId));
  await D.batch(write);

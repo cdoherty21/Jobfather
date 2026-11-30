@@ -910,7 +910,33 @@ async function mileageCard(j) {
     toast('Mileage saved: ' + s2.miles + ' mi, ' + money(s2.costCents) + ' job cost'); route(); }), 'primary');
   const status = r.saved ? h('div', {class: 'muted', text: 'Saved ' + fmtDate(r.saved.updatedAt) + ': ' + r.saved.miles + ' mi' + (r.saved.costCents != null ? ', ' + money(r.saved.costCents) + ' in Job costs (Fuel & mileage).' : '. Its job cost was removed; save again to add it back.')}) : h('div', {class: 'muted', text: 'Not saved yet. Check the route, then save it to add the mileage to Job costs.'});
   render(); preview();
-  return card('Mileage', h('div', {class: 'card-body stack'}, status, list, h('div', {class: 'actions'}, addStop), result, h('div', {class: 'actions'}, save)));
+  const c = card('Mileage', h('div', {class: 'card-body stack'}, status, list, h('div', {class: 'actions'}, addStop), result, h('div', {class: 'actions'}, save)));
+  c.id = 'mileage-card'; return c;
+}
+// Job page: jump to a section whose cost lands in Job costs (Mileage, Time on this job) and highlight it.
+function goToCard(id) {
+  const c = document.getElementById(id);
+  if (!c) return toast('That section isn’t available on this job.', true);
+  c.scrollIntoView({behavior: 'smooth', block: 'start'}); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600);
+}
+// A dump cost (amount + optional weight) or another cost (amount + what it was for) on a job.
+function costForm(j, e, kind) {
+  kind = kind || (/dump|dispos/i.test(e?.category || '') ? 'dump' : 'other');
+  const dump = kind === 'dump';
+  openDrawer((e ? 'Edit ' : 'Add ') + (dump ? 'dump cost' : 'other cost'), body => {
+    const amt = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', required: true, value: e ? (e.amount_cents / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, amt);
+    const wt = h('input', {type: 'number', min: '0', step: 'any', inputMode: 'decimal', value: e?.weight_lb ?? ''});
+    const what = h('input', {type: 'text', maxLength: 80, placeholder: 'e.g. Equipment rental, supplies', value: e && !dump ? e.category.replace(/^Other(:\s*)?/, '') : ''});
+    body.append(field('Amount', amt), dump ? field('Weight (lb, optional)', wt, 'From the dump ticket') : field('What was it for? (optional)', what));
+    return async () => {
+      const cents = Math.round(Number(amt.value) * 100);
+      if (!Number.isFinite(cents) || cents < 0 || amt.value === '') throw new Error('Enter the amount');
+      const body2 = {amount_cents: cents, category: dump ? 'Dump / disposal fees' : (what.value.trim() ? 'Other: ' + what.value.trim() : 'Other')};
+      if (dump) body2.weight_lb = wt.value === '' ? null : Number(wt.value);
+      if (e) await api('expenses/' + enc(e.id), 'PATCH', body2); else await api('expenses', 'POST', {job_id: j.id, ...body2});
+      toast(e ? 'Cost updated' : 'Cost added'); route();
+    };
+  }, e ? 'Save' : 'Add cost');
 }
 async function clientDetail(root, id) {
   const c = await api('customers/' + enc(id));
@@ -1277,11 +1303,18 @@ async function jobDetail(root, id) {
   root.append(h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: j.customer_name || j.title}), h('div', {class: 'detail-title'}, h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: 'Job #' + shortId(j.id) + (j.title && j.title !== j.customer_name ? ' · ' + j.title : '') + ' · '}), clientLink(j.customer_id, 'Client record')))), h('div', {class: 'actions'}, ...actions)));
   const cost = expenses.reduce((n, e) => n + e.amount_cents, 0), revenue = j.quote_id ? j.quote_total_cents || 0 : j.price_cents || 0, weight = expenses.reduce((n, e) => n + (e.weight_lb || 0), 0);
   const expList = expenses.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Category'}), h('th', {class: 'num hide-sm', text: 'Weight'}), h('th', {class: 'num', text: 'Amount'}), h('th', {class: 'num', text: ''}))),
-    h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, fmtDate(e.created_at) + (e.weight_lb != null ? ' · ' + e.weight_lb.toLocaleString() + ' lb' : ''))), h('td', {class: 'num hide-sm', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn('Edit', () => recordForm('expenses', e), 'sm ghost'), canDelete() ? btn('Remove', () => { if (!confirm('Remove this ' + e.category.toLowerCase() + ' cost (' + money(e.amount_cents) + ')?')) return; act(async () => { await api('expenses/' + enc(e.id) + '/delete', 'POST', {}); toast('Cost removed'); route(); }); }, 'sm ghost danger') : null))))))
-    : emptyState('No costs recorded', 'Log dump tickets, labor and fuel to see actual profit on this job.');
+    h('tbody', null, ...expenses.map(e => h('tr', null, h('td', null, two(e.category, (e.source === 'mileage' ? 'From Mileage · ' : e.source === 'labor' ? 'From Time on this job · ' : '') + fmtDate(e.created_at) + (e.weight_lb != null ? ' · ' + e.weight_lb.toLocaleString() + ' lb' : ''))), h('td', {class: 'num hide-sm', text: e.weight_lb != null ? e.weight_lb.toLocaleString() + ' lb' : '—'}), h('td', {class: 'num', text: money(e.amount_cents)}), h('td', {class: 'num'}, btn(e.source ? 'Update' : 'Edit', () => e.source === 'mileage' ? goToCard('mileage-card') : e.source === 'labor' ? goToCard('time-card') : costForm(j, e), 'sm ghost'), canDelete() ? btn('Remove', () => { if (!confirm('Remove this ' + e.category.toLowerCase() + ' cost (' + money(e.amount_cents) + ')?')) return; act(async () => { await api('expenses/' + enc(e.id) + '/delete', 'POST', {}); toast('Cost removed'); route(); }); }, 'sm ghost danger') : null))))))
+    : emptyState('No costs recorded', 'Add dump costs, mileage, labor and other costs to see actual profit on this job.');
+  // Four kinds of job cost: dump costs (up to 5), mileage (from the Mileage section), labor (from timesheets), other.
+  const dumps = expenses.filter(e => !e.source && /dump|dispos/i.test(e.category)).length;
+  const addCost = dropdown('Add cost', [
+    [dumps >= 5 ? 'Dump cost (5 of 5 added)' : 'Dump cost' + (dumps ? ' (' + dumps + ' of 5)' : ''), () => dumps >= 5 ? toast('A job can have up to 5 dump costs. Change an existing one instead.', true) : costForm(j, null, 'dump')],
+    ['Mileage', () => goToCard('mileage-card')],
+    ['Labor', () => goToCard('time-card')],
+    ['Other', () => costForm(j, null, 'other')]]);
   const main = h('div', {class: 'stack'},
     card('Visit', h('div', {class: 'card-body'}, props([['When', jobWhen(j)], ['Service location', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
-    card('Job costs', expList, btn('Add cost', () => recordForm('expenses', null, {job_id: j.id}), 'sm', 'plus')),
+    card('Job costs', expList, addCost),
     // Scrap/recycling money from this job: revenue, but never on the client's invoice.
     card('Scrap income', income.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Note'}), h('th', {class: 'num', text: 'Amount'}), h('th', {class: 'num', text: ''}))),
       h('tbody', null, ...income.map(x => h('tr', null, h('td', null, two(x.note || 'Scrap & recycling', fmtDate(x.created_at))), h('td', {class: 'num', text: money(x.amount_cents)}),

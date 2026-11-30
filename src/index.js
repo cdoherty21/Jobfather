@@ -390,6 +390,16 @@ async function route(request,env,ctx){
  m=/^\/api\/inventory\/(quote|job)\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return json(await getInventory(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await saveInventory(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ // Time on a job, entered job by job (workers + start/end or hours and minutes).
+ m=/^\/api\/jobs\/([^/]+)\/time$/.exec(path);
+ if(m){const L=await import('./laborcost.js');const id=decodeURIComponent(m[1]);
+  if(method==='GET')return json(await L.getJobTime(env,user,id));
+  if(method==='POST')return json(await L.addJobTime(env,user,id,await request.json()),201);}
+ // Labor cost from timesheets, kept as one "Labor" job cost.
+ m=/^\/api\/jobs\/([^/]+)\/labor-cost$/.exec(path);
+ if(m){const L=await import('./laborcost.js');const id=decodeURIComponent(m[1]);
+  if(method==='GET')return json(await L.getLaborCost(env,user,id));
+  if(method==='POST')return json(await L.saveLaborCost(env,user,id));}
  // Mileage: the job's route, road miles and its "Fuel & mileage" cost.
  m=/^\/api\/jobs\/([^/]+)\/route(\/preview)?$/.exec(path);
  if(m){const M=await import('./mileage.js');const id=decodeURIComponent(m[1]);

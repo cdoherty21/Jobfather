@@ -33,6 +33,7 @@ test('mileage: route starts home base → job → Alpco → home base; miles per
  const s=(await c.call('jobs/'+job+'/route','POST',{stops:r.stops})).body;
  let ex=(await c.call('expenses?job_id='+job)).body;
  assert.deepEqual(ex.map(e=>[e.category,e.amount_cents]),[['Fuel & mileage',s.costCents]]);
+ assert.equal(ex[0].source,'mileage','marked as coming from the Mileage section');
  // Add a stop (another drop-off), save again: same cost updated, not a second one.
  const more=[...r.stops.slice(0,2),{label:null,address:'14 Elm St, Penfield, NY 14526'},...r.stops.slice(2)];
  const s2=(await c.call('jobs/'+job+'/route','POST',{stops:more})).body;

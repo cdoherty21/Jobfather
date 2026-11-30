@@ -971,3 +971,8 @@ input[type=color]{width:64px;height:40px;padding:3px}
 @media (max-width:560px){.route-stops li{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding-bottom:10px;border-bottom:1px solid var(--border)}.route-role{width:auto;padding-top:0}.route-btns{justify-content:flex-end}}
 /* Phones: a column never grows past the screen because of a wide table or long text; tables scroll inside their card. */
 .grid.detail>*,.grid.two>*,.stack>*{min-width:0}
+/* Briefly highlight a section the page jumped to (e.g. Add cost → Mileage). */
+.card.flash{box-shadow:0 0 0 3px var(--gold, #c9a227);transition:box-shadow .3s}
+.time-list li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)}
+.time-list li:last-child{border-bottom:0}
+.seg{display:flex;gap:18px;flex-wrap:wrap}

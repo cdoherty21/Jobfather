@@ -128,7 +128,7 @@ export async function jobProfit(env,from,to){
  const rows=(await env.DB.prepare(`SELECT j.id,j.title,j.scheduled_start,c.name customer_name,
    (SELECT coalesce(sum(i.total_cents),0) FROM invoices i WHERE i.job_id=j.id AND i.status IN ('sent','partial','paid')) invoiced,
    (SELECT total_cents FROM quotes q WHERE q.id=j.quote_id) quoted,(SELECT estimated_cost_cents FROM quotes q WHERE q.id=j.quote_id) est_cost,
-   (SELECT coalesce(sum(amount_cents),0) FROM expenses e WHERE e.job_id=j.id) expenses,(SELECT coalesce(sum(amount_cents),0) FROM job_income x WHERE x.job_id=j.id) scrap,(SELECT count(*) FROM expenses e WHERE e.job_id=j.id) n_exp,
+   (SELECT coalesce(sum(amount_cents),0) FROM expenses e WHERE e.job_id=j.id AND coalesce(e.source,'')<>'labor') expenses,(SELECT coalesce(sum(amount_cents),0) FROM job_income x WHERE x.job_id=j.id) scrap,(SELECT count(*) FROM expenses e WHERE e.job_id=j.id AND coalesce(e.source,'')<>'labor') n_exp,
    (SELECT coalesce(sum((julianday(t.ended_at)-julianday(t.started_at))*1440*u.hourly_rate_cents/60.0),0) FROM time_entries t JOIN users u ON u.id=t.user_id WHERE t.job_id=j.id AND t.ended_at IS NOT NULL) labor,
    (SELECT count(*) FROM time_entries t JOIN users u ON u.id=t.user_id WHERE t.job_id=j.id AND u.hourly_rate_cents=0) unrated
   FROM jobs j JOIN customers c ON c.id=j.customer_id WHERE j.status='completed' AND j.scheduled_start>=? AND j.scheduled_start<? ORDER BY j.scheduled_start`).bind(iso(from),iso(to)).all()).results;
@@ -247,7 +247,7 @@ export async function runReport(env,user,name,url){
   totals=sumRows(rows,['payments','amount','tips','refunds','est_fees']);
   notes.push('Card fees are an estimate at Stripe’s standard 2.9% + 30¢; your Stripe dashboard shows the exact fees.');
  }else if(name==='expenses'){
-  rows=(await D.prepare('SELECT category,count(*) n,sum(amount_cents) amt,sum(weight_lb) w FROM expenses WHERE created_at>=? AND created_at<? GROUP BY category ORDER BY amt DESC').bind(F,T).all()).results
+  rows=(await D.prepare('SELECT category,count(*) n,sum(amount_cents) amt,sum(weight_lb) w FROM expenses WHERE created_at>=? AND created_at<? AND (source IS NULL OR source<>\'labor\') GROUP BY category ORDER BY amt DESC').bind(F,T).all()).results
    .map(r=>({category:r.category,entries:r.n,amount:money(r.amt),weight_lb:r.w?Math.round(r.w):null}));
   columns=[['category','Category'],['entries','Entries'],['amount','Amount','money'],['weight_lb','Disposal weight (lb)']];
   totals=sumRows(rows,['entries','amount','weight_lb']);

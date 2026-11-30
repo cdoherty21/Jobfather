@@ -136,13 +136,81 @@ function entryForm(e, members) {
 
 /* ---------- Office job page: crew + labor ---------- */
 export async function jobCards(j, main, side) {
-  const [crew, labor] = await Promise.all([api('jobs/' + enc(j.id) + '/crew'), api('jobs/' + enc(j.id) + '/labor')]);
+  const crew = await api('jobs/' + enc(j.id) + '/crew');
   side.prepend(card('Crew', h('div', {class: 'card-body'},
     crew.length ? h('ul', {class: 'list-plain compact'}, ...crew.map(c => h('li', null, h('span', {class: 'person'}, window.JF.initials(c.name), h('span', {text: c.name}))))) : h('p', {class: 'cell-sub', text: 'Nobody assigned yet. Assigned crew see this job in their app and get a notification.'})),
     btn(crew.length ? 'Change' : 'Assign crew', () => assignCrew(j, crew), 'sm', 'users')));
-  const rows = [['Hours logged', hrs(labor.minutes)], ...labor.people.map(p => [p.name, hrs(p.minutes)])];
-  if (labor.costCents != null) rows.push(['Labor cost', h('strong', {class: 'mono', text: money(labor.costCents)})]);
-  main.append(card('Time on this job', h('div', {class: 'card-body'}, props(rows)), h('a', {class: 'btn sm', href: '#/time', text: 'Timesheets'})));
+  main.append(await jobTimeCard(j));
+}
+
+// Time on this job, entered job by job: pick workers, then a start and end time or hours and minutes. The job's
+// Labor cost (in Job costs) follows these entries automatically. Entries also appear in Timesheets.
+async function jobTimeCard(j) {
+  const t = await api('jobs/' + enc(j.id) + '/time');
+  const owner = me()?.role === 'owner';
+  const span = e => e.running ? 'Started ' + time(e.startedAt) + ' · still clocked in' : time(e.startedAt) + ' – ' + time(e.endedAt);
+  const list = t.entries.length ? h('ul', {class: 'list-plain time-list'}, ...t.entries.map(e => h('li', null,
+    h('div', {class: 'grow'}, h('div', {class: 'cell-main', text: e.name + ' · ' + hrs(e.minutes)}), h('div', {class: 'cell-sub', text: day(e.startedAt) + ' · ' + span(e) + (e.note ? ' · ' + e.note : '')})),
+    owner && e.costCents != null ? h('span', {class: 'mono', text: money(e.costCents)}) : '',
+    e.running ? '' : btn('Edit', () => editJobTime(j, e), 'sm ghost'),
+    btn('Remove', () => { if (!confirm('Remove ' + e.name + '’s ' + hrs(e.minutes) + ' on this job?')) return; act(async () => { await api('time/entries/' + e.id + '/delete', 'POST', {}); toast('Time removed'); route(); }); }, 'sm ghost danger'))))
+    : h('p', {class: 'cell-sub', text: 'No time on this job yet. Add workers’ time and the labor cost goes into Job costs.'});
+  const totals = t.entries.length ? h('div', {class: 'route-total'}, h('span', {text: 'Total: '}), h('strong', {class: 'mono', text: hrs(t.minutes) + (owner && t.costCents != null ? ' · ' + money(t.costCents) + ' labor (in Job costs)' : '')})) : '';
+  const noRate = owner ? [...new Set(t.entries.filter(e => !t.members.find(m => m.id === e.userId)?.hasRate).map(e => e.name))] : [];
+  const c = card('Time on this job', h('div', {class: 'card-body stack'}, list, totals,
+    noRate.length ? h('div', {class: 'note warn', text: 'No hourly rate set for ' + noRate.join(', ') + ', so their time adds $0 labor. Set rates in Settings → Team.'}) : ''),
+    btn('Add time', () => addJobTime(j, t.members), 'sm', 'plus'));
+  c.id = 'time-card'; return c;
+}
+function jobDay(j) { return j.scheduled_start ? localDate(new Date(j.scheduled_start)) : localDate(new Date()); }
+function addJobTime(j, members) {
+  openDrawer('Add time on this job', body => {
+    const picks = members.map(m => ({m, box: h('input', {type: 'checkbox'})}));
+    const who = h('div', {class: 'check-list'}, ...picks.map(({m, box}) => h('label', {class: 'field check'}, box, h('span', {text: m.name + (m.hasRate ? '' : ' (no hourly rate)')}))));
+    const modeSE = h('input', {type: 'radio', name: 'tmode', checked: true}), modeHM = h('input', {type: 'radio', name: 'tmode'});
+    const date = h('input', {type: 'date', value: jobDay(j), required: true});
+    const st = j.scheduled_start ? new Date(j.scheduled_start) : null, en = j.scheduled_end ? new Date(j.scheduled_end) : null;
+    const start = h('input', {type: 'time', value: st && !j.all_day ? localTime(st) : '08:00'}), end = h('input', {type: 'time', value: en && !j.all_day ? localTime(en) : '12:00'});
+    const hh = h('input', {type: 'number', min: '0', max: '24', step: '1', inputMode: 'numeric', placeholder: '0'}), mm = h('input', {type: 'number', min: '0', max: '59', step: '1', inputMode: 'numeric', placeholder: '0'});
+    const note = h('input', {type: 'text', maxLength: 200, placeholder: 'Optional'});
+    const se = h('div', {class: 'row2'}, field('Start time', start), field('End time', end));
+    const hm = h('div', {class: 'row2', hidden: true}, field('Hours', hh), field('Minutes', mm));
+    const sync = () => { se.hidden = !modeSE.checked; hm.hidden = !modeHM.checked; };
+    modeSE.onchange = modeHM.onchange = sync;
+    body.append(field('Workers', who, 'Pick everyone who worked; each gets the same time.'),
+      h('div', {class: 'field'}, h('label', {text: 'How do you want to enter it?'}), h('div', {class: 'seg'}, h('label', {class: 'check-inline'}, modeSE, h('span', {text: 'Start & end time'})), h('label', {class: 'check-inline'}, modeHM, h('span', {text: 'Hours & minutes'})))),
+      field('Date', date), se, hm, field('Note', note));
+    return async () => {
+      const userIds = picks.filter(p => p.box.checked).map(p => p.m.id);
+      if (!userIds.length) throw new Error('Pick at least one worker');
+      let payload;
+      if (modeSE.checked) {
+        const s0 = toIso(date.value, start.value); let e0 = toIso(date.value, end.value);
+        if (e0 <= s0) e0 = new Date(Date.parse(e0) + 86400000).toISOString();// past midnight
+        payload = {userIds, startedAt: s0, endedAt: e0};
+      } else {
+        const total = (Number(hh.value) || 0) * 60 + (Number(mm.value) || 0);
+        if (total < 1) throw new Error('Enter the hours and minutes');
+        payload = {userIds, minutes: total, startedAt: toIso(date.value, start.value || '08:00')};
+      }
+      if (note.value.trim()) payload.note = note.value.trim();
+      const r = await api('jobs/' + enc(j.id) + '/time', 'POST', payload);
+      toast('Time added for ' + r.added + (r.added === 1 ? ' worker' : ' workers')); route();
+    };
+  }, 'Add time');
+}
+function editJobTime(j, e) {
+  openDrawer('Edit time · ' + e.name, body => {
+    const s = new Date(e.startedAt), en = new Date(e.endedAt);
+    const date = h('input', {type: 'date', value: localDate(s), required: true});
+    const start = h('input', {type: 'time', value: localTime(s), required: true}), end = h('input', {type: 'time', value: localTime(en), required: true});
+    body.append(field('Date', date), h('div', {class: 'row2'}, field('Start time', start), field('End time', end)));
+    return async () => {
+      const s0 = toIso(date.value, start.value); let e0 = toIso(date.value, end.value);
+      if (e0 <= s0) e0 = new Date(Date.parse(e0) + 86400000).toISOString();
+      await api('time/entries/' + e.id, 'PATCH', {startedAt: s0, endedAt: e0}); toast('Time updated'); route();
+    };
+  }, 'Save');
 }
 function assignCrew(j, current) {
   openDrawer('Crew for ' + window.JF.jobLabel(j), async body => {

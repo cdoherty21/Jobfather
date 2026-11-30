@@ -12,6 +12,19 @@ const iso=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z$/
 const minutes=(a,b)=>Math.max(0,Math.round((Date.parse(b||new Date().toISOString())-Date.parse(a))/60000));
 const cleanNote=n=>{if(n==null||n==='')return null;if(typeof n!=='string'||n.length>500)throw httpError(400,'Note is limited to 500 characters');return n.trim()||null;};
 const NAME="coalesce(u.name,u.username)";
+// (Reports already count labor from time entries, so they leave this cost out; it's never sent to QuickBooks.)
+// A job's "Labor" cost always matches its finished time entries × each person's hourly rate. Runs whenever time on
+// the job is added, changed, removed or clocked out; with no time left, the Labor cost is removed.
+export async function syncJobLabor(env,jobId){
+ if(!jobId)return;
+ const D=env.DB;
+ const rows=(await D.prepare('SELECT t.started_at,t.ended_at,u.hourly_rate_cents rate FROM time_entries t JOIN users u ON u.id=t.user_id WHERE t.job_id=? AND t.ended_at IS NOT NULL').bind(jobId).all()).results;
+ const cents=Math.round(rows.reduce((n,r)=>n+minutes(r.started_at,r.ended_at)*r.rate/60,0));
+ const ex=await D.prepare("SELECT id,amount_cents FROM expenses WHERE job_id=? AND source='labor' LIMIT 1").bind(jobId).first();
+ if(!rows.length){if(ex)await D.prepare('DELETE FROM expenses WHERE id=?').bind(ex.id).run();return;}
+ if(ex){if(ex.amount_cents!==cents)await D.prepare("UPDATE expenses SET amount_cents=?,category='Labor' WHERE id=?").bind(cents,ex.id).run();}
+ else if(await D.prepare('SELECT 1 FROM jobs WHERE id=?').bind(jobId).first())await D.prepare("INSERT INTO expenses(id,job_id,category,amount_cents,source,qb_sync_needed) VALUES (?,?,'Labor',?,'labor',0)").bind(crypto.randomUUID(),jobId,cents).run();
+}
 
 // ---------- Members & assignments ----------
 export async function teamMembers(env,user){
@@ -82,6 +95,7 @@ export async function clockOut(env,user,body){
  let now=new Date().toISOString();if(now<=open.started_at)now=new Date(Date.parse(open.started_at)+1000).toISOString();
  const [lat,lng,acc]=await consented(env,user)?cleanLocation(body?.location):[null,null,null];
  await env.DB.prepare("UPDATE time_entries SET ended_at=?,note=coalesce(?,note),end_lat=?,end_lng=?,end_accuracy_m=?,updated_at=datetime('now') WHERE id=? AND ended_at IS NULL").bind(now,cleanNote(body?.note),lat,lng,acc,open.id).run();
+ await syncJobLabor(env,open.job_id);
  // Switching jobs: clock straight into the next one.
  if(body?.nextJobId)return clockIn(env,user,{jobId:body.nextJobId,location:body.location});
  return timeStatus(env,user);
@@ -114,6 +128,7 @@ export async function addEntry(env,user,body){
  const id=crypto.randomUUID();
  await env.DB.prepare("INSERT INTO time_entries(id,user_id,job_id,started_at,ended_at,note,source,created_by) VALUES (?,?,?,?,?,?,'manual',?)").bind(id,userId,jobId,start,end,cleanNote(body?.note),user.id).run();
  await audit(env.DB,user.id,'time.added',(userId===user.id?'own':userId)+' '+start);
+ await syncJobLabor(env,jobId);
  return {id};
 }
 export async function updateEntry(env,user,id,body){
@@ -131,6 +146,7 @@ export async function updateEntry(env,user,id,body){
  // Any change clears approval so it gets a fresh look.
  await env.DB.prepare("UPDATE time_entries SET started_at=?,ended_at=?,job_id=?,note=?,approved_at=NULL,approved_by=NULL,updated_at=datetime('now') WHERE id=?").bind(start,end,jobId,note,id).run();
  await audit(env.DB,user.id,'time.edited',id+(e.user_id===user.id?'':' for '+e.user_id));
+ await syncJobLabor(env,e.job_id);if(jobId!==e.job_id)await syncJobLabor(env,jobId);
  return {id};
 }
 export async function deleteEntry(env,user,id){
@@ -139,6 +155,7 @@ export async function deleteEntry(env,user,id){
  if(!isManager(user)&&e.approved_at)throw httpError(409,'Approved entries can only be removed by an owner or office manager');
  await env.DB.prepare('DELETE FROM time_entries WHERE id=?').bind(id).run();
  await audit(env.DB,user.id,'time.deleted',e.user_id+' '+e.started_at+'–'+(e.ended_at||'running'));
+ await syncJobLabor(env,e.job_id);
 }
 export async function approveEntries(env,user,body){
  requireManager(user);

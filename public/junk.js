@@ -329,21 +329,9 @@ function ticketList(tickets, manager) {
 }
 
 /* ---------- Job page (office) ---------- */
-async function jobCards(j, main, side) {
-  const s = await settings().catch(() => null); if (!s?.enabled) return;
-  const [d, vehicles] = await Promise.all([api('jobs/' + enc(j.id) + '/junk'), api('junk/vehicles')]);
-  const sites = await api('junk/sites').catch(() => []);
-  const use = (v, cur) => v.active || v.id === cur;
-  const truck = choose([['', 'Not set'], ...vehicles.filter(v => v.kind !== 'trailer' && use(v, d.vehicleId)).map(v => [v.id, v.name])], d.vehicleId || '');
-  const trailer = choose([['', 'No trailer'], ...vehicles.filter(v => v.kind === 'trailer' && use(v, d.trailerId)).map(v => [v.id, v.name])], d.trailerId || '');
-  const site = choose([['', 'Not set'], ...sites.filter(x => x.active || x.id === d.siteId).map(x => [x.id, x.name])], d.siteId || '');
-  const save = (k, el, label) => { el.onchange = () => act(async () => { await api('jobs/' + enc(j.id) + '/vehicle', 'POST', {[k]: el.value || null}); toast(label + ' saved'); }); };
-  save('vehicleId', truck, 'Truck'); save('trailerId', trailer, 'Trailer'); save('siteId', site, 'Disposal site');
-  const hasTrailers = vehicles.some(v => v.kind === 'trailer');
-  side.append(card('Truck & dump', h('div', {class: 'card-body stack'}, vehicles.length ? field('Truck', truck) : '', hasTrailers ? field('Trailer', trailer) : '', sites.length ? field('Disposal site', site) : '', vehicles.length ? '' : h('p', {class: 'cell-sub'}, h('span', {text: 'Add trucks in '}), h('a', {href: '#/settings/junk', text: 'Settings → Junk removal'}), h('span', {text: ' to track what each one earns.'})))));
-  main.append(evaCard(d, true));
-  await inventoryCard('job', j.id, main, true);
-}
+// The job page no longer shows Truck & dump, Estimated vs actual or Inventory (not used). Dump costs are entered in
+// Job costs; trucks and dump sites stay in Settings → Junk removal; quotes keep their estimator cards.
+async function jobCards() {}
 function evaCard(d, manager) {
   const e = d.estimated, a = d.actual;
   const diff = (est, act) => est && act ? h('span', {class: 'mono ' + (act > est * 1.1 ? 'profit-neg' : ''), text: (act >= est ? '+' : '') + Math.round((act - est) / est * 100) + '%'}) : '—';
