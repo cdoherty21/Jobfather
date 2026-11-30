@@ -919,24 +919,37 @@ function goToCard(id) {
   if (!c) return toast('That section isn’t available on this job.', true);
   c.scrollIntoView({behavior: 'smooth', block: 'start'}); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600);
 }
-// A dump cost (amount + optional weight) or another cost (amount + what it was for) on a job.
-function costForm(j, e, kind) {
+// Dump costs (up to 5 amounts at once, 5 per job in all) or another cost (amount + what it was for) on a job.
+function costForm(j, e, kind, room = 5) {
   kind = kind || (/dump|dispos/i.test(e?.category || '') ? 'dump' : 'other');
   const dump = kind === 'dump';
-  openDrawer((e ? 'Edit ' : 'Add ') + (dump ? 'dump cost' : 'other cost'), body => {
-    const amt = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', required: true, value: e ? (e.amount_cents / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, amt);
-    const wt = h('input', {type: 'number', min: '0', step: 'any', inputMode: 'decimal', value: e?.weight_lb ?? ''});
+  const moneyBox = v => { const c = h('input', {type: 'number', min: '0', step: '0.01', inputMode: 'decimal', value: v != null ? (v / 100).toFixed(2) : ''}); h('div', {class: 'money-input'}, c); return c; };
+  const cents = el => { if (el.value === '') return null; const n = Math.round(Number(el.value) * 100); if (!Number.isFinite(n) || n < 0) throw new Error('Check the amounts'); return n; };
+  openDrawer(e ? 'Edit ' + (dump ? 'dump cost' : 'other cost') : dump ? 'Add dump costs' : 'Add other cost', body => {
+    if (dump && !e) {
+      // One box per dump trip; more can be added up to the job's remaining room (5 dump costs per job).
+      const boxes = [], list = h('div', {class: 'stack'});
+      const more = btn('Add another amount', () => addBox(), 'sm', 'plus');
+      const addBox = () => { if (boxes.length >= room) return; const b = moneyBox(); boxes.push(b); list.append(field('Dump ' + boxes.length + ' amount', b)); more.hidden = boxes.length >= room; b.focus(); };
+      body.append(list, h('div', {class: 'actions'}, more), h('div', {class: 'hint', text: room < 5 ? 'This job can take ' + room + ' more dump cost' + (room === 1 ? '' : 's') + ' (5 per job).' : 'Up to 5 dump costs per job.'}));
+      addBox();
+      return async () => {
+        const amounts = boxes.map(cents).filter(v => v != null);
+        if (!amounts.length) throw new Error('Enter at least one amount');
+        for (const a of amounts) await api('expenses', 'POST', {job_id: j.id, category: 'Dump / disposal fees', amount_cents: a});
+        toast(amounts.length === 1 ? 'Dump cost added' : amounts.length + ' dump costs added'); route();
+      };
+    }
+    const amt = moneyBox(e?.amount_cents); amt.required = true;
     const what = h('input', {type: 'text', maxLength: 80, placeholder: 'e.g. Equipment rental, supplies', value: e && !dump ? e.category.replace(/^Other(:\s*)?/, '') : ''});
-    body.append(field('Amount', amt), dump ? field('Weight (lb, optional)', wt, 'From the dump ticket') : field('What was it for? (optional)', what));
+    body.append(field('Amount', amt), dump ? '' : field('What was it for? (optional)', what));
     return async () => {
-      const cents = Math.round(Number(amt.value) * 100);
-      if (!Number.isFinite(cents) || cents < 0 || amt.value === '') throw new Error('Enter the amount');
-      const body2 = {amount_cents: cents, category: dump ? 'Dump / disposal fees' : (what.value.trim() ? 'Other: ' + what.value.trim() : 'Other')};
-      if (dump) body2.weight_lb = wt.value === '' ? null : Number(wt.value);
-      if (e) await api('expenses/' + enc(e.id), 'PATCH', body2); else await api('expenses', 'POST', {job_id: j.id, ...body2});
+      const c = cents(amt); if (c == null) throw new Error('Enter the amount');
+      const b2 = {amount_cents: c, category: dump ? 'Dump / disposal fees' : (what.value.trim() ? 'Other: ' + what.value.trim() : 'Other')};
+      if (e) await api('expenses/' + enc(e.id), 'PATCH', b2); else await api('expenses', 'POST', {job_id: j.id, ...b2});
       toast(e ? 'Cost updated' : 'Cost added'); route();
     };
-  }, e ? 'Save' : 'Add cost');
+  }, e ? 'Save' : dump ? 'Add dump costs' : 'Add cost');
 }
 async function clientDetail(root, id) {
   const c = await api('customers/' + enc(id));
@@ -1308,7 +1321,7 @@ async function jobDetail(root, id) {
   // Four kinds of job cost: dump costs (up to 5), mileage (from the Mileage section), labor (from timesheets), other.
   const dumps = expenses.filter(e => !e.source && /dump|dispos/i.test(e.category)).length;
   const addCost = dropdown('Add cost', [
-    [dumps >= 5 ? 'Dump cost (5 of 5 added)' : 'Dump cost' + (dumps ? ' (' + dumps + ' of 5)' : ''), () => dumps >= 5 ? toast('A job can have up to 5 dump costs. Change an existing one instead.', true) : costForm(j, null, 'dump')],
+    [dumps >= 5 ? 'Dump cost (5 of 5 added)' : 'Dump cost' + (dumps ? ' (' + dumps + ' of 5)' : ''), () => dumps >= 5 ? toast('A job can have up to 5 dump costs. Change an existing one instead.', true) : costForm(j, null, 'dump', 5 - dumps)],
     ['Mileage', () => goToCard('mileage-card')],
     ['Labor', () => goToCard('time-card')],
     ['Other', () => costForm(j, null, 'other')]]);
