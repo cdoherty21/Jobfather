@@ -122,10 +122,30 @@ PAGES.reports = async (root, id, params) => {
 
 /* ---------- Business: overview of how the business is doing ---------- */
 PAGES.business = async root => {
-  const [b, d] = await Promise.all([api('business/insights?' + qs({tz: TZ})), api('insights/dashboard?' + qs({tz: TZ}))]);
+  const [b, d, rv] = await Promise.all([api('business/insights?' + qs({tz: TZ})), api('insights/dashboard?' + qs({tz: TZ})), api('business/revenue?' + qs({tz: TZ})).catch(() => null)]);
   root.append(pageHead('Business', 'How the business is doing, in plain numbers.', h('a', {class: 'btn', href: '#/reports'}, icon('chart'), h('span', {text: 'All reports'}))));
   const k = (label, value, sub, href) => h('a', {class: 'card kpi small', href}, h('span', {text: label}), h('strong', {class: 'mono', text: value}), h('small', {text: sub}));
   const y = d.revenue.year;
+  // Revenue: what clients were invoiced plus scrap metal and recycling sold (not billed to clients).
+  if (rv) {
+    const t = rv.yearToDate, m = rv.month, vs = rv.lastYearToDate.totalCents ? change(t.totalCents, rv.lastYearToDate.totalCents) : null;
+    const share = t.totalCents ? Math.round(t.scrapCents / t.totalCents * 100) : 0;
+    root.append(h('h2', {class: 'section-title', text: 'Revenue'}), h('div', {class: 'grid kpis metrics'},
+      k('Total revenue ' + rv.year, short(t.totalCents), vs ? vs + ' vs same time last year' : 'Clients + scrap metal, year to date', '#/reports?r=revenue'),
+      k('From clients', short(t.clientCents), 'Invoiced in ' + rv.year, '#/reports?r=revenue'),
+      k('Scrap metal', short(t.scrapCents), t.scrapCents ? share + '% of revenue in ' + rv.year : 'Add it on a job: Scrap income', '#/reports?r=revenue'),
+      k('This month', short(m.totalCents), short(m.clientCents) + ' clients · ' + short(m.scrapCents) + ' scrap', '#/reports?r=revenue')));
+    if (rv.months.length) {
+      const label = ym => new Date(ym + '-15T12:00:00').toLocaleDateString(undefined, {month: 'short'});
+      const row = (a, c, sc, tot, strong) => h('tr', strong ? {class: 'total-row'} : null, h('td', {text: a}), h('td', {class: 'num', text: short(c)}), h('td', {class: 'num', text: short(sc)}), h('td', {class: 'num'}, h(strong ? 'strong' : 'span', {text: short(tot)})));
+      const table = h('div', {class: 'table-wrap'}, h('table', null,
+        h('thead', null, h('tr', null, h('th', {text: 'Month'}), h('th', {class: 'num', text: 'Clients'}), h('th', {class: 'num', text: 'Scrap'}), h('th', {class: 'num', text: 'Total'}))),
+        h('tbody', null, ...rv.months.slice().reverse().map(x => row(label(x.month), x.clientCents, x.scrapCents, x.totalCents)), row('Total', t.clientCents, t.scrapCents, t.totalCents, true))));
+      const c = card('Revenue by month, ' + rv.year, table, h('a', {class: 'btn sm', href: '#/reports?r=revenue', text: 'Report'}));
+      c.style.marginTop = '18px'; root.append(c);
+    }
+    root.append(h('h2', {class: 'section-title', text: 'How you’re doing'}));
+  }
   root.append(h('div', {class: 'grid kpis metrics'},
     k('Invoiced this year', short(y.cents), change(y.cents, y.prevCents) ? change(y.cents, y.prevCents) + ' vs last year' : 'Year to date', '#/reports?r=revenue'),
     k('Average job', d.averageJob == null ? '—' : short(d.averageJob), d.averageJob == null ? 'Needs 3+ invoices' : 'Last 90 days', '#/reports?r=clients'),

@@ -14,7 +14,7 @@ import {syncReplies,inbox,markRead,replyTo} from './inbox.js';
 import {clientSummary,saveClientNotes} from './records.js';
 import {listCrews,saveCrew,assignCrew,listTimeOff,addTimeOff,decideTimeOff,deleteTimeOff,jobConflicts,rangeConflicts,availability} from './dispatch.js';
 import {taxSettings,saveTaxSettings,setAutopay,chargeSavedCard,refundPayment,reconcile,receiptDocument} from './payments.js';
-import {businessInsights} from './business.js';
+import {businessInsights,revenueStats} from './business.js';
 import {getFeatures,saveFeatures,moduleBlocked,disabledModules} from './features.js';
 import {runScheduled,logError,usage,listErrors,clearErrors,retention,saveRetention} from './ops.js';
 import {getNumbering,saveNumbering} from './numbers.js';
@@ -323,6 +323,7 @@ async function route(request,env,ctx){
  if(path==='/api/features'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await getFeatures(env));}
  if(path==='/api/features'&&method==='POST')return json(await saveFeatures(env,user,await request.json()));
  if(path==='/api/brand/logo'&&method==='POST')return json(await setLogo(env,user,await request.json()));
+ if(path==='/api/business/revenue'&&method==='GET')return json(await revenueStats(env,user,{tz:url.searchParams.get('tz')||'America/New_York'}));
  if(path==='/api/business/insights'&&method==='GET')return json(await businessInsights(env,user,{tz:url.searchParams.get('tz')||'America/New_York'}));
  // Sales tax, autopay, refunds, reconciliation
  if(path==='/api/billing/tax'&&method==='GET'){if(levelOf(user)==='crew')return json({error:'Not available'},403);return json(await taxSettings(env));}

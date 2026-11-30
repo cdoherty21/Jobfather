@@ -7,6 +7,41 @@ const httpError=(status,message)=>Object.assign(new Error(message),{status});
 const usd=d=>d==null?'—':'$'+Math.round(d).toLocaleString('en-US');
 const DAY=86400000;
 
+// Midnight at the start of a local calendar day in time zone tz, as a UTC instant (DST-safe to the hour).
+function localMidnight(y,m,d,tz){
+ const guess=Date.UTC(y,m-1,d);
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date(guess)).map(x=>[x.type,x.value]));
+ const asLocal=Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute);
+ return guess-(asLocal-guess);
+}
+const validTz=tz=>{try{new Intl.DateTimeFormat('en-US',{timeZone:tz});return tz;}catch{return 'America/New_York';}};
+
+// Revenue for the Business page: what clients were invoiced plus scrap metal/recycling income (never billed to
+// clients), for this month, this year so far, the same part of last year, and month by month this year. In cents.
+export async function revenueStats(env,user,{tz='America/New_York',now=Date.now()}={}){
+ if(levelOf(user)==='crew')throw httpError(403,'Not available for crew accounts');
+ tz=validTz(tz);
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(now)).map(x=>[x.type,x.value]));
+ const Y=+p.year,M=+p.month,D=+p.day;
+ const url=(from,to)=>new URL('https://x/?'+new URLSearchParams({from:new Date(from).toISOString(),to:new Date(to).toISOString(),tz}));
+ const sum=async(from,to)=>{
+  const r=await runReport(env,user,'revenue',url(from,to));const t=r.totals||{};
+  const c=v=>Math.round((v||0)*100);
+  return {clientCents:c(t.invoiced),scrapCents:c(t.scrap),totalCents:c(t.total_revenue),collectedCents:c(t.collected),
+   months:(r.rows||[]).map(x=>({month:x.month,clientCents:c(x.invoiced),scrapCents:c(x.scrap),totalCents:c(x.total_revenue)}))};
+ };
+ const tomorrow=localMidnight(Y,M,D,tz)+DAY+3600000;// end of today (an hour's slack for DST)
+ // Same part of last year: Jan 1 to this calendar day last year (Feb 29 → Feb 28).
+ const lastYearDay=Math.min(D,new Date(Date.UTC(Y-1,M,0)).getUTCDate());
+ const [month,year,prevYear]=await Promise.all([
+  sum(localMidnight(Y,M,1,tz),tomorrow),
+  sum(localMidnight(Y,1,1,tz),tomorrow),
+  sum(localMidnight(Y-1,1,1,tz),localMidnight(Y-1,M,lastYearDay,tz)+DAY),
+ ]);
+ const strip=({months,...x})=>x;
+ return {year:Y,month:strip(month),yearToDate:strip(year),lastYearToDate:strip(prevYear),months:year.months};
+}
+
 export async function businessInsights(env,user,{tz='America/New_York'}={}){
  if(levelOf(user)==='crew')throw httpError(403,'Not available for crew accounts');
  const now=Date.now(),range=(fromMs,toMs)=>new URL('https://x/?'+new URLSearchParams({from:new Date(fromMs).toISOString(),to:new Date(toMs).toISOString(),tz}));
