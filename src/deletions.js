@@ -155,3 +155,25 @@ export async function deleteJobIncome(env,user,id){
  await audit(D,user.id,'job_income.deleted',(x.amount_cents/100).toFixed(2));
  return {ok:true,jobId:x.job_id};
 }
+
+// A cash/check/other payment recorded by mistake (e.g. marked paid when the client hasn't paid). The invoice goes
+// back to unpaid or partly paid. Card payments are refunded through Stripe instead; payments already in QuickBooks
+// or already refunded are kept. Changing the invoice's status queues an "invoice sent" event; it's removed in the
+// same transaction, so the client isn't sent their invoice again.
+export async function deletePayment(env,user,id){
+ requireOffice(user);const D=env.DB;
+ const p=await D.prepare('SELECT p.*,i.status inv_status,i.total_cents FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE p.id=?').bind(id).first();
+ if(!p)throw httpError(404,'Payment not found');
+ if(p.provider==='stripe'||String(p.id).startsWith('deposit:'))throw httpError(409,'Card payments and deposits can’t be removed. Refund the payment instead.');
+ if(p.qb_id)throw httpError(409,'This payment is already in QuickBooks. Delete it there first.');
+ if(p.refunded_cents)throw httpError(409,'This payment has a refund recorded, so it’s kept for your records.');
+ await D.batch([
+  D.prepare('DELETE FROM payments WHERE id=?').bind(id),
+  D.prepare("UPDATE invoices SET status=CASE WHEN (SELECT coalesce(sum(amount_cents),0) FROM payments WHERE invoice_id=invoices.id)>=total_cents AND total_cents>0 THEN 'paid' WHEN (SELECT coalesce(sum(amount_cents),0) FROM payments WHERE invoice_id=invoices.id)>0 THEN 'partial' ELSE 'sent' END WHERE id=? AND status IN ('paid','partial')").bind(p.invoice_id),
+  D.prepare("DELETE FROM automation_events WHERE entity_id=? AND type IN ('invoice.sent','invoice.partial','invoice.paid') AND processed_at IS NULL").bind(p.invoice_id),
+  D.prepare("DELETE FROM comm_events WHERE entity_id=? AND type IN ('invoice.sent','invoice.partial','invoice.paid') AND processed_at IS NULL").bind(p.invoice_id),
+ ]);
+ await audit(D,user.id,'payment.deleted',(p.amount_cents/100).toFixed(2)+' '+p.provider+' on invoice '+p.invoice_id);
+ const inv=await D.prepare('SELECT status FROM invoices WHERE id=?').bind(p.invoice_id).first();
+ return {ok:true,invoiceId:p.invoice_id,status:inv?.status};
+}

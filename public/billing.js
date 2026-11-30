@@ -33,7 +33,9 @@ async function paymentsCard(inv, payments) {
     return h('li', null, h('div', {class: 'grow'}, h('div', {class: 'cell-main', text: money(p.amount_cents) + ' · ' + method + (p.tip_cents ? ' + ' + money(p.tip_cents) + ' tip' : '')}),
       h('div', {class: 'cell-sub', text: [fmtDate(p.created_at), p.reference, p.refunded_cents ? 'Refunded ' + money(p.refunded_cents) : null].filter(Boolean).join(' · ')})),
       h('a', {class: 'btn sm ghost', href: '/print/receipt/' + enc(p.id), target: '_blank', rel: 'noopener', text: 'Receipt'}),
-      isOwner() && left > 0 ? btn('Refund', () => refundDrawer(p, left), 'sm ghost') : '');
+      isOwner() && left > 0 ? btn('Refund', () => refundDrawer(p, left), 'sm ghost') : '',
+      // A cash/check/other payment entered by mistake can be removed; the invoice goes back to unpaid.
+      (isOwner() || me()?.access !== 'crew') && p.provider !== 'stripe' && !String(p.id).startsWith('deposit:') && !p.refunded_cents && !p.qb_id ? btn('Remove', () => { if (!confirm('Remove this ' + money(p.amount_cents) + ' payment? Use this when it was recorded by mistake. The invoice will show as unpaid again. Nothing is sent to the client.')) return; act(async () => { const r = await api('payments/' + enc(p.id) + '/delete', 'POST', {}); toast(r.status === 'sent' ? 'Payment removed. The invoice is unpaid.' : 'Payment removed'); route(); }); }, 'sm ghost danger') : '');
   }));
   return card('Payments', list);
 }

@@ -400,8 +400,8 @@ async function route(request,env,ctx){
  if(m&&method==='POST'){const b=await request.json().catch(()=>({}));const r=await sendInvoice(env,user,origin,decodeURIComponent(m[1]),{sms:b.sms===true,email:b.email===true,message:b.message});const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
  if(path==='/api/billing/uninvoiced'&&method==='GET')return json(await uninvoicedJobs(env));
  if(path==='/api/billing/batch'&&method==='POST'){const r=await batchInvoice(env,user,origin,await request.json());const comms=afterAll(env);if(ctx?.waitUntil)ctx.waitUntil(comms);else await comms;return json(r);}
- m=/^\/api\/(jobs|requests|customers|properties|invoices|expenses|job_income)\/([^/]+)\/delete$/.exec(path);
- if(m&&method==='POST'){const fn={jobs:DEL.deleteJob,requests:DEL.deleteRequest,customers:DEL.deleteClient,properties:DEL.deleteProperty,invoices:DEL.deleteInvoice,expenses:DEL.deleteExpense,job_income:DEL.deleteJobIncome}[m[1]];return json(await fn(env,user,decodeURIComponent(m[2])));}
+ m=/^\/api\/(jobs|requests|customers|properties|invoices|expenses|job_income|payments)\/([^/]+)\/delete$/.exec(path);
+ if(m&&method==='POST'){const fn={jobs:DEL.deleteJob,requests:DEL.deleteRequest,customers:DEL.deleteClient,properties:DEL.deleteProperty,invoices:DEL.deleteInvoice,expenses:DEL.deleteExpense,job_income:DEL.deleteJobIncome,payments:DEL.deletePayment}[m[1]];return json(await fn(env,user,decodeURIComponent(m[2])));}
  m=/^\/api\/quotes\/([^/]+)\/delete$/.exec(path);
  if(m&&method==='POST')return json(await deleteQuote(env,user,decodeURIComponent(m[1])));
  m=/^\/api\/(invoice|quote)_line_items\/([^/]+)\/delete$/.exec(path);
