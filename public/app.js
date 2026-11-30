@@ -666,11 +666,11 @@ function crumb(href, label) { return h('a', {class: 'crumb', href}, icon('back')
 // List page with status tabs, optional search and paging.
 async function listPage(root, params, cfg) {
   const status = params.get('status') || '', page = Math.max(0, Number(params.get('page')) || 0), q = params.get('q') || '';
-  const filterEnabled = ['customers','requests','quotes','jobs','invoices'].includes(cfg.table);
+  const filterEnabled = ['clients','requests','quotes','jobs','invoices'].includes(cfg.path);
   const hasPrice = ['quotes','jobs','invoices'].includes(cfg.table);
   const filterKeys = ['sort','date_from','date_to',...(cfg.table==='customers'?['city']:['customer']),...(hasPrice?['min_price','max_price']:[]),...(cfg.table==='jobs'?['crew']:[]),...(cfg.table==='invoices'?['overdue']:[])];
   const filters = filterEnabled ? Object.fromEntries(filterKeys.map(k=>[k,params.get(k)||''])) : {};
-  const activeFilters = Object.values(filters).filter(Boolean).length;
+  const activeFilters = Object.entries(filters).filter(([k,v])=>k!=='sort'&&v).length;
   const size = 25;
   const [rows, dash] = await Promise.all([
     api(cfg.table + '?' + qs({limit: size + 1, offset: page * size, status: status || null, q: q || null, ...(cfg.query ? cfg.query(params) : {}), ...(filterEnabled ? {...filters,sort:filters.sort||'newest'} : {})})),
