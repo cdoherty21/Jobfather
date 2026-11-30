@@ -916,17 +916,20 @@ async function mileageCard(j) {
   }, 350); };
   const showResult = p => {
     result.replaceChildren(
-      h('ul', {class: 'list-plain route-legs'}, ...p.legs.map(l => h('li', null, h('span', {class: 'grow', text: l.from + ' → ' + l.to}), h('span', {class: 'mono', text: l.miles == null ? 'not found' : l.miles + ' mi' + (l.source === 'estimate' ? ' (est.)' : '')})))),
+      h('ul', {class: 'list-plain route-legs'}, ...p.legs.map(l => h('li', null, h('span', {class: 'grow', text: l.from + ' → ' + l.to}), h('span', {class: 'mono', text: l.source === 'next' ? 'on the next job' : l.miles == null ? 'not found' : l.miles + ' mi' + (l.source === 'estimate' ? ' (est.)' : '')})))),
       h('div', {class: 'route-total'}, h('span', {text: 'Total: '}), h('strong', {class: 'mono', text: p.miles + ' mi × ' + money(p.rateCents) + '/mi = ' + money(p.costCents)})),
       p.problem ? h('div', {class: 'note error', text: p.problem}) : '');
   };
   const render = () => {
     list.replaceChildren(...stops.map((st, i) => {
-      const known = r.places.some(p => p.address === st.address);
-      const sel = h('select', {'aria-label': roleOf(i)}, ...r.places.map(p => h('option', {value: p.address, text: p.label + ' — ' + p.address})), h('option', {value: OTHER, text: 'Other address…'}));
-      sel.value = known ? st.address : OTHER;
+      // Places are picked by position (a "Next job" can share an address with another place).
+      const same = p => p.address === st.address && (p.nextJobId || null) === (st.nextJobId || null);
+      let pi = r.places.findIndex(p => same(p) && p.label === st.label); if (pi < 0) pi = r.places.findIndex(same);
+      const known = pi >= 0;
+      const sel = h('select', {'aria-label': roleOf(i)}, ...r.places.map((p, k) => h('option', {value: 'p' + k, text: p.label + ' — ' + p.address})), h('option', {value: OTHER, text: 'Other address…'}));
+      sel.value = known ? 'p' + pi : OTHER;
       const other = h('input', {type: 'text', placeholder: 'Street, town, state ZIP', value: known ? '' : st.address, hidden: known, maxLength: 300});
-      sel.onchange = () => { if (sel.value === OTHER) { other.hidden = false; other.focus(); stops[i] = {label: null, address: other.value.trim()}; } else { const p = r.places.find(x => x.address === sel.value); stops[i] = {label: p.label, address: p.address}; other.hidden = true; preview(); } };
+      sel.onchange = () => { if (sel.value === OTHER) { other.hidden = false; other.focus(); stops[i] = {label: null, address: other.value.trim()}; } else { const p = r.places[Number(sel.value.slice(1))]; stops[i] = {label: p.label, address: p.address, ...(p.nextJobId ? {nextJobId: p.nextJobId} : {})}; other.hidden = true; preview(); } };
       other.onchange = () => { stops[i] = {label: null, address: other.value.trim()}; if (stops[i].address) preview(); };
       const move = (d) => { const k = i + d; [stops[i], stops[k]] = [stops[k], stops[i]]; render(); preview(); };
       return h('li', null, h('span', {class: 'route-role', text: roleOf(i)}), h('div', {class: 'grow stack-tight'}, sel, other),
@@ -937,11 +940,16 @@ async function mileageCard(j) {
   const addStop = btn('Add stop', () => { const dump = r.places.find(p => /\(dump\)/.test(p.label)) || r.places[0]; stops.splice(stops.length - 1, 0, {label: dump.label, address: dump.address}); render(); preview(); }, 'sm', 'plus');
   const save = btn(r.saved ? 'Update mileage cost' : 'Save as job cost', () => act(async () => {
     if (stops.some(x => !x.address)) throw new Error('Fill in every stop’s address');
+    if (stops.slice(0, -1).some(x => x.nextJobId)) throw new Error('“Next job” can only be the End stop. The route ends there and that job’s mileage starts from it.');
     const s2 = await api('jobs/' + enc(j.id) + '/route', 'POST', {stops});
     toast('Mileage saved: ' + s2.miles + ' mi, ' + money(s2.costCents) + ' job cost'); route(); }), 'primary');
   const status = r.saved ? h('div', {class: 'muted', text: 'Saved ' + fmtDate(r.saved.updatedAt) + ': ' + r.saved.miles + ' mi' + (r.saved.costCents != null ? ', ' + money(r.saved.costCents) + ' in Job costs (Fuel & mileage).' : '. Its job cost was removed; save again to add it back.')}) : h('div', {class: 'muted', text: 'Not saved yet. Check the route, then save it to add the mileage to Job costs.'});
+  // Same-day jobs: ending at "Next job" stops this job's miles at the stop before; the next job starts from there.
+  const nexts = r.places.filter(p => p.nextJobId).length;
+  const tip = r.continuesFrom ? h('div', {class: 'note', text: 'Continues from ' + r.continuesFrom.name + '’s job: this route starts where that job ended (' + r.continuesFrom.from + '), so no miles are counted twice.'})
+    : nexts ? h('div', {class: 'hint', text: 'Going straight on to another job today? Set the End to “Next job”. This job’s miles stop at the stop before it (the job or the dump), and the next job’s mileage starts from there.'}) : '';
   render(); preview();
-  const c = card('Mileage', h('div', {class: 'card-body stack'}, status, list, h('div', {class: 'actions'}, addStop), result, h('div', {class: 'actions'}, save)));
+  const c = card('Mileage', h('div', {class: 'card-body stack'}, status, tip, list, h('div', {class: 'actions'}, addStop), result, h('div', {class: 'actions'}, save)));
   c.id = 'mileage-card'; return c;
 }
 // Job page: jump to a section whose cost lands in Job costs (Mileage, Time on this job) and highlight it.

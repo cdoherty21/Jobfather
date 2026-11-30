@@ -66,3 +66,32 @@ test('mileage: an address that can’t be found isn’t saved; bad input refused
  const cc=makeClient();Object.assign(cc.env,c.env);await cc.signIn('carlcrew','crew-password-123456');
  assert.equal((await cc.call('jobs/'+job+'/route')).status,403);
 });
+
+test('mileage: “Next job” (same day only) ends the route at the next job; that job’s route starts at its own address',async()=>{
+ const c=makeClient();await c.signIn();fakeMaps();
+ const cust=(await c.call('customers','POST',{name:'Adam Paulson'})).body.id,cust2=(await c.call('customers','POST',{name:'Jane Smith'})).body.id;
+ const prop=(await c.call('properties','POST',{customer_id:cust,address:'393 High St Ext, Fairport, NY 14450'})).body.id;
+ const prop2=(await c.call('properties','POST',{customer_id:cust2,address:'14 Elm St, Penfield, NY 14526'})).body.id;
+ const a=(await c.call('jobs','POST',{customer_id:cust,property_id:prop,title:'Morning',scheduled_start:'2026-12-03T14:00:00.000Z',scheduled_end:'2026-12-03T16:00:00.000Z',status:'scheduled'})).body.id;
+ const b=(await c.call('jobs','POST',{customer_id:cust2,property_id:prop2,title:'Afternoon',scheduled_start:'2026-12-03T19:00:00.000Z',scheduled_end:'2026-12-03T21:00:00.000Z',status:'scheduled'})).body.id;
+ await c.call('jobs','POST',{customer_id:cust2,property_id:prop2,title:'Other day',scheduled_start:'2026-12-04T19:00:00.000Z',scheduled_end:'2026-12-04T21:00:00.000Z',status:'scheduled'});
+ const r=(await c.call('jobs/'+a+'/route')).body;
+ const nexts=r.places.filter(p=>p.nextJobId);
+ assert.deepEqual(nexts.map(p=>[p.label,p.nextJobId]),[['Next job: Jane Smith',b]],'same-day jobs only');
+ // Next job must be the last stop.
+ assert.equal((await c.call('jobs/'+a+'/route','POST',{stops:[r.stops[0],nexts[0],r.stops[1]]})).status,400);
+ // Home → A → Alpco → next job (B): A's miles stop at Alpco; the drive on to B isn't counted on A.
+ const full=(await c.call('jobs/'+a+'/route/preview','POST',{stops:[r.stops[0],r.stops[1],r.stops[2]]})).body;
+ const s=(await c.call('jobs/'+a+'/route','POST',{stops:[r.stops[0],r.stops[1],r.stops[2],nexts[0]]})).body;
+ assert.equal(s.miles,full.miles,'same miles as ending at the dump');
+ assert.deepEqual([s.legs.at(-1).to,s.legs.at(-1).source,s.legs.at(-1).miles],['Next job: Jane Smith','next',null]);
+ // B starts where A ended (Alpco): Alpco → B → Alpco → home. The Alpco → B drive is counted once, on B.
+ const rb=(await c.call('jobs/'+b+'/route')).body;
+ assert.equal(rb.continuesFrom.name,'Adam Paulson');
+ assert.deepEqual(rb.stops.map(x=>x.address),['846 Macedon Center Rd, Macedon, NY 14502','14 Elm St, Penfield, NY 14526','846 Macedon Center Rd, Macedon, NY 14502','160 Crescent Rd, Fairport, NY 14450']);
+ assert.match(rb.stops[0].label,/Where Adam Paulson’s job ended \(Alpco/);
+ assert.ok(rb.places.some(p=>p.address===rb.stops[0].address&&/ended/.test(p.label)));
+ // If A had ended at the job itself (no dump), B starts at A's address.
+ await c.call('jobs/'+a+'/route','POST',{stops:[r.stops[0],r.stops[1],nexts[0]]});
+ assert.equal((await c.call('jobs/'+b+'/route')).body.stops[0].address,'393 High St Ext, Fairport, NY 14450');
+});
