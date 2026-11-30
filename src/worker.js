@@ -120,11 +120,24 @@ export async function dataApi(request,env,url){
  const base=selects[table]||'SELECT * FROM '+table;
  if(request.method==='GET'&&!id){
  const limit=Math.min(100,Math.max(1,Number(url.searchParams.get('limit'))||50));const offset=Math.max(0,Math.trunc(Number(url.searchParams.get('offset'))||0));
+ const listSorts = {newest:'created_at DESC,id DESC',oldest:'created_at ASC,id ASC',name_asc:(table==='customers'?'name':'customer_name')+' COLLATE NOCASE ASC,id',name_desc:(table==='customers'?'name':'customer_name')+' COLLATE NOCASE DESC,id'};
+ const price = table==='jobs'?'coalesce(quote_total_cents,price_cents)':(['quotes','invoices'].includes(table)?'total_cents':null);
+ if(price){listSorts.price_high=price+' DESC,id';listSorts.price_low=price+' IS NULL,'+price+' ASC,id';}
+ if(table==='jobs'){listSorts.schedule_asc='scheduled_start IS NULL,scheduled_start ASC,id';listSorts.schedule_desc='scheduled_start IS NULL,scheduled_start DESC,id';}
+ const listEnabled=['customers','requests','quotes','jobs','invoices'].includes(table);
+ let order=spec.order||'id';
  const where=[],args=[],seen=new Set();for(const [k,v] of url.searchParams){if(k==='limit'||k==='offset')continue;if(seen.has(k))return json({error:'Unsupported filter'},400);seen.add(k);
+ if(listEnabled&&k==='sort'){if(!Object.hasOwn(listSorts,v))return json({error:'Unsupported sort'},400);order=listSorts[v];continue;}
+ if(listEnabled&&['date_from','date_to'].includes(k)){if(!/^\d{4}-\d\d-\d\d$/.test(v)||!Number.isFinite(Date.parse(v)))return json({error:'Invalid date'},400);where.push('date(created_at)'+(k==='date_from'?'>=':'<=')+'?');args.push(v);continue;}
+ if(listEnabled&&price&&['min_price','max_price'].includes(k)){if(!/^\d+$/.test(v)||!Number.isSafeInteger(Number(v)))return json({error:'Invalid price'},400);where.push(price+(k==='min_price'?'>=':'<=')+'?');args.push(Number(v));continue;}
+ if(listEnabled&&k==='customer'&&table!=='customers'){where.push("instr(lower(coalesce(customer_name,'')),lower(?))>0");args.push(v.slice(0,100));continue;}
+ if(listEnabled&&k==='city'&&table==='customers'){where.push("instr(lower(coalesce(billing_city,'')),lower(?))>0");args.push(v.slice(0,100));continue;}
+ if(listEnabled&&k==='crew'&&table==='jobs'){where.push("instr(lower(coalesce(crew_names,'')),lower(?))>0");args.push(v.slice(0,100));continue;}
+ if(listEnabled&&k==='overdue'&&table==='invoices'&&v==='1'){where.push("status IN ('sent','partial') AND due_date < date('now')");continue;}
  if(k==='q'&&spec.search){where.push(spec.search+" LIKE ? ESCAPE '\\'");args.push('%'+v.slice(0,100).replace(/[\\%_]/g,c=>'\\'+c)+'%');continue;}
  const range=/^(.+)_(from|to)$/.exec(k);if(range&&(spec.ranges||[]).includes(range[1])){if(!Number.isFinite(Date.parse(v))||!v.endsWith('Z'))return json({error:'Use UTC ISO date'},400);where.push(range[1]+(range[2]==='from'?'>=?':'<?'));args.push(v);continue;}
  if(!(spec.filters||[]).includes(k))return json({error:'Unsupported filter'},400);where.push(k+'=?');args.push(v);}
- const rows=await env.DB.prepare(base+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY '+(spec.order||'id')+' LIMIT ? OFFSET ?').bind(...args,Math.trunc(limit),offset).all();return json(rows.results);}
+ const rows=await env.DB.prepare(base+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY '+order+' LIMIT ? OFFSET ?').bind(...args,Math.trunc(limit),offset).all();return json(rows.results);}
  if(request.method==='GET'&&id){const row=await env.DB.prepare(base+' WHERE id=?').bind(id).first();return row?json(row):json({error:'Not found'},404);}
  if(request.method==='POST'&&!id){const body=addressFields(table,validate(table,await request.json()));await checkLinks(env.DB,table,body);
   // The same site address twice for one client: return the existing property instead of a duplicate.
