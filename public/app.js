@@ -958,7 +958,14 @@ async function mileageCard(j) {
     });
     list.replaceChildren(...rows); paintLegs();
   };
-  const addStop = btn('Add stop', () => { const dump = r.places.find(p => /\(dump\)/.test(p.label)) || r.places[0]; stops.splice(stops.length - 1, 0, {label: dump.label, address: dump.address}); render(); preview(); }, 'sm', 'plus');
+  // A new stop goes at the bottom (after the last address), so it becomes the End — except before a "Next job" End,
+  // which has to stay last. It starts as the dump; tap its name to change it.
+  const addStop = btn('Add stop', () => {
+    const dump = r.places.find(p => /\(dump\)/.test(p.label)) || r.places[0];
+    const at = stops.at(-1)?.nextJobId ? stops.length - 1 : stops.length;
+    stops.splice(at, 0, {label: dump.label, address: dump.address}); render(); preview();
+    const row = list.querySelectorAll('.route-stop')[at]; row?.scrollIntoView({behavior: 'smooth', block: 'nearest'}); row?.querySelector('.route-select')?.focus();
+  }, 'sm', 'plus');
   const save = btn(r.saved ? 'Update mileage cost' : 'Save as job cost', () => act(async () => {
     if (stops.some(x => !x.address)) throw new Error('Fill in every stop’s address');
     if (stops.slice(0, -1).some(x => x.nextJobId)) throw new Error('“Next job” can only be the End stop. The route ends there and that job’s mileage starts from it.');
