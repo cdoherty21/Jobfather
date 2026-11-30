@@ -906,38 +906,57 @@ const importJobs = () => importDrawer({title: 'Import past jobs', path: 'jobs/im
 // cost at $1/mile. Saving records it as the job's "Fuel & mileage" cost (saving again updates that cost).
 async function mileageCard(j) {
   const r = await api('jobs/' + enc(j.id) + '/route');
-  let stops = r.stops.map(x => ({...x}));
+  let stops = r.stops.map(x => ({...x})), legs = null, timer = null, seq = 0;
   const OTHER = '__other__';
-  const list = h('ol', {class: 'route-stops'}), result = h('div', {class: 'route-result'});
-  let timer = null, seq = 0;
+  const list = h('ol', {class: 'route-stops'}), totalBox = h('div', {class: 'route-total'}), problem = h('div');
   const roleOf = i => i === 0 ? 'Start' : i === stops.length - 1 ? 'End' : 'Stop ' + i;
-  const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
-    const n = ++seq; result.replaceChildren(h('div', {class: 'muted', text: 'Working out the miles…'}));
-    try { const p = await api('jobs/' + enc(j.id) + '/route/preview', 'POST', {stops}); if (n === seq) showResult(p); }
-    catch (e) { if (n === seq) result.replaceChildren(h('div', {class: 'note error', text: e.message})); }
-  }, 350); };
-  const showResult = p => {
-    result.replaceChildren(
-      h('ul', {class: 'list-plain route-legs'}, ...p.legs.map(l => h('li', null, h('span', {class: 'grow', text: l.from + ' → ' + l.to}), h('span', {class: 'mono', text: l.source === 'next' ? 'on the next job' : l.miles == null ? 'not found' : l.miles + ' mi' + (l.source === 'estimate' ? ' (est.)' : '')})))),
-      h('div', {class: 'route-total'}, h('span', {text: 'Total: '}), h('strong', {class: 'mono', text: p.miles + ' mi × ' + money(p.rateCents) + '/mi = ' + money(p.costCents)})),
-      p.problem ? h('div', {class: 'note error', text: p.problem}) : '');
+  // Short street for telling apart places with the same name (e.g. two client addresses).
+  const street = a => String(a || '').split(',')[0];
+  const dupe = new Set(r.places.map(p => p.label).filter((l, i, a) => a.indexOf(l) !== i));
+  const optText = p => p.label + (dupe.has(p.label) ? ' · ' + street(p.address) : '');
+  const preview = () => { clearTimeout(timer); legs = null; paintLegs(); totalBox.replaceChildren(h('span', {class: 'muted', text: 'Working out the miles…'}));
+    timer = setTimeout(async () => {
+      const n = ++seq;
+      try { const p = await api('jobs/' + enc(j.id) + '/route/preview', 'POST', {stops}); if (n !== seq) return; legs = p.legs; paintLegs(); showTotal(p); }
+      catch (e) { if (n === seq) { totalBox.replaceChildren(); problem.replaceChildren(h('div', {class: 'note error', text: e.message})); } }
+    }, 350); };
+  const showTotal = p => {
+    problem.replaceChildren(p.problem ? h('div', {class: 'note error', text: p.problem}) : '');
+    totalBox.replaceChildren(h('div', null, h('div', {class: 'route-total-label', text: 'Total mileage'}), h('div', {class: 'route-total-value mono', text: p.miles + ' mi · ' + money(p.costCents)}), h('div', {class: 'cell-sub', text: 'at ' + money(p.rateCents) + ' per mile'})), save);
   };
+  // The miles of each leg sit between the two stops they join.
+  const paintLegs = () => list.querySelectorAll('.route-leg').forEach((el, i) => {
+    const l = legs?.[i];
+    el.querySelector('.route-leg-miles').textContent = !legs ? '…' : !l ? '' : l.source === 'next' ? 'counted on the next job' : l.miles == null ? 'route not found' : l.miles + ' mi' + (l.source === 'estimate' ? ' (est.)' : '');
+    el.classList.toggle('bad', !!legs && !!l && l.miles == null && l.source !== 'next');
+  });
   const render = () => {
-    list.replaceChildren(...stops.map((st, i) => {
+    const rows = [];
+    stops.forEach((st, i) => {
       // Places are picked by position (a "Next job" can share an address with another place).
       const same = p => p.address === st.address && (p.nextJobId || null) === (st.nextJobId || null);
       let pi = r.places.findIndex(p => same(p) && p.label === st.label); if (pi < 0) pi = r.places.findIndex(same);
-      const known = pi >= 0;
-      const sel = h('select', {'aria-label': roleOf(i)}, ...r.places.map((p, k) => h('option', {value: 'p' + k, text: p.label + ' — ' + p.address})), h('option', {value: OTHER, text: 'Other address…'}));
+      const known = pi >= 0, place = known ? r.places[pi] : null;
+      const sel = h('select', {class: 'route-select', 'aria-label': roleOf(i) + ' place'}, ...r.places.map((p, k) => h('option', {value: 'p' + k, text: optText(p)})), h('option', {value: OTHER, text: 'Other address…'}));
       sel.value = known ? 'p' + pi : OTHER;
       const other = h('input', {type: 'text', placeholder: 'Street, town, state ZIP', value: known ? '' : st.address, hidden: known, maxLength: 300});
-      sel.onchange = () => { if (sel.value === OTHER) { other.hidden = false; other.focus(); stops[i] = {label: null, address: other.value.trim()}; } else { const p = r.places[Number(sel.value.slice(1))]; stops[i] = {label: p.label, address: p.address, ...(p.nextJobId ? {nextJobId: p.nextJobId} : {})}; other.hidden = true; preview(); } };
+      const addr = h('div', {class: 'route-addr', text: known ? place.address : '', hidden: !known});
+      sel.onchange = () => {
+        if (sel.value === OTHER) { other.hidden = false; addr.hidden = true; other.focus(); stops[i] = {label: null, address: other.value.trim()}; return; }
+        const p = r.places[Number(sel.value.slice(1))]; stops[i] = {label: p.label, address: p.address, ...(p.nextJobId ? {nextJobId: p.nextJobId} : {})}; render(); preview();
+      };
       other.onchange = () => { stops[i] = {label: null, address: other.value.trim()}; if (stops[i].address) preview(); };
-      const move = (d) => { const k = i + d; [stops[i], stops[k]] = [stops[k], stops[i]]; render(); preview(); };
-      return h('li', null, h('span', {class: 'route-role', text: roleOf(i)}), h('div', {class: 'grow stack-tight'}, sel, other),
-        h('div', {class: 'route-btns'}, i > 0 ? btn('↑', () => move(-1), 'sm ghost') : '', i < stops.length - 1 ? btn('↓', () => move(1), 'sm ghost') : '',
-          stops.length > 2 ? btn('Remove', () => { stops.splice(i, 1); render(); preview(); }, 'sm ghost danger') : ''));
-    }));
+      const move = d => { const k = i + d; [stops[i], stops[k]] = [stops[k], stops[i]]; render(); preview(); };
+      const kind = st.nextJobId ? 'next' : /\(dump\)/.test(place?.label || '') ? 'dump' : place?.label === 'Home base' ? 'home' : place?.label === 'This job' ? 'job' : 'other';
+      const iconBtn = (t, label, fn, cls = '') => h('button', {type: 'button', class: 'route-icon ' + cls, 'aria-label': label, title: label, text: t, onclick: fn});
+      rows.push(h('li', {class: 'route-stop k-' + kind},
+        h('span', {class: 'route-dot', 'aria-hidden': 'true', text: i === 0 ? 'S' : i === stops.length - 1 ? 'E' : String(i)}),
+        h('div', {class: 'route-body'}, h('div', {class: 'route-role', text: roleOf(i)}), sel, addr, other),
+        h('div', {class: 'route-btns'}, i > 0 ? iconBtn('↑', 'Move up', () => move(-1)) : '', i < stops.length - 1 ? iconBtn('↓', 'Move down', () => move(1)) : '',
+          stops.length > 2 ? iconBtn('✕', 'Remove stop', () => { stops.splice(i, 1); render(); preview(); }, 'danger') : '')));
+      if (i < stops.length - 1) rows.push(h('li', {class: 'route-leg', 'aria-label': 'Distance'}, h('span', {class: 'route-leg-miles'})));
+    });
+    list.replaceChildren(...rows); paintLegs();
   };
   const addStop = btn('Add stop', () => { const dump = r.places.find(p => /\(dump\)/.test(p.label)) || r.places[0]; stops.splice(stops.length - 1, 0, {label: dump.label, address: dump.address}); render(); preview(); }, 'sm', 'plus');
   const save = btn(r.saved ? 'Update mileage cost' : 'Save as job cost', () => act(async () => {
@@ -945,13 +964,15 @@ async function mileageCard(j) {
     if (stops.slice(0, -1).some(x => x.nextJobId)) throw new Error('“Next job” can only be the End stop. The route ends there and that job’s mileage starts from it.');
     const s2 = await api('jobs/' + enc(j.id) + '/route', 'POST', {stops});
     toast('Mileage saved: ' + s2.miles + ' mi, ' + money(s2.costCents) + ' job cost'); route(); }), 'primary');
-  const status = r.saved ? h('div', {class: 'muted', text: 'Saved ' + fmtDate(r.saved.updatedAt) + ': ' + r.saved.miles + ' mi' + (r.saved.costCents != null ? ', ' + money(r.saved.costCents) + ' in Job costs (Fuel & mileage).' : '. Its job cost was removed; save again to add it back.')}) : h('div', {class: 'muted', text: 'Not saved yet. Check the route, then save it to add the mileage to Job costs.'});
+  const status = r.saved
+    ? h('div', {class: 'route-status' + (r.saved.costCents == null ? ' warn' : ''), text: r.saved.costCents != null ? 'Saved ' + fmtDate(r.saved.updatedAt) + ' · ' + money(r.saved.costCents) + ' in Job costs' : 'Saved ' + fmtDate(r.saved.updatedAt) + ', but its job cost was removed. Save again to add it back.'})
+    : h('div', {class: 'route-status', text: 'Not saved yet. Check the route, then save it to add the mileage to Job costs.'});
   // Same-day jobs: ending at "Next job" stops this job's miles at the stop before; the next job starts from there.
   const nexts = r.places.filter(p => p.nextJobId).length;
   const tip = r.continuesFrom ? h('div', {class: 'note', text: 'Continues from ' + r.continuesFrom.name + '’s job: this route starts where that job ended (' + r.continuesFrom.from + '), so no miles are counted twice.'})
     : nexts ? h('div', {class: 'hint', text: 'Going straight on to another job today? Set the End to “Next job”. This job’s miles stop at the stop before it (the job or the dump), and the next job’s mileage starts from there.'}) : '';
   render(); preview();
-  const c = card('Mileage', h('div', {class: 'card-body stack'}, status, tip, list, h('div', {class: 'actions'}, addStop), result, h('div', {class: 'actions'}, save)));
+  const c = card('Mileage', h('div', {class: 'card-body stack'}, status, tip, list, h('div', null, addStop), problem, totalBox));
   c.id = 'mileage-card'; return c;
 }
 // Job page: jump to a section whose cost lands in Job costs (Mileage, Time on this job) and highlight it.

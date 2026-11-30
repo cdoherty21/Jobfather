@@ -176,7 +176,7 @@ async function jobTimeCard(j) {
     e.running ? '' : btn('Edit', () => editJobTime(j, e), 'sm ghost'),
     btn('Remove', () => { if (!confirm('Remove ' + e.name + '’s ' + hrs(e.minutes) + ' on this job?')) return; act(async () => { await api('time/entries/' + e.id + '/delete', 'POST', {}); toast('Time removed'); route(); }); }, 'sm ghost danger'))))
     : h('p', {class: 'cell-sub', text: 'No time on this job yet. Add workers’ time and the labor cost goes into Job costs.'});
-  const totals = t.entries.length ? h('div', {class: 'route-total'}, h('span', {text: 'Total: '}), h('strong', {class: 'mono', text: hrs(t.minutes) + (owner && t.costCents != null ? ' · ' + money(t.costCents) + ' labor (in Job costs)' : '')})) : '';
+  const totals = t.entries.length ? h('div', {class: 'time-total'}, h('span', {text: 'Total: '}), h('strong', {class: 'mono', text: hrs(t.minutes) + (owner && t.costCents != null ? ' · ' + money(t.costCents) + ' labor (in Job costs)' : '')})) : '';
   const noRate = owner ? [...new Set(t.entries.filter(e => !t.members.find(m => m.id === e.userId)?.hasRate).map(e => e.name))] : [];
   const c = card('Time on this job', h('div', {class: 'card-body stack'}, list, totals,
     noRate.length ? h('div', {class: 'note warn', text: 'No hourly rate set for ' + noRate.join(', ') + ', so their time adds $0 labor. Set rates in Settings → Team.'}) : ''),
