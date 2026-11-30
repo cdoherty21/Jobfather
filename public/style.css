@@ -416,6 +416,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;background:var(--bg)}
 /* No rubber-band bounce of the whole page; inner scroll areas stay smooth and keep their scroll to themselves. */
 html,body{overscroll-behavior-y:none}
 .table-wrap,.drawer-body,.sidebar,.search-results,.ac-list,.menu,.tabs,.week{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+/* Tables and tab rows only scroll sideways: keep sideways swipes inside them, but let up/down scrolling (mouse wheel or
+   finger) pass on to the page. With "contain" on both axes, scrolling over a list (e.g. Jobs) didn't move the page. */
+.table-wrap,.tabs{overscroll-behavior-x:contain;overscroll-behavior-y:auto}
 .app,.auth-body,.doc-body{min-height:100dvh}
 .sidebar{height:100dvh}
 
