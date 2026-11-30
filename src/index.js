@@ -390,6 +390,12 @@ async function route(request,env,ctx){
  m=/^\/api\/inventory\/(quote|job)\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return json(await getInventory(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await saveInventory(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ // Mileage: the job's route, road miles and its "Fuel & mileage" cost.
+ m=/^\/api\/jobs\/([^/]+)\/route(\/preview)?$/.exec(path);
+ if(m){const M=await import('./mileage.js');const id=decodeURIComponent(m[1]);
+  if(!m[2]&&method==='GET')return json(await M.getJobRoute(env,user,id));
+  if(m[2]&&method==='POST')return json(await M.previewJobRoute(env,user,id,await request.json()));
+  if(!m[2]&&method==='POST')return json(await M.saveJobRoute(env,user,id,await request.json()));}
  m=/^\/api\/jobs\/([^/]+)\/(junk|vehicle)$/.exec(path);
  if(m&&m[2]==='junk'&&method==='GET')return json(await jobJunk(env,user,decodeURIComponent(m[1])));
  if(m&&m[2]==='vehicle'&&method==='POST')return json(await setJobVehicle(env,user,decodeURIComponent(m[1]),await request.json()));

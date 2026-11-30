@@ -15,7 +15,9 @@ test('the app’s own database update gives exactly the schema of the migration 
  assert.deepEqual((await old.prepare('SELECT name FROM d1_migrations').all()).results.map(r=>r.name),SELF_MIGRATIONS.map(m=>m.name));
  // Safe to run again (new Worker instance) and on an up-to-date database.
  await ensureSchema({DB:old});await ensureSchema({DB:full});
- assert.equal((await old.prepare('SELECT count(*) n FROM d1_migrations').first()).n,1);
+ assert.equal((await old.prepare('SELECT count(*) n FROM d1_migrations').first()).n,SELF_MIGRATIONS.length);
+ // Data the updates add (the built-in Alpco dump site) matches too.
+ assert.deepEqual(await old.prepare("SELECT id,name,address FROM disposal_sites").all().then(r=>r.results),await full.prepare("SELECT id,name,address FROM disposal_sites").all().then(r=>r.results));
 });
 
 test('a deploy onto the older database works straight away: first request updates it, then importing jobs works',async()=>{

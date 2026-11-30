@@ -869,6 +869,49 @@ const importJobs = () => importDrawer({title: 'Import past jobs', path: 'jobs/im
   extra: r => r.priceCents != null ? money(r.priceCents) + ' · ' + r.payment + (r.scrapCents ? ' · Scrap ' + money(r.scrapCents) : '') : '',
   headline: p => plural(p.new, 'job') + ' will be added' + (p.newClients ? ', with ' + plural(p.newClients, 'new client') : '') + ': ' + money(p.paidCents) + ' paid' + (p.unpaidCents ? ', ' + money(p.unpaidCents) + ' still owed' : '') + (p.scrapCents ? ', plus ' + money(p.scrapCents) + ' scrap income' : '') + '.',
   done: r => plural(r.added, 'job') + ' imported'});
+// Mileage: the job's route stop by stop (prefilled home base → job → dump → home base), road miles per leg and the
+// cost at $1/mile. Saving records it as the job's "Fuel & mileage" cost (saving again updates that cost).
+async function mileageCard(j) {
+  const r = await api('jobs/' + enc(j.id) + '/route');
+  let stops = r.stops.map(x => ({...x}));
+  const OTHER = '__other__';
+  const list = h('ol', {class: 'route-stops'}), result = h('div', {class: 'route-result'});
+  let timer = null, seq = 0;
+  const roleOf = i => i === 0 ? 'Start' : i === stops.length - 1 ? 'End' : 'Stop ' + i;
+  const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    const n = ++seq; result.replaceChildren(h('div', {class: 'muted', text: 'Working out the miles…'}));
+    try { const p = await api('jobs/' + enc(j.id) + '/route/preview', 'POST', {stops}); if (n === seq) showResult(p); }
+    catch (e) { if (n === seq) result.replaceChildren(h('div', {class: 'note error', text: e.message})); }
+  }, 350); };
+  const showResult = p => {
+    result.replaceChildren(
+      h('ul', {class: 'list-plain route-legs'}, ...p.legs.map(l => h('li', null, h('span', {class: 'grow', text: l.from + ' → ' + l.to}), h('span', {class: 'mono', text: l.miles == null ? 'not found' : l.miles + ' mi' + (l.source === 'estimate' ? ' (est.)' : '')})))),
+      h('div', {class: 'route-total'}, h('span', {text: 'Total: '}), h('strong', {class: 'mono', text: p.miles + ' mi × ' + money(p.rateCents) + '/mi = ' + money(p.costCents)})),
+      p.problem ? h('div', {class: 'note error', text: p.problem}) : '');
+  };
+  const render = () => {
+    list.replaceChildren(...stops.map((st, i) => {
+      const known = r.places.some(p => p.address === st.address);
+      const sel = h('select', {'aria-label': roleOf(i)}, ...r.places.map(p => h('option', {value: p.address, text: p.label + ' — ' + p.address})), h('option', {value: OTHER, text: 'Other address…'}));
+      sel.value = known ? st.address : OTHER;
+      const other = h('input', {type: 'text', placeholder: 'Street, town, state ZIP', value: known ? '' : st.address, hidden: known, maxLength: 300});
+      sel.onchange = () => { if (sel.value === OTHER) { other.hidden = false; other.focus(); stops[i] = {label: null, address: other.value.trim()}; } else { const p = r.places.find(x => x.address === sel.value); stops[i] = {label: p.label, address: p.address}; other.hidden = true; preview(); } };
+      other.onchange = () => { stops[i] = {label: null, address: other.value.trim()}; if (stops[i].address) preview(); };
+      const move = (d) => { const k = i + d; [stops[i], stops[k]] = [stops[k], stops[i]]; render(); preview(); };
+      return h('li', null, h('span', {class: 'route-role', text: roleOf(i)}), h('div', {class: 'grow stack-tight'}, sel, other),
+        h('div', {class: 'route-btns'}, i > 0 ? btn('↑', () => move(-1), 'sm ghost') : '', i < stops.length - 1 ? btn('↓', () => move(1), 'sm ghost') : '',
+          stops.length > 2 ? btn('Remove', () => { stops.splice(i, 1); render(); preview(); }, 'sm ghost danger') : ''));
+    }));
+  };
+  const addStop = btn('Add stop', () => { const dump = r.places.find(p => /\(dump\)/.test(p.label)) || r.places[0]; stops.splice(stops.length - 1, 0, {label: dump.label, address: dump.address}); render(); preview(); }, 'sm', 'plus');
+  const save = btn(r.saved ? 'Update mileage cost' : 'Save as job cost', () => act(async () => {
+    if (stops.some(x => !x.address)) throw new Error('Fill in every stop’s address');
+    const s2 = await api('jobs/' + enc(j.id) + '/route', 'POST', {stops});
+    toast('Mileage saved: ' + s2.miles + ' mi, ' + money(s2.costCents) + ' job cost'); route(); }), 'primary');
+  const status = r.saved ? h('div', {class: 'muted', text: 'Saved ' + fmtDate(r.saved.updatedAt) + ': ' + r.saved.miles + ' mi' + (r.saved.costCents != null ? ', ' + money(r.saved.costCents) + ' in Job costs (Fuel & mileage).' : '. Its job cost was removed; save again to add it back.')}) : h('div', {class: 'muted', text: 'Not saved yet. Check the route, then save it to add the mileage to Job costs.'});
+  render(); preview();
+  return card('Mileage', h('div', {class: 'card-body stack'}, status, list, h('div', {class: 'actions'}, addStop), result, h('div', {class: 'actions'}, save)));
+}
 async function clientDetail(root, id) {
   const c = await api('customers/' + enc(id));
   const [props_, reqs, quotes, jobs, invoices] = await Promise.all(['properties', 'requests', 'quotes', 'jobs', 'invoices'].map(t => api(t + '?' + qs({customer_id: id, limit: 100}))));
@@ -1245,6 +1288,7 @@ async function jobDetail(root, id) {
         h('td', {class: 'num'}, btn('Edit', () => recordForm('job_income', x), 'sm ghost'), canDelete() ? btn('Remove', () => { if (!confirm('Remove this scrap income (' + money(x.amount_cents) + ')?')) return; act(async () => { await api('job_income/' + enc(x.id) + '/delete', 'POST', {}); toast('Scrap income removed'); route(); }); }, 'sm ghost danger') : null))))))
       : emptyState('No scrap income', 'Record money from scrap metal or recycling sold from this job. It counts toward revenue but isn’t charged to the client.'),
       btn('Add scrap income', () => recordForm('job_income', null, {job_id: j.id}), 'sm', 'plus')));
+  if (canDelete()) { const mc = await mileageCard(j).catch(e => { console.error(e); return null; }); if (mc) main.append(mc); }
   const scrap = income.reduce((n, x) => n + x.amount_cents, 0), profit = revenue + scrap - cost;
   const side = h('div', {class: 'stack'},
     card('Profitability', h('div', {class: 'card-body'}, props([j.quote_id ? ['Job value (quote)', h('a', {href: '#/quotes/' + enc(j.quote_id), text: money(revenue)})] : ['Price', h('span', null, h('strong', {class: 'mono', text: j.price_cents != null ? money(j.price_cents) : 'Not set'}), ' ', btn(j.price_cents != null ? 'Change' : 'Set price', () => priceForm(j), 'sm ghost'))], ...(scrap ? [['Scrap income', money(scrap)]] : []), ['Actual costs', money(cost)], ['Disposal weight', weight ? weight.toLocaleString() + ' lb' : '—'], ['Profit', h('strong', {class: 'mono ' + (profit >= 0 ? 'profit-pos' : 'profit-neg'), text: money(profit) + (revenue + scrap ? ' · ' + Math.round(profit / (revenue + scrap) * 100) + '%' : '')})]]))),

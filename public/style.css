@@ -958,3 +958,13 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .card-attention{border-color:#fedf89;box-shadow:0 0 0 3px #fffaeb}
 /* A value fixed by where a form was opened from (e.g. the job when adding a cost from the job page). */
 .static-value{padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text);font-weight:500}
+/* Mileage route on the job page. */
+.route-stops{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.route-stops li{display:flex;gap:10px;align-items:flex-start}
+.route-role{width:56px;flex:none;padding-top:10px;font-size:13px;font-weight:600;color:var(--text-2)}
+.route-btns{display:flex;gap:4px;flex:none;padding-top:2px}
+.stack-tight{display:grid;gap:6px;min-width:0}
+.stack-tight select{width:100%;min-width:0}
+.route-legs li{display:flex;gap:10px;padding:4px 0;font-size:14px}
+.route-total{margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
+@media (max-width:560px){.route-stops li{flex-wrap:wrap}.route-role{width:auto;padding-top:0}.route-btns{width:100%;justify-content:flex-end}}

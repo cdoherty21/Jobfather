@@ -47,6 +47,7 @@ test('routing service down: miles are estimated; unknown address and missing hom
  let t=await tripLegs(c.env,'14 Elm St, Penfield, NY 14526',null);
  assert.ok(t.missing.some(x=>/home base/.test(x)));
  await c.call('company','POST',{homeBase:'160 Crescent Rd, Fairport, NY 14450'});
+ await c.env.DB.prepare("DELETE FROM disposal_sites WHERE id='alpco'").run();// the built-in Alpco; this test adds its own
  await c.env.DB.prepare("INSERT INTO disposal_sites(id,name,address,is_default,active) VALUES ('s1','Alpco','846 Macedon Center Rd, Macedon, NY 14502',1,1)").run();
  t=await tripLegs(c.env,'14 Elm St, Penfield, NY 14526',null);
  assert.equal(t.homeToJob.source,'estimate');assert.ok(t.homeToJob.miles>0);
