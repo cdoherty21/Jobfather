@@ -666,16 +666,21 @@ function crumb(href, label) { return h('a', {class: 'crumb', href}, icon('back')
 // List page with status tabs, optional search and paging.
 async function listPage(root, params, cfg) {
   const status = params.get('status') || '', page = Math.max(0, Number(params.get('page')) || 0), q = params.get('q') || '';
+  const filterEnabled = ['clients','requests','quotes','jobs','invoices'].includes(cfg.path);
+  const hasPrice = ['quotes','jobs','invoices'].includes(cfg.table);
+  const filterKeys = ['sort','date_from','date_to',...(cfg.table==='customers'?['city']:['customer']),...(hasPrice?['min_price','max_price']:[]),...(cfg.table==='jobs'?['crew']:[]),...(cfg.table==='invoices'?['overdue']:[])];
+  const filters = filterEnabled ? Object.fromEntries(filterKeys.map(k=>[k,params.get(k)||''])) : {};
+  const activeFilters = Object.entries(filters).filter(([k,v])=>k!=='sort'&&v).length;
   const size = 25;
   const [rows, dash] = await Promise.all([
-    api(cfg.table + '?' + qs({limit: size + 1, offset: page * size, status: status || null, q: q || null, ...(cfg.query ? cfg.query(params) : {})})),
+    api(cfg.table + '?' + qs({limit: size + 1, offset: page * size, status: status || null, q: q || null, ...(cfg.query ? cfg.query(params) : {}), ...(filterEnabled ? {...filters,sort:filters.sort||'newest'} : {})})),
     cfg.tabs ? api('dashboard') : null,
   ]);
   const more = rows.length > size; rows.length = Math.min(rows.length, size);
   root.append(pageHead(cfg.title, cfg.sub, cfg.extra ? cfg.extra() : null, cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
   const card = h('div', {class: 'card'});
   const keep = cfg.keep ? cfg.keep(params) : {};
-  const link = o => '#/' + cfg.path + (qs({...keep, ...o}) ? '?' + qs({...keep, ...o}) : '');
+  const link = o => { const query = qs({...keep,...filters,status,q,...o}); return '#/' + cfg.path + (query ? '?' + query : ''); };
   if (cfg.tabs) {
     const counts = dash.status[cfg.table] || {}, total = Object.values(counts).reduce((a, b) => a + b, 0);
     const tabs = h('div', {class: 'tabs', role: 'tablist'});
@@ -690,8 +695,36 @@ async function listPage(root, params, cfg) {
     card.append(h('div', {class: 'toolbar'}, input));
     setTimeout(() => { if (q) { input.focus(); input.setSelectionRange(q.length, q.length); } });
   }
+  if (filterEnabled) {
+    const opts = [['newest','Newest first'],['oldest','Oldest first'],['name_asc','Customer A–Z'],['name_desc','Customer Z–A']];
+    if(hasPrice) opts.push(['price_high','Highest price'],['price_low','Lowest price']);
+    if(cfg.table==='jobs') opts.push(['schedule_asc','Scheduled date: earliest'],['schedule_desc','Scheduled date: latest']);
+    const sort = h('select', {'aria-label':'Sort '+cfg.title}, ...opts.map(([value,text])=>h('option',{value,text})));
+    sort.value=filters.sort||'newest';
+    sort.onchange=()=>{location.hash=link({sort:sort.value,page:0});};
+    const panel=h('div',{class:'card-body stack',hidden:true});
+    const form=h('form',{class:'stack'}), controls={};
+    const add=(key,label,type='text')=>{
+      const value=filters[key]||'';
+      const el=h('input',{type,value:type==='number'&&value?String(Number(value)/100):value, ...(type==='number'?{min:0,step:'0.01'}:{})});
+      controls[key]=el;form.append(field(label,el));
+    };
+    add('date_from','Created from','date');add('date_to','Created through','date');
+    if(cfg.table==='customers')add('city','Billing city');else add('customer','Customer name');
+    if(hasPrice){add('min_price','Minimum price ($)','number');add('max_price','Maximum price ($)','number');}
+    if(cfg.table==='jobs')add('crew','Assigned crew member');
+    if(cfg.table==='invoices'){controls.overdue=h('input',{type:'checkbox',checked:filters.overdue==='1'});form.append(h('label',{class:'field check'},controls.overdue,'Overdue only'));}
+    const toggle=btn('Filters'+(activeFilters?' ('+activeFilters+')':''),()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));},'','chevron');
+    toggle.setAttribute('aria-expanded','false');
+    form.append(h('div',{class:'actions'},h('button',{type:'submit',class:'btn primary',text:'Apply filters'}),btn('Clear filters',()=>{location.hash=link({...Object.fromEntries(filterKeys.map(k=>[k,''])),status:'',q:'',page:0});})));
+    form.onsubmit=e=>{e.preventDefault();const next={};for(const [k,el] of Object.entries(controls))next[k]=el.type==='checkbox'?(el.checked?'1':''):el.type==='number'&&el.value!==''?String(Math.round(Number(el.value)*100)):el.value.trim();
+      if(next.date_from&&next.date_to&&next.date_from>next.date_to)return toast('Start date must be before end date',true);
+      if(next.min_price&&next.max_price&&Number(next.min_price)>Number(next.max_price))return toast('Minimum price must not exceed maximum price',true);
+      location.hash=link({...next,page:0});};
+    panel.append(form);card.append(h('div',{class:'toolbar'},h('div',{class:'actions'},sort,toggle)),panel);
+  }
   if (!rows.length) {
-    card.append(emptyState(status || q ? 'Nothing here' : cfg.emptyTitle, status || q ? 'No ' + cfg.title.toLowerCase() + ' match this view.' : cfg.emptyText, !status && !q && cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
+    card.append(emptyState(status || q || activeFilters ? 'Nothing here' : cfg.emptyTitle, status || q || activeFilters ? 'No ' + cfg.title.toLowerCase() + ' match this view.' : cfg.emptyText, !status && !q && !activeFilters && cfg.newLabel ? btn(cfg.newLabel, () => recordForm(cfg.table, null, {}, id => go(detailPath(cfg.table, id))), 'primary', 'plus') : null));
   } else {
     const head = h('tr'); for (const c of cfg.cols) head.append(h('th', {class: (c.num ? 'num ' : '') + (c.hideSm ? 'hide-sm' : ''), text: c.label}));
     const tbody = h('tbody');
