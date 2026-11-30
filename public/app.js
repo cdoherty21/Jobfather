@@ -668,7 +668,7 @@ async function listPage(root, params, cfg) {
   const status = params.get('status') || '', page = Math.max(0, Number(params.get('page')) || 0), q = params.get('q') || '';
   const filterEnabled = ['clients','requests','quotes','jobs','invoices'].includes(cfg.path);
   const hasPrice = ['quotes','jobs','invoices'].includes(cfg.table);
-  const filterKeys = ['sort','date_from','date_to',...(cfg.table==='customers'?['city']:['customer']),...(hasPrice?['min_price','max_price']:[]),...(cfg.table==='jobs'?['crew']:[]),...(cfg.table==='invoices'?['overdue']:[])];
+  const filterKeys = ['sort','date_from','date_to',...(cfg.table==='customers'?['city']:['customer']),...(hasPrice?['min_price','max_price']:[]),...(cfg.table==='invoices'?['overdue']:[])];
   const filters = filterEnabled ? Object.fromEntries(filterKeys.map(k=>[k,params.get(k)||''])) : {};
   const activeFilters = Object.entries(filters).filter(([k,v])=>k!=='sort'&&v).length;
   const size = 25;
@@ -698,7 +698,6 @@ async function listPage(root, params, cfg) {
   if (filterEnabled) {
     const opts = [['newest','Newest first'],['oldest','Oldest first'],['name_asc','Customer A–Z'],['name_desc','Customer Z–A']];
     if(hasPrice) opts.push(['price_high','Highest price'],['price_low','Lowest price']);
-    if(cfg.table==='jobs') opts.push(['schedule_asc','Scheduled date: earliest'],['schedule_desc','Scheduled date: latest']);
     const sort = h('select', {'aria-label':'Sort '+cfg.title}, ...opts.map(([value,text])=>h('option',{value,text})));
     sort.value=filters.sort||'newest';
     sort.onchange=()=>{location.hash=link({sort:sort.value,page:0});};
@@ -709,10 +708,11 @@ async function listPage(root, params, cfg) {
       const el=h('input',{type,value:type==='number'&&value?String(Number(value)/100):value, ...(type==='number'?{min:0,step:'0.01'}:{})});
       controls[key]=el;form.append(field(label,el));
     };
-    add('date_from','Created from','date');add('date_to','Created through','date');
+    // Jobs have no created date, so their date filter uses the job date.
+    if(cfg.table==='jobs'){add('date_from','Job date from','date');add('date_to','Job date through','date');}
+    else{add('date_from','Created from','date');add('date_to','Created through','date');}
     if(cfg.table==='customers')add('city','Billing city');else add('customer','Customer name');
     if(hasPrice){add('min_price','Minimum price ($)','number');add('max_price','Maximum price ($)','number');}
-    if(cfg.table==='jobs')add('crew','Assigned crew member');
     if(cfg.table==='invoices'){controls.overdue=h('input',{type:'checkbox',checked:filters.overdue==='1'});form.append(h('label',{class:'field check'},controls.overdue,'Overdue only'));}
     const toggle=btn('Filters'+(activeFilters?' ('+activeFilters+')':''),()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));},'','chevron');
     toggle.setAttribute('aria-expanded','false');

@@ -123,12 +123,15 @@ export async function dataApi(request,env,url){
  const listSorts = {newest:'created_at DESC,id DESC',oldest:'created_at ASC,id ASC',name_asc:(table==='customers'?'name':'customer_name')+' COLLATE NOCASE ASC,id',name_desc:(table==='customers'?'name':'customer_name')+' COLLATE NOCASE DESC,id'};
  const price = table==='jobs'?'coalesce(quote_total_cents,price_cents)':(['quotes','invoices'].includes(table)?'total_cents':null);
  if(price){listSorts.price_high=price+' DESC,id';listSorts.price_low=price+' IS NULL,'+price+' ASC,id';}
- if(table==='jobs'){listSorts.schedule_asc='scheduled_start IS NULL,scheduled_start ASC,id';listSorts.schedule_desc='scheduled_start IS NULL,scheduled_start DESC,id';}
+ if(table==='jobs'){listSorts.schedule_asc='scheduled_start IS NULL,scheduled_start ASC,id';listSorts.schedule_desc='scheduled_start IS NULL,scheduled_start DESC,id';
+  // Jobs have no created date: newest/oldest go by the job's date (unscheduled jobs last).
+  listSorts.newest=listSorts.schedule_desc;listSorts.oldest=listSorts.schedule_asc;}
+ const dateCol=table==='jobs'?'scheduled_start':'created_at';
  const listEnabled=['customers','requests','quotes','jobs','invoices'].includes(table);
  let order=spec.order||'id';
  const where=[],args=[],seen=new Set();for(const [k,v] of url.searchParams){if(k==='limit'||k==='offset')continue;if(seen.has(k))return json({error:'Unsupported filter'},400);seen.add(k);
  if(listEnabled&&k==='sort'){if(!Object.hasOwn(listSorts,v))return json({error:'Unsupported sort'},400);order=listSorts[v];continue;}
- if(listEnabled&&['date_from','date_to'].includes(k)){if(!/^\d{4}-\d\d-\d\d$/.test(v)||!Number.isFinite(Date.parse(v)))return json({error:'Invalid date'},400);where.push('date(created_at)'+(k==='date_from'?'>=':'<=')+'?');args.push(v);continue;}
+ if(listEnabled&&['date_from','date_to'].includes(k)){if(!/^\d{4}-\d\d-\d\d$/.test(v)||!Number.isFinite(Date.parse(v)))return json({error:'Invalid date'},400);where.push('date('+dateCol+')'+(k==='date_from'?'>=':'<=')+'?');args.push(v);continue;}
  if(listEnabled&&price&&['min_price','max_price'].includes(k)){if(!/^\d+$/.test(v)||!Number.isSafeInteger(Number(v)))return json({error:'Invalid price'},400);where.push(price+(k==='min_price'?'>=':'<=')+'?');args.push(Number(v));continue;}
  if(listEnabled&&k==='customer'&&table!=='customers'){where.push("instr(lower(coalesce(customer_name,'')),lower(?))>0");args.push(v.slice(0,100));continue;}
  if(listEnabled&&k==='city'&&table==='customers'){where.push("instr(lower(coalesce(billing_city,'')),lower(?))>0");args.push(v.slice(0,100));continue;}
