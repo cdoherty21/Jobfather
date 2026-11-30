@@ -68,18 +68,27 @@ async function checkJob(env,user,jobId){
  if(!isManager(user)&&!await assigned(env,jobId,user.id)&&!await recentJob(env,jobId))throw httpError(403,'You can log time on your assigned jobs or jobs from the last two weeks');
  return jobId;
 }
-// Jobs anyone on the team can log their hours on: dated (any visit) from 14 days ago to tomorrow, not cancelled.
+// Jobs anyone on the team can log their hours on: dated (any visit) from 14 days ago to the end of today (in the
+// business's time zone), not cancelled. Future jobs aren't offered: hours are logged for work that's happened.
 const RECENT=`j.status<>'cancelled' AND ((j.scheduled_start>=?1 AND j.scheduled_start<?2) OR EXISTS (SELECT 1 FROM job_visits v WHERE v.job_id=j.id AND v.starts_at>=?1 AND v.starts_at<?2))`;
-const recentRange=()=>[new Date(Date.now()-14*86400000).toISOString(),new Date(Date.now()+2*86400000).toISOString()];
-async function recentJob(env,jobId){return !!await env.DB.prepare('SELECT 1 FROM jobs j WHERE j.id=?3 AND '+RECENT).bind(...recentRange(),jobId).first();}
-// The jobs offered when logging time: crew → assigned open jobs + recent jobs; office/owners → open + recent jobs.
+let TZ_CACHE=null;
+async function endOfToday(env){
+ TZ_CACHE??=(await (await import('./comms/core.js')).getConfig(env).catch(()=>null))?.hours?.tz||'America/New_York';
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:TZ_CACHE,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+ const sinceMidnight=((+p.hour)*3600+(+p.minute)*60+(+p.second))*1000;
+ return new Date(Date.now()-sinceMidnight+86400000).toISOString();// local midnight tonight (to the second)
+}
+const recentRange=async env=>[new Date(Date.now()-14*86400000).toISOString(),await endOfToday(env)];
+async function recentJob(env,jobId){return !!await env.DB.prepare('SELECT 1 FROM jobs j WHERE j.id=?3 AND '+RECENT).bind(...await recentRange(env),jobId).first();}
+// The jobs offered when logging time: recent jobs up to today, plus (crew) their assigned / (office) open jobs dated
+// today or earlier. Nothing in the future.
 export async function timeJobs(env,user){
- const [a,b]=recentRange();
+ const [a,b]=await recentRange(env);
  const sel=`SELECT j.id,j.title,j.status,j.scheduled_start,c.name customer_name,p.address property_address FROM jobs j JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id`;
  const recent=(await env.DB.prepare(sel+' WHERE '+RECENT+' ORDER BY j.scheduled_start DESC LIMIT 150').bind(a,b).all()).results;
  const open=isManager(user)
-  ?(await env.DB.prepare(sel+" WHERE j.status IN ('scheduled','in_progress') ORDER BY j.scheduled_start LIMIT 100").all()).results
-  :(await env.DB.prepare(sel+" JOIN job_assignments x ON x.job_id=j.id AND x.user_id=? WHERE j.status<>'cancelled' ORDER BY j.scheduled_start DESC LIMIT 100").bind(user.id).all()).results;
+  ?(await env.DB.prepare(sel+" WHERE j.status IN ('scheduled','in_progress') AND j.scheduled_start<? ORDER BY j.scheduled_start DESC LIMIT 100").bind(b).all()).results
+  :(await env.DB.prepare(sel+" JOIN job_assignments x ON x.job_id=j.id AND x.user_id=? WHERE j.status<>'cancelled' AND j.scheduled_start<? ORDER BY j.scheduled_start DESC LIMIT 100").bind(user.id,b).all()).results;
  const seen=new Set();return [...recent,...open].filter(j=>!seen.has(j.id)&&seen.add(j.id));
 }
 // Location at clock in/out: recorded only if the employee turned it on for themselves, and only at that moment

@@ -104,3 +104,23 @@ test('workers log their own hours: pick a recent job, start/end or hours & minut
  assert.deepEqual(mine.map(j=>j.title),['Two days','Two days · visit 2 of 2']);
  assert.equal((await w.call('crew/jobs/'+future)).body.visits.length,1);
 });
+
+test('job pickers for logging work only offer jobs dated today or earlier',async()=>{
+ const c=makeClient();await c.signIn();
+ const cu=(await c.call('customers','POST',{name:'Jo'})).body.id;
+ const at=h=>new Date(Date.now()+h*3600000).toISOString();
+ const past=(await c.call('jobs','POST',{customer_id:cu,title:'Yesterday',scheduled_start:at(-24),scheduled_end:at(-22),status:'scheduled'})).body.id;
+ const future=(await c.call('jobs','POST',{customer_id:cu,title:'Next week',scheduled_start:at(24*7),scheduled_end:at(24*7+2),status:'scheduled'})).body.id;
+ await c.call('users','POST',{username:'ethan',password:'crew-password-123456',role:'member',access:'crew'});
+ const eid=(await c.env.DB.prepare("SELECT id FROM users WHERE username='ethan'").first()).id;
+ await c.call('jobs/'+future+'/crew','POST',{userIds:[eid]});
+ for(const who of [c,(()=>{const w=makeClient();Object.assign(w.env,c.env);return w;})()]){
+  if(who!==c)await who.signIn('ethan','crew-password-123456');
+  const ids=(await who.call('time/jobs')).body.map(j=>j.id);
+  assert.ok(ids.includes(past),'past job offered');assert.ok(!ids.includes(future),'future job not offered');
+ }
+ // The cost/invoice job list (newest first, up to tonight) leaves future jobs out too.
+ const tonight=new Date();tonight.setHours(24,0,0,0);
+ const list=(await c.call('jobs?limit=100&sort=newest&scheduled_start_to='+encodeURIComponent(tonight.toISOString()))).body.map(j=>j.id);
+ assert.ok(list.includes(past));assert.ok(!list.includes(future));
+});

@@ -230,7 +230,9 @@ function recordForm(table, record, prefill = {}, after) {
           return h('div', {class: 'field'}, h('label', {text: f.label}), h('div', {class: 'static-value', text: j ? label(j) : 'This job'}), c);
         }
         // Otherwise pick from the most recent jobs (the one being edited is always included).
-        const rows = await api('jobs?' + qs({limit: 100, sort: 'newest'}));
+        // Only jobs dated today or earlier (no future jobs) — costs and invoices are for work that's happened.
+        const now = new Date(), tonight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        const rows = await api('jobs?' + qs({limit: 100, sort: 'newest', scheduled_start_to: tonight.toISOString()}));
         if (v && !rows.some(r => r.id === v)) { const j = await api('jobs/' + enc(v)).catch(() => null); if (j) rows.unshift(j); }
         c = select(rows.map(r => [r.id, label(r)]), v, 'Select a job');
       }
