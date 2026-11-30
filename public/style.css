@@ -956,3 +956,5 @@ input[type=color]{width:64px;height:40px;padding:3px}
 .auth-done{background:#ecfdf3;border:1px solid #abefc6;color:#05603a;border-radius:10px;padding:14px 16px;line-height:1.5;margin-top:6px}
 .pw-alt{margin-top:18px}
 .card-attention{border-color:#fedf89;box-shadow:0 0 0 3px #fffaeb}
+/* A value fixed by where a form was opened from (e.g. the job when adding a cost from the job page). */
+.static-value{padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text);font-weight:500}

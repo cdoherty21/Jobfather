@@ -215,7 +215,20 @@ function recordForm(table, record, prefill = {}, after) {
       else if (f.type === 'site') { const a = addressParts(record ? (record.street ? record : splitAddress(record.address)) : {}, 'Site Address'); special[f.k] = {f, a}; return a.node; }
       else if (f.type === 'schedule') { schedule = scheduleInput(values); return h('div', {class: 'field'}, h('label', {text: f.label}), schedule.node, f.hint ? h('div', {class: 'hint', text: f.hint}) : null); }
       else if (f.type === 'property') { c = propertySel = h('select'); }
-      else if (f.type === 'job') c = select(await options('jobs?limit=100', r => r.title + ' · ' + (r.customer_name || '')), v, 'Select a job');
+      else if (f.type === 'job') {
+        const label = r => jobLabel(r) + (r.scheduled_start ? ' · ' + fmtDate(r.scheduled_start) : '');
+        // Opened from a job's page (Add cost, Add scrap income…): that job is already chosen, so show it instead of a list.
+        if (v && !editing && prefill[f.k]) {
+          const j = await api('jobs/' + enc(v)).catch(() => null);
+          c = select([[v, j ? label(j) : 'This job']], v); c.hidden = true;
+          controls[f.k] = {c, f};
+          return h('div', {class: 'field'}, h('label', {text: f.label}), h('div', {class: 'static-value', text: j ? label(j) : 'This job'}), c);
+        }
+        // Otherwise pick from the most recent jobs (the one being edited is always included).
+        const rows = await api('jobs?' + qs({limit: 100, sort: 'newest'}));
+        if (v && !rows.some(r => r.id === v)) { const j = await api('jobs/' + enc(v)).catch(() => null); if (j) rows.unshift(j); }
+        c = select(rows.map(r => [r.id, label(r)]), v, 'Select a job');
+      }
       else if (f.type === 'status') c = select(EDITABLE_STATUS[table].map(s => [s, STATUS[table][s][0]]), v, 'Select status');
       else if (f.type === 'category') { c = h('input', {list: 'cat-list', value: v || ''}); body.append(h('datalist', {id: 'cat-list'}, ...['Labor', 'Dump / disposal fees', 'Fuel & mileage', 'Equipment rental', 'Supplies', 'Subcontractor', 'Other'].map(x => h('option', {value: x})))); }
       else if (f.type === 'address') c = addressInput(v || '');
