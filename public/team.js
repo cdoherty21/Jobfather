@@ -110,24 +110,45 @@ PAGES.time = async (root, id, params) => {
   if (owner && members.length) root.append(h('div', {class: 'note', text: 'Labor cost uses each person’s hourly rate (Settings → Team → Edit). Only owners see rates and costs.'}));
 };
 
-function entryForm(e, members) {
-  openDrawer(e ? 'Edit time' : 'Add time', async body => {
+function entryForm(e, members, jobId = null) {
+  openDrawer(e ? 'Edit time' : jobId && !isManager() ? 'Log my hours' : 'Add time', async body => {
     const now = new Date(), s = e ? new Date(e.started_at) : new Date(now.getTime() - 3600000), en = e?.ended_at ? new Date(e.ended_at) : now;
     const date = h('input', {type: 'date', required: true, value: localDate(s), max: localDate(now)});
-    const t1 = h('input', {type: 'time', required: true, value: localTime(s)}), t2 = h('input', {type: 'time', required: true, value: localTime(en)});
-    const jobs = await clockableJobs().catch(() => []);
+    const t1 = h('input', {type: 'time', value: localTime(s)}), t2 = h('input', {type: 'time', value: localTime(en)});
+    const hh = h('input', {type: 'number', min: '0', max: '24', step: '1', inputMode: 'numeric', placeholder: '0'}), mm = h('input', {type: 'number', min: '0', max: '59', step: '1', inputMode: 'numeric', placeholder: '0'});
+    const jobs = await api('time/jobs').catch(() => []);
     if (e?.job_id && !jobs.some(j => j.id === e.job_id)) jobs.unshift({id: e.job_id, title: e.job_title});
-    const job = select(jobs.map(j => [j.id, window.JF.jobLabel(j)]), e?.job_id || null, 'General time (no job)');
+    const label = j => window.JF.jobLabel(j) + (j.scheduled_start ? ' · ' + new Date(j.scheduled_start).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) : '');
+    const job = select(jobs.map(j => [j.id, label(j)]), e?.job_id || jobId || null, 'General time (no job)');
+    if (jobId && !isManager()) job.required = true;
     const note = h('textarea', {maxLength: 500, value: e?.note || ''});
     const person = isManager() && !e ? select(members.map(m => [m.id, m.name]), me().id, 'Who') : null;
+    // Two ways to enter time (new entries): start & end, or hours & minutes.
+    const modeSE = h('input', {type: 'radio', name: 'emode', checked: true}), modeHM = h('input', {type: 'radio', name: 'emode'});
+    const se = h('div', {class: 'row2'}, field('Start', t1), field('End', t2, 'If it ends after midnight, it counts into the next day.'));
+    const hm = h('div', {class: 'row2', hidden: true}, field('Hours', hh), field('Minutes', mm));
+    modeSE.onchange = modeHM.onchange = () => { se.hidden = !modeSE.checked; hm.hidden = !modeHM.checked; };
     if (person) body.append(field('Person', person));
-    body.append(field('Date', date), h('div', {class: 'row2'}, field('Start', t1), field('End', t2, 'If it ends after midnight, it counts into the next day.')), field('Job', job), field('Note', note));
+    body.append(field('Job', job));
+    if (!e) body.append(h('div', {class: 'field'}, h('label', {text: 'How do you want to enter it?'}), h('div', {class: 'mode-pick'}, h('label', {class: 'check-inline'}, modeSE, h('span', {text: 'Start & end time'})), h('label', {class: 'check-inline'}, modeHM, h('span', {text: 'Hours & minutes'})))));
+    body.append(field('Date', date), se, hm, field('Note', note));
     if (e?.approved_at) body.append(h('div', {class: 'note warn', text: 'This entry is approved. Saving a change will need approval again.'}));
     if (e) body.append(h('div', null, btn('Delete entry', () => act(async () => { if (!confirm('Delete this time entry?')) return; await api('time/entries/' + e.id + '/delete', 'POST', {}); toast('Deleted'); window.JF.closeDrawer(); route(); }), 'sm danger')));
     return async () => {
-      const startedAt = toIso(date.value, t1.value); let endedAt = toIso(date.value, t2.value);
-      if (endedAt <= startedAt) { const d = new Date(endedAt); d.setDate(d.getDate() + 1); endedAt = d.toISOString(); }
-      const data = {startedAt, endedAt, jobId: job.value || null, note: note.value.trim() || null};
+      if (job.required && !job.value) throw new Error('Choose the job');
+      let data;
+      if (!e && modeHM.checked) {
+        const total = (Number(hh.value) || 0) * 60 + (Number(mm.value) || 0);
+        if (total < 1) throw new Error('Enter the hours and minutes');
+        const j = jobs.find(x => x.id === job.value), at = j?.scheduled_start && localDate(new Date(j.scheduled_start)) === date.value ? localTime(new Date(j.scheduled_start)) : '08:00';
+        data = {startedAt: toIso(date.value, at), minutes: total};
+      } else {
+        if (!t1.value || !t2.value) throw new Error('Enter the start and end time');
+        const startedAt = toIso(date.value, t1.value); let endedAt = toIso(date.value, t2.value);
+        if (endedAt <= startedAt) { const d = new Date(endedAt); d.setDate(d.getDate() + 1); endedAt = d.toISOString(); }
+        data = {startedAt, endedAt};
+      }
+      Object.assign(data, {jobId: job.value || null, note: note.value.trim() || null});
       if (e) await api('time/entries/' + e.id, 'PATCH', data); else await api('time/entries', 'POST', {...data, ...(person ? {userId: person.value} : {})});
       toast(e ? 'Time updated' : 'Time added'); route();
     };
@@ -178,7 +199,7 @@ function addJobTime(j, members) {
     const sync = () => { se.hidden = !modeSE.checked; hm.hidden = !modeHM.checked; };
     modeSE.onchange = modeHM.onchange = sync;
     body.append(field('Workers', who, 'Pick everyone who worked; each gets the same time.'),
-      h('div', {class: 'field'}, h('label', {text: 'How do you want to enter it?'}), h('div', {class: 'seg'}, h('label', {class: 'check-inline'}, modeSE, h('span', {text: 'Start & end time'})), h('label', {class: 'check-inline'}, modeHM, h('span', {text: 'Hours & minutes'})))),
+      h('div', {class: 'field'}, h('label', {text: 'How do you want to enter it?'}), h('div', {class: 'mode-pick'}, h('label', {class: 'check-inline'}, modeSE, h('span', {text: 'Start & end time'})), h('label', {class: 'check-inline'}, modeHM, h('span', {text: 'Hours & minutes'})))),
       field('Date', date), se, hm, field('Note', note));
     return async () => {
       const userIds = picks.filter(p => p.box.checked).map(p => p.m.id);
@@ -246,8 +267,9 @@ async function crewJobPage(root, id) {
   const j = await api('crew/jobs/' + enc(id));
   const actions = [];
   if (['scheduled', 'unscheduled'].includes(j.status)) actions.push(btn('Start job', () => act(async () => { await api('crew/jobs/' + enc(j.id) + '/status', 'POST', {status: 'in_progress'}); toast('Job started'); route(); }), 'primary'));
+  actions.push(btn('Log my hours', () => entryForm(null, [], j.id), '', 'clock'));
   if (j.status === 'in_progress') actions.push(btn('Mark complete', () => act(async () => { if (!confirm('Mark this job complete?')) return; await api('crew/jobs/' + enc(j.id) + '/status', 'POST', {status: 'completed'}); toast('Job completed — nice work'); route(); }), 'primary', 'check'));
-  root.append(crumb('#/', 'My jobs'), h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: window.JF.jobLabel(j)}), h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: jobWhen(j)}))), h('div', {class: 'actions'}, ...actions)));
+  root.append(crumb('#/', 'My jobs'), h('div', {class: 'detail-head'}, h('div', null, h('h1', {text: window.JF.jobLabel(j)}), h('div', {class: 'meta'}, badge('jobs', j.status), h('span', {text: jobWhen(j)})), j.visits?.length ? h('div', {class: 'cell-sub', text: 'Also: ' + j.visits.map(v => jobWhen({scheduled_start: v.starts_at, scheduled_end: v.ends_at, all_day: v.all_day})).join(' · ')}) : ''), h('div', {class: 'actions'}, ...actions)));
   const tel = j.customer_phone ? h('a', {class: 'btn', href: 'tel:' + j.customer_phone.replace(/[^+0-9]/g, '')}, icon('phone'), h('span', {text: 'Call ' + j.customer_name.split(' ')[0]})) : null;
   const where = j.property_address ? h('a', {class: 'btn', href: mapsLink(j.property_address), target: '_blank', rel: 'noopener'}, icon('pin'), h('span', {text: 'Directions'})) : null;
   const main = h('div', {class: 'stack'},

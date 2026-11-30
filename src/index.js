@@ -207,6 +207,7 @@ async function route(request,env,ctx){
  if(path==='/api/push/subscribe'&&method==='POST')return json(await pushSubscribe(env,user,await request.json(),origin,request.headers.get('User-Agent')));
  if(path==='/api/push/unsubscribe'&&method==='POST')return json(await pushUnsubscribe(env,user,await request.json()));
  if(path==='/api/push/test'&&method==='POST')return json(await testPush(env,user));
+ if(path==='/api/time/jobs'&&method==='GET'){const {timeJobs}=await import('./team.js');return json(await timeJobs(env,user));}
  if(path==='/api/time/entries'&&method==='GET')return json(await listEntries(env,user,url));
  if(path==='/api/time/entries'&&method==='POST')return json(await addEntry(env,user,await request.json()),201);
  if(path==='/api/time/approve'&&method==='POST')return json(await approveEntries(env,user,await request.json()));
@@ -391,6 +392,8 @@ async function route(request,env,ctx){
  if(m&&method==='GET')return json(await getInventory(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await saveInventory(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
  // Extra dates/times on a job (visit 2, 3…).
+ m=/^\/api\/jobs\/([^/]+)\/visits\/([0-9a-f-]{36})$/.exec(path);
+ if(m&&method==='POST'){const V=await import('./visits.js');return json(await V.moveVisit(env,user,decodeURIComponent(m[1]),m[2],await request.json()));}
  m=/^\/api\/jobs\/([^/]+)\/visits$/.exec(path);
  if(m){const V=await import('./visits.js');const id=decodeURIComponent(m[1]);
   if(method==='GET')return json(await V.getVisits(env,user,id));

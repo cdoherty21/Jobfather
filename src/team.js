@@ -65,8 +65,22 @@ async function checkJob(env,user,jobId){
  if(typeof jobId!=='string')throw httpError(400,'Invalid job');
  const j=await env.DB.prepare('SELECT id FROM jobs WHERE id=?').bind(jobId).first();
  if(!j)throw httpError(400,'Job not found');
- if(!isManager(user)&&!await assigned(env,jobId,user.id))throw httpError(403,'You’re not assigned to that job');
+ if(!isManager(user)&&!await assigned(env,jobId,user.id)&&!await recentJob(env,jobId))throw httpError(403,'You can log time on your assigned jobs or jobs from the last two weeks');
  return jobId;
+}
+// Jobs anyone on the team can log their hours on: dated (any visit) from 14 days ago to tomorrow, not cancelled.
+const RECENT=`j.status<>'cancelled' AND ((j.scheduled_start>=?1 AND j.scheduled_start<?2) OR EXISTS (SELECT 1 FROM job_visits v WHERE v.job_id=j.id AND v.starts_at>=?1 AND v.starts_at<?2))`;
+const recentRange=()=>[new Date(Date.now()-14*86400000).toISOString(),new Date(Date.now()+2*86400000).toISOString()];
+async function recentJob(env,jobId){return !!await env.DB.prepare('SELECT 1 FROM jobs j WHERE j.id=?3 AND '+RECENT).bind(...recentRange(),jobId).first();}
+// The jobs offered when logging time: crew → assigned open jobs + recent jobs; office/owners → open + recent jobs.
+export async function timeJobs(env,user){
+ const [a,b]=recentRange();
+ const sel=`SELECT j.id,j.title,j.status,j.scheduled_start,c.name customer_name,p.address property_address FROM jobs j JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id`;
+ const recent=(await env.DB.prepare(sel+' WHERE '+RECENT+' ORDER BY j.scheduled_start DESC LIMIT 150').bind(a,b).all()).results;
+ const open=isManager(user)
+  ?(await env.DB.prepare(sel+" WHERE j.status IN ('scheduled','in_progress') ORDER BY j.scheduled_start LIMIT 100").all()).results
+  :(await env.DB.prepare(sel+" JOIN job_assignments x ON x.job_id=j.id AND x.user_id=? WHERE j.status<>'cancelled' ORDER BY j.scheduled_start DESC LIMIT 100").bind(user.id).all()).results;
+ const seen=new Set();return [...recent,...open].filter(j=>!seen.has(j.id)&&seen.add(j.id));
 }
 // Location at clock in/out: recorded only if the employee turned it on for themselves, and only at that moment
 // (never tracked in between). The phone sends it; anything malformed is ignored.
@@ -117,7 +131,18 @@ async function overlaps(env,userId,start,end,exceptId){
 }
 export async function addEntry(env,user,body){
  const userId=isManager(user)&&typeof body?.userId==='string'?body.userId:user.id;
- const start=iso(body?.startedAt),end=iso(body?.endedAt);
+ let start=iso(body?.startedAt),end=iso(body?.endedAt);
+ if(body?.minutes!=null&&!body?.endedAt){
+  const dur=Math.round(Number(body.minutes));
+  if(!Number.isFinite(dur)||dur<1||dur>24*60)throw httpError(400,'Enter hours and minutes (up to 24 hours)');
+  if(!start)throw httpError(400,'Choose the date');
+  let s=Date.parse(start),e=s+dur*60000;
+  if(e>Date.now()){e=Date.now()-60000;s=e-dur*60000;}
+  for(let i=0;i<6;i++){const clash=await env.DB.prepare('SELECT max(coalesce(ended_at,?3)) e FROM time_entries WHERE user_id=?1 AND coalesce(ended_at,?3)>?2 AND started_at<?4').bind(isManager(user)&&typeof body?.userId==='string'?body.userId:user.id,new Date(s).toISOString(),new Date().toISOString(),new Date(e).toISOString()).first();
+   if(!clash?.e)break;s=Date.parse(clash.e)+60000;e=s+dur*60000;}
+  if(e>Date.now()+60000)throw httpError(409,'That much time doesn’t fit on that day. Enter start and end times instead.');
+  start=new Date(s).toISOString();end=new Date(e).toISOString();
+ }
  if(!start||!end)throw httpError(400,'Enter a start and end time');
  if(end<=start)throw httpError(400,'End must be after start');
  if(Date.parse(end)-Date.parse(start)>24*3600000)throw httpError(400,'An entry can’t be longer than 24 hours');
@@ -192,11 +217,16 @@ const CREW_JOB=`SELECT j.id,j.title,j.status,j.scheduled_start,j.scheduled_end,j
  FROM job_assignments a JOIN jobs j ON j.id=a.job_id JOIN customers c ON c.id=j.customer_id LEFT JOIN properties p ON p.id=j.property_id WHERE a.user_id=?`;
 export async function crewJobs(env,user){
  const since=new Date(Date.now()-2*86400000).toISOString();
- return (await env.DB.prepare(CREW_JOB+` AND j.status NOT IN ('cancelled') AND (j.status<>'completed' OR coalesce(j.scheduled_end,j.scheduled_start,'')>=?) ORDER BY coalesce(j.scheduled_start,'9999'),j.id LIMIT 100`).bind(user.id,since).all()).results;
+ const rows=(await env.DB.prepare(CREW_JOB+` AND j.status NOT IN ('cancelled') AND (j.status<>'completed' OR coalesce(j.scheduled_end,j.scheduled_start,'')>=?) ORDER BY coalesce(j.scheduled_start,'9999'),j.id LIMIT 100`).bind(user.id,since).all()).results;
+ // A job's extra dates (visit 2, 3…) are listed on their own days too.
+ const {visitRows}=await import('./visits.js');
+ const extra=await visitRows(env,rows,since,null);
+ return extra.length?[...rows,...extra].sort((a,b)=>String(a.scheduled_start||'9').localeCompare(String(b.scheduled_start||'9'))):rows;
 }
 export async function crewJob(env,user,jobId){
  const j=await env.DB.prepare(CREW_JOB+' AND j.id=?').bind(user.id,jobId).first();
  if(!j)throw httpError(404,'Job not found');
+ j.visits=(await env.DB.prepare('SELECT starts_at,ends_at,all_day FROM job_visits WHERE job_id=? ORDER BY position').bind(jobId).all()).results;
  const notes=await env.DB.prepare("SELECT description FROM requests WHERE customer_id=(SELECT customer_id FROM jobs WHERE id=?) ORDER BY created_at DESC LIMIT 1").bind(jobId).first();
  const items=(await env.DB.prepare("SELECT li.description,li.quantity FROM quote_line_items li JOIN jobs j ON j.quote_id=li.quote_id WHERE j.id=? AND (li.optional=0 OR li.selected=1) ORDER BY li.position").bind(jobId).all()).results;
  return {...j,workItems:items,clientNotes:notes?.description||null};

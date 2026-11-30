@@ -72,3 +72,35 @@ test('time on a job: pick workers, start/end or hours & minutes; the Labor cost 
  const cc=makeClient();Object.assign(cc.env,c.env);await cc.signIn('ethan','crew-password-123456');
  assert.equal((await cc.call('jobs/'+job+'/time')).status,403);
 });
+
+test('workers log their own hours: pick a recent job, start/end or hours & minutes; owner can still edit; visits in the crew list',async()=>{
+ const c=makeClient();await c.signIn();const db=c.env.DB;
+ const cu=(await c.call('customers','POST',{name:'Jo'})).body.id;
+ const day=d=>new Date(Date.now()-d*86400000).toISOString();
+ const recent=(await c.call('jobs','POST',{customer_id:cu,title:'Recent',scheduled_start:day(2),scheduled_end:day(2-0.1),status:'scheduled'})).body.id;
+ const old=(await c.call('jobs','POST',{customer_id:cu,title:'Old',scheduled_start:day(40),scheduled_end:day(40-0.1),status:'completed'})).body.id;
+ await c.call('users','POST',{username:'ethan',password:'crew-password-123456',role:'member',access:'crew'});
+ await db.prepare("UPDATE users SET hourly_rate_cents=2000 WHERE username='ethan'").run();
+ const w=makeClient();Object.assign(w.env,c.env);await w.signIn('ethan','crew-password-123456');
+ // The job picker offers recent jobs even when not assigned.
+ const picks=(await w.call('time/jobs')).body.map(j=>j.title);assert.ok(picks.includes('Recent'));assert.ok(!picks.includes('Old'));
+ // Hours & minutes: 2h30 on the recent job.
+ let r=await w.call('time/entries','POST',{jobId:recent,startedAt:day(2),minutes:150});
+ assert.equal(r.status,201,JSON.stringify(r.body));
+ let e=(await db.prepare('SELECT * FROM time_entries WHERE id=?').bind(r.body.id).first());
+ assert.equal((Date.parse(e.ended_at)-Date.parse(e.started_at))/60000,150);
+ assert.equal((await db.prepare("SELECT amount_cents a FROM expenses WHERE job_id=? AND source='labor'").bind(recent).first()).a,5000);
+ // Start & end works too; an old job they aren't on is refused.
+ assert.equal((await w.call('time/entries','POST',{jobId:recent,startedAt:day(1),endedAt:day(1-1/24)})).status,201);
+ assert.equal((await w.call('time/entries','POST',{jobId:old,startedAt:day(1.5),minutes:60})).status,403);
+ // The owner can still change the worker's hours; Labor follows.
+ assert.equal((await c.call('time/entries/'+e.id,'PATCH',{startedAt:e.started_at,endedAt:new Date(Date.parse(e.started_at)+3*3600000).toISOString()})).status,200);
+ assert.equal((await db.prepare("SELECT amount_cents a FROM expenses WHERE job_id=? AND source='labor'").bind(recent).first()).a,6000+2000);
+ // Crew list: an assigned job with an extra visit shows on both dates.
+ const future=(await c.call('jobs','POST',{customer_id:cu,title:'Two days',scheduled_start:day(-3),scheduled_end:day(-3.1),status:'scheduled'})).body.id;
+ await c.call('jobs/'+future+'/crew','POST',{userIds:[(await db.prepare("SELECT id FROM users WHERE username='ethan'").first()).id]});
+ await c.call('jobs/'+future+'/visits','POST',{visits:[{starts_at:day(-5),ends_at:day(-5.1)}]});
+ const mine=(await w.call('crew/jobs')).body.filter(j=>j.id===future);
+ assert.deepEqual(mine.map(j=>j.title),['Two days','Two days · visit 2 of 2']);
+ assert.equal((await w.call('crew/jobs/'+future)).body.visits.length,1);
+});

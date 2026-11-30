@@ -36,3 +36,27 @@ export async function saveVisits(env,user,jobId,b){
  await audit(D,user.id,'job.visits',jobId+' '+(clean.length+1)+' dates');
  return getVisits(env,user,jobId);
 }
+
+// Move one extra visit (e.g. dragged on the Schedule).
+export async function moveVisit(env,user,jobId,visitId,b){
+ if(levelOf(user)==='crew')throw httpError(403,'Not available for crew accounts');
+ const v=await env.DB.prepare('SELECT id FROM job_visits WHERE id=? AND job_id=?').bind(visitId,jobId).first();
+ if(!v)throw httpError(404,'Visit not found');
+ const s=iso(b?.starts_at),e=iso(b?.ends_at);
+ if(!s||!e||e<=s)throw httpError(400,'Choose a start and an end after it');
+ await env.DB.batch([env.DB.prepare('UPDATE job_visits SET starts_at=?,ends_at=? WHERE id=?').bind(s,e,visitId),
+  env.DB.prepare('UPDATE jobs SET gcal_sync_needed=1 WHERE id=?').bind(jobId)]);
+ await audit(env.DB,user.id,'job.visit_moved',jobId+' '+s);
+ return {id:visitId,starts_at:s,ends_at:e};
+}
+
+// Extra visits as extra rows (same job, that visit's dates, labelled), for lists of jobs by date.
+export async function visitRows(env,jobs,from,to){
+ if(!jobs.length)return [];
+ const ids=jobs.map(j=>j.id),q=ids.map(()=>'?').join(',');
+ const w=['v.job_id IN ('+q+')'],a=[...ids];
+ if(from){w.push('v.starts_at>=?');a.push(from);}if(to){w.push('v.starts_at<?');a.push(to);}
+ const vs=(await env.DB.prepare('SELECT v.*,(SELECT count(*) FROM job_visits x WHERE x.job_id=v.job_id) n FROM job_visits v WHERE '+w.join(' AND ')+' ORDER BY v.starts_at').bind(...a).all()).results;
+ const by=Object.fromEntries(jobs.map(j=>[j.id,j]));
+ return vs.map(v=>({...by[v.job_id],title:(by[v.job_id].title||'Job')+' · visit '+(v.position+2)+' of '+(v.n+1),scheduled_start:v.starts_at,scheduled_end:v.ends_at,all_day:v.all_day,visit_id:v.id,visit_no:v.position+2,visit_count:v.n+1}));
+}

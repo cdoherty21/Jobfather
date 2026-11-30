@@ -13,7 +13,7 @@ const seg = (view, link) => h('div', {class: 'seg'}, ...[['day', 'Day'], ['week'
 async function jobsBetween(from, to) {
   const out = [];
   for (let off = 0; off < 500; off += 100) {
-    const page = await api('jobs?' + qs({scheduled_start_from: from.toISOString(), scheduled_start_to: to.toISOString(), limit: 100, offset: off}));
+    const page = await api('jobs?' + qs({visits: 1, scheduled_start_from: from.toISOString(), scheduled_start_to: to.toISOString(), limit: 100, offset: off}));
     out.push(...page); if (page.length < 100) break;
   }
   return out;

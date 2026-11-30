@@ -24,8 +24,17 @@ function moved(j, key) {
   const [y, m, d] = key.split('-').map(Number), ns = new Date(y, m - 1, d, s.getHours(), s.getMinutes());
   return {scheduled_start: ns.toISOString(), scheduled_end: new Date(ns.getTime() + len).toISOString()};
 }
+// An extra visit (2, 3…) on the calendar has its own key, so dragging it moves just that visit.
+const dragKey = j => j.visit_id ? 'v:' + j.visit_id : j.id;
 async function moveJob(j, key) {
   if (j.scheduled_start && firstDay(j) === key) return;
+  if (j.visit_id) {
+    const before = {starts_at: j.scheduled_start, ends_at: j.scheduled_end}, next = moved(j, key);
+    await api('jobs/' + enc(j.id) + '/visits/' + enc(j.visit_id), 'POST', {starts_at: next.scheduled_start, ends_at: next.scheduled_end});
+    route();
+    return toast('Visit ' + j.visit_no + ' moved to ' + new Date(key + 'T12:00').toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'}), false,
+      {label: 'Undo', run: () => act(async () => { await api('jobs/' + enc(j.id) + '/visits/' + enc(j.visit_id), 'POST', before); route(); })});
+  }
   const before = j.scheduled_start ? {scheduled_start: j.scheduled_start, scheduled_end: j.scheduled_end} : null;
   let next;
   if (j.scheduled_start) { next = moved(j, key); if (j.status === 'unscheduled') next.status = 'scheduled'; }
@@ -54,7 +63,7 @@ PAGES.schedule = async (root, id, params) => {
   const [crews, conflicts] = await Promise.all([api('crews').catch(() => []), api('schedule/conflicts?' + qs({from: start.toISOString(), to: end.toISOString()})).catch(() => ({}))]);
   const crewColor = Object.fromEntries(crews.map(c => [c.id, c.color]));
   const mine = j => !who || (j.crew_ids || '').split(',').includes(who);
-  const jobs = all.filter(mine), byId = Object.fromEntries([...all, ...unscheduled].map(j => [j.id, j]));
+  const jobs = all.filter(mine), byId = Object.fromEntries([...all, ...unscheduled].map(j => [dragKey(j), j]));
   const label = start.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ' – ' + new Date(end - 86400000).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
   root.append(pageHead('Schedule', label, tabs, crewSel,
     h('a', {class: 'btn', href: link({week: ''}), text: 'Today'}), h('a', {class: 'icon-btn', href: shift(-7), 'aria-label': 'Previous week'}, icon('left')), h('a', {class: 'icon-btn', href: shift(7), 'aria-label': 'Next week'}, icon('right')),
@@ -66,7 +75,7 @@ PAGES.schedule = async (root, id, params) => {
     const dayJobs = jobs.filter(j => j.status !== 'cancelled' && covers(j, key)).sort((a, b) => (b.all_day || 0) - (a.all_day || 0) || a.scheduled_start.localeCompare(b.scheduled_start));
     const when = j => j.all_day ? 'All day' : firstDay(j) === key ? time(j.scheduled_start) : 'Cont.';
     const at9 = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9).toISOString();
-    const body = h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status + (j.all_day ? ' all-day' : '') + (conflicts[j.id] ? ' conflict' : ''), style: j.crew_id && crewColor[j.crew_id] ? '--crew:' + crewColor[j.crew_id] : null, href: '#/jobs/' + enc(j.id), draggable: firstDay(j) === key ? 'true' : 'false', 'data-id': j.id, title: conflicts[j.id] ? '⚠ ' + conflicts[j.id].map(c => c.name + ': ' + c.detail).join('; ') : 'Drag to another day to move it'},
+    const body = h('div', {class: 'day-body'}, ...dayJobs.map(j => h('a', {class: 'event s-' + j.status + (j.all_day ? ' all-day' : '') + (conflicts[j.id] ? ' conflict' : ''), style: j.crew_id && crewColor[j.crew_id] ? '--crew:' + crewColor[j.crew_id] : null, href: '#/jobs/' + enc(j.id), draggable: firstDay(j) === key ? 'true' : 'false', 'data-id': dragKey(j), title: conflicts[j.id] ? '⚠ ' + conflicts[j.id].map(c => c.name + ': ' + c.detail).join('; ') : 'Drag to another day to move it'},
       conflicts[j.id] ? h('span', {class: 'event-warn', text: '⚠ Conflict'}) : null,
       h('b', {text: when(j) + ' · ' + window.JF.jobLabel(j)}), j.crew_names ? h('span', {class: 'event-crew', text: initials(j.crew_names)}) : null, j.series_id ? h('span', {class: 'event-repeat', title: 'Recurring', text: '↻'}) : null)));
     body.addEventListener('dragover', e => { e.preventDefault(); body.classList.add('drop'); });
