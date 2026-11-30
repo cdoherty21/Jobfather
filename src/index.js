@@ -390,6 +390,11 @@ async function route(request,env,ctx){
  m=/^\/api\/inventory\/(quote|job)\/([^/]+)$/.exec(path);
  if(m&&method==='GET')return json(await getInventory(env,user,m[1],decodeURIComponent(m[2])));
  if(m&&method==='POST')return json(await saveInventory(env,user,m[1],decodeURIComponent(m[2]),await request.json()));
+ // Extra dates/times on a job (visit 2, 3…).
+ m=/^\/api\/jobs\/([^/]+)\/visits$/.exec(path);
+ if(m){const V=await import('./visits.js');const id=decodeURIComponent(m[1]);
+  if(method==='GET')return json(await V.getVisits(env,user,id));
+  if(method==='POST')return json(await V.saveVisits(env,user,id,await request.json()));}
  // Time on a job, entered job by job (workers + start/end or hours and minutes).
  m=/^\/api\/jobs\/([^/]+)\/time$/.exec(path);
  if(m){const L=await import('./laborcost.js');const id=decodeURIComponent(m[1]);

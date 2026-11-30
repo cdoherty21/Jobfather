@@ -34,6 +34,7 @@ export async function deleteJob(env,user,id){
   D.prepare('DELETE FROM expenses WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_income WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_routes WHERE job_id=?').bind(id),
+  D.prepare('DELETE FROM job_visits WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_photos WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_forms WHERE job_id=?').bind(id),
   D.prepare('DELETE FROM job_assignments WHERE job_id=?').bind(id),

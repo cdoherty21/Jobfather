@@ -127,7 +127,7 @@ const FIELDS = {
   properties: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'site', type: 'site'}],
   requests: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'description', label: 'What does the client need?', type: 'textarea', req: true, ph: 'Items, volume, access notes, preferred dates…'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   quotes: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Service location', type: 'property'}, {k: 'total_cents', label: 'Quote total', type: 'money', req: true, hint: 'Add line items on the quote to calculate this automatically.'}, {k: 'estimated_cost_cents', label: 'Estimated cost', type: 'money', hint: 'Internal only — used for margin tracking.'}, {k: 'deposit_cents', label: 'Deposit required on approval', type: 'money', hint: 'Optional. With Stripe connected, the client pays it online when they approve.'}, {k: 'message', label: 'Message to the client', type: 'textarea', ph: 'Shown at the top of the quote in their client hub.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}, {k: 'deposit_pct_bps', label: 'Or deposit as % of total', type: 'pct', hint: 'If set, the deposit follows the total (e.g. 25). Leave empty to use the amount above.'}],
-  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Service location', type: 'property'}, {k: 'instructions', label: 'Job Description', type: 'textarea', ph: 'What needs to be done: items, access, gate code, parking, who to call on arrival…', hint: 'Your crew sees this on their phone.'}, {k: 'price_cents', label: 'Price', type: 'money', when: v => !v.quote_id, hint: 'What you’ll charge, before tax. The job’s invoice uses this price. (Jobs made from a quote use the quote’s total.)'}, {k: 'schedule', label: 'When', type: 'schedule', hint: 'Leave the date empty to keep the job unscheduled.'}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
+  jobs: [{k: 'customer_id', label: 'Client', type: 'client', req: true}, {k: 'property_id', label: 'Service location', type: 'property', req: true}, {k: 'instructions', label: 'Job Description', type: 'textarea', req: true, ph: 'What needs to be done: items, access, gate code, parking, who to call on arrival…', hint: 'Your crew sees this on their phone.'}, {k: 'price_cents', label: 'Price', type: 'money', req: true, when: v => !v.quote_id, hint: 'What you’ll charge, before tax. The job’s invoice uses this price. (Jobs made from a quote use the quote’s total.)'}, {k: 'schedule', label: 'When', type: 'schedule', req: true}, {k: 'status', label: 'Status', type: 'status', req: true, editOnly: true}],
   invoices: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'total_cents', label: 'Invoice total', type: 'money', req: true}, {k: 'status', label: 'Status', type: 'status', editOnly: true}],
   job_income: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'amount_cents', label: 'Amount received', type: 'money', req: true}, {k: 'note', label: 'Note', ph: 'e.g. Copper and steel at the scrap yard, 340 lb'}],
   expenses: [{k: 'job_id', label: 'Job', type: 'job', req: true}, {k: 'category', label: 'Category', type: 'category', req: true}, {row: [{k: 'amount_cents', label: 'Amount', type: 'money', req: true}, {k: 'weight_lb', label: 'Weight (lb)', type: 'number', hint: 'For dump tickets'}]}],
@@ -182,7 +182,7 @@ function recordForm(table, record, prefill = {}, after) {
   const editing = !!record, noun = NOUN[table];
   openDrawer((editing ? 'Edit ' : 'New ') + noun, async body => {
     const controls = {}, special = {}, values = {...prefill, ...(record || {})};
-    let propertySel = null, schedule = null, newClient = null, created = null;
+    let propertySel = null, schedule = null, newClient = null, created = null, visits = null;
     const loadProperties = async customerId => {
       if (!propertySel) return;
       propertySel.disabled = customerId === NEW_CLIENT;
@@ -213,7 +213,12 @@ function recordForm(table, record, prefill = {}, after) {
       else if (f.type === 'addresses') { const a = addressPair(); special[f.k] = {f, a}; return a.node; }
       else if (f.type === 'billing') { const a = addressParts(billingParts(record), 'Billing Address'); special[f.k] = {f, a}; return a.node; }
       else if (f.type === 'site') { const a = addressParts(record ? (record.street ? record : splitAddress(record.address)) : {}, 'Site Address'); special[f.k] = {f, a}; return a.node; }
-      else if (f.type === 'schedule') { schedule = scheduleInput(values); return h('div', {class: 'field'}, h('label', {text: f.label}), schedule.node, f.hint ? h('div', {class: 'hint', text: f.hint}) : null); }
+      else if (f.type === 'schedule') {
+        schedule = scheduleInput(values, {required: !!f.req});
+        // Jobs: more dates and times (visit 2, 3…) under the first one.
+        if (table === 'jobs') visits = await visitsEditor(editing ? await api('jobs/' + enc(record.id) + '/visits').catch(() => []) : []);
+        return h('div', {class: 'field'}, h('label', {text: f.label}), schedule.node, f.hint ? h('div', {class: 'hint', text: f.hint}) : null, visits ? visits.node : null);
+      }
       else if (f.type === 'property') { c = propertySel = h('select'); }
       else if (f.type === 'job') {
         const label = r => jobLabel(r) + (r.scheduled_start ? ' · ' + fmtDate(r.scheduled_start) : '');
@@ -274,6 +279,13 @@ function recordForm(table, record, prefill = {}, after) {
         else if (f.type === 'billing') { const b = toBilling(v); if (PARTS.some(k => (b['billing_' + k] || null) !== (record?.['billing_' + k] || null))) Object.assign(out, b); }
         else if (f.type === 'site') { if (!v) throw new Error('Enter the site address'); Object.assign(out, v); }
       }
+      if (table === 'jobs') {
+        if (sched && !sched.scheduled_start && FIELDS.jobs.find(f => f.k === 'schedule').req) throw new Error('Choose the date and time');
+        if (controls.instructions && !controls.instructions.c.value.trim()) throw new Error('Enter the job description');
+        if (controls.price_cents && !controls.price_cents.c.disabled && controls.price_cents.c.value.trim() === '') throw new Error('Enter the price');
+        if (controls.property_id && !controls.property_id.c.disabled && !controls.property_id.c.value) throw new Error('Choose the service location');
+      }
+      const extra = visits ? visits.collect() : null;
       if (sched) {
         if (sched.scheduled_start) Object.assign(out, sched);
         else if (editing && record.scheduled_start) { Object.assign(out, {scheduled_start: null, scheduled_end: null}); if ((out.status || record.status) === 'scheduled') out.status = 'unscheduled'; }
@@ -290,6 +302,7 @@ function recordForm(table, record, prefill = {}, after) {
       let res, notes = false;
       if (table === 'customers' && !editing) { const r = await createClient(out); res = {id: r.id}; notes = r.notes; }
       else res = await api(table + (editing ? '/' + enc(record.id) : ''), editing ? 'PATCH' : 'POST', out);
+      if (extra && (extra.length || editing)) await api('jobs/' + enc(res.id || record.id) + '/visits', 'POST', {visits: extra});
       toast((noun[0].toUpperCase() + noun.slice(1)) + (editing ? ' updated' : ' created') + (created ? ' for new client ' + created.name : '') + (notes ? ' with a new request' : ''));
       if (after) after(res.id || record?.id); else route();
     };
@@ -363,7 +376,25 @@ function newClientFields(withNotes, onUse) {
 }
 
 // Google Calendar–style picker: start/end date and time, or all day. Returns {node, collect}.
-function scheduleInput(v) {
+// More dates on a job: each extra visit has its own start/end (or all day). Visit 1 is the job's own date above.
+async function visitsEditor(existing) {
+  const rows = [];
+  const list = h('div', {class: 'visits-list'});
+  const add = v => {
+    const sch = scheduleInput(v ? {scheduled_start: v.starts_at, scheduled_end: v.ends_at, all_day: v.all_day} : {}, {required: true});
+    const row = {sch, node: null};
+    row.node = h('div', {class: 'visit-row'}, h('div', {class: 'visit-head'}, h('strong', {class: 'visit-title'}), btn('Remove', () => { rows.splice(rows.indexOf(row), 1); row.node.remove(); number(); }, 'sm ghost danger')), sch.node);
+    rows.push(row); list.append(row.node); number();
+  };
+  const number = () => rows.forEach((r, i) => { r.node.querySelector('.visit-title').textContent = 'Visit ' + (i + 2); });
+  for (const v of existing) add(v);
+  const more = btn('Add another date & time', () => add(null), 'sm', 'plus');
+  return {
+    node: h('div', {class: 'visits-editor'}, list, more),
+    collect() { return rows.map((r, i) => { const c = r.sch.collect(); if (!c.scheduled_start) throw new Error('Visit ' + (i + 2) + ': choose a date, or remove it'); return {starts_at: c.scheduled_start, ends_at: c.scheduled_end, all_day: !!c.all_day}; }); },
+  };
+}
+function scheduleInput(v, {required = false} = {}) {
   const allDay = h('input', {type: 'checkbox'});
   const sd = h('input', {type: 'date', 'aria-label': 'Start date'}), st = h('input', {type: 'time', step: 900, 'aria-label': 'Start time'});
   const ed = h('input', {type: 'date', 'aria-label': 'End date'}), et = h('input', {type: 'time', step: 900, 'aria-label': 'End time'});
@@ -394,7 +425,7 @@ function scheduleInput(v) {
   const node = h('div', {class: 'schedule-input'},
     h('div', {class: 'sched-row'}, h('span', {class: 'sched-label', text: 'Starts'}), sd, st),
     h('div', {class: 'sched-row'}, h('span', {class: 'sched-label', text: 'Ends'}), ed, et),
-    h('div', {class: 'sched-row'}, h('label', {class: 'check-inline'}, allDay, h('span', {text: 'All day'})), clear));
+    h('div', {class: 'sched-row'}, h('label', {class: 'check-inline'}, allDay, h('span', {text: 'All day'})), required ? '' : clear));
   return {
     node,
     collect() {
@@ -768,7 +799,7 @@ PAGES[''] = async root => {
   // Look back a week so multi-day jobs that started earlier still show today.
   const [d, around, recent] = await Promise.all([
     api('dashboard'),
-    api('jobs?' + qs({scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})),
+    api('jobs?' + qs({visits: 1, scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})),
     api('requests?limit=5'),
   ]);
   const todayKey = localYmd(now), today = around.filter(j => j.status !== 'cancelled' && jobCovers(j, todayKey)).sort((a, b) => (b.all_day || 0) - (a.all_day || 0) || a.scheduled_start.localeCompare(b.scheduled_start));
@@ -1303,7 +1334,7 @@ function priceForm(j) {
   }, 'Save price');
 }
 async function jobDetail(root, id) {
-  const [j, expenses, invoices, income] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5})), api('job_income?' + qs({job_id: id, limit: 100})).catch(() => [])]);
+  const [j, expenses, invoices, income, moreVisits] = await Promise.all([api('jobs/' + enc(id)), api('expenses?' + qs({job_id: id, limit: 100})), api('invoices?' + qs({job_id: id, limit: 5})), api('job_income?' + qs({job_id: id, limit: 100})).catch(() => []), api('jobs/' + enc(id) + '/visits').catch(() => [])]);
   const actions = [btn('Edit', () => recordForm('jobs', j), '', 'edit')];
   if (j.status === 'unscheduled') actions.push(btn('Schedule', () => recordForm('jobs', j), 'primary', 'calendar'));
   if (j.status === 'scheduled') actions.push(btn('Start job', () => act(() => patch('jobs', j.id, {status: 'in_progress'}, 'Job started')), 'primary'));
@@ -1326,7 +1357,7 @@ async function jobDetail(root, id) {
     ['Labor', () => goToCard('time-card')],
     ['Other', () => costForm(j, null, 'other')]]);
   const main = h('div', {class: 'stack'},
-    card('Visit', h('div', {class: 'card-body'}, props([['When', jobWhen(j)], ['Service location', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
+    card(moreVisits.length ? 'Visits' : 'Visit', h('div', {class: 'card-body'}, props([...(moreVisits.length ? [['Visit 1', jobWhen(j)], ...moreVisits.map((v, i) => ['Visit ' + (i + 2), jobWhen({scheduled_start: v.starts_at, scheduled_end: v.ends_at, all_day: v.all_day})])] : [['When', jobWhen(j)]]), ['Service location', j.property_address || '—'], ...(j.gcal_error ? [['Google Calendar', h('span', {class: 'profit-neg', text: 'Not synced: ' + j.gcal_error})]] : j.gcal_event ? [['Google Calendar', 'On your calendar']] : [])]))),
     card('Job costs', expList, addCost),
     // Scrap/recycling money from this job: revenue, but never on the client's invoice.
     card('Scrap income', income.length ? h('div', {class: 'table-wrap'}, h('table', null, h('thead', null, h('tr', null, h('th', {text: 'Note'}), h('th', {class: 'num', text: 'Amount'}), h('th', {class: 'num', text: ''}))),
@@ -1467,7 +1498,7 @@ PAGES.schedule = async (root, id, params) => {
   const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const shift = n => '#/schedule?week=' + ymd(new Date(start.getFullYear(), start.getMonth(), start.getDate() + n));
   // Start a week early so multi-day jobs that began last week still show; a day late for all-day dates stored in UTC.
-  const [jobs, unscheduled] = await Promise.all([api('jobs?' + qs({scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 20}))]);
+  const [jobs, unscheduled] = await Promise.all([api('jobs?' + qs({visits: 1, scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 20}))]);
   const label = start.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ' – ' + new Date(end - 86400000).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
   root.append(pageHead('Schedule', label,
     h('a', {class: 'btn', href: '#/schedule', text: 'Today'}), h('a', {class: 'icon-btn', href: shift(-7), 'aria-label': 'Previous week'}, icon('left')), h('a', {class: 'icon-btn', href: shift(7), 'aria-label': 'Next week'}, icon('right')),

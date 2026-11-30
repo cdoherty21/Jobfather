@@ -50,7 +50,7 @@ PAGES.schedule = async (root, id, params) => {
   const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() - ((base.getDay() + 6) % 7));
   const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
   const shift = n => link({week: ymd(new Date(start.getFullYear(), start.getMonth(), start.getDate() + n))});
-  const [all, unscheduled] = await Promise.all([api('jobs?' + qs({scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 50})).then(r => r.filter(j => !j.scheduled_start))]);
+  const [all, unscheduled] = await Promise.all([api('jobs?' + qs({visits: 1, scheduled_start_from: new Date(start - 7 * 86400000).toISOString(), scheduled_start_to: new Date(end.getTime() + 86400000).toISOString(), limit: 100})), api('jobs?' + qs({status: 'unscheduled', limit: 50})).then(r => r.filter(j => !j.scheduled_start))]);
   const [crews, conflicts] = await Promise.all([api('crews').catch(() => []), api('schedule/conflicts?' + qs({from: start.toISOString(), to: end.toISOString()})).catch(() => ({}))]);
   const crewColor = Object.fromEntries(crews.map(c => [c.id, c.color]));
   const mine = j => !who || (j.crew_ids || '').split(',').includes(who);

@@ -120,6 +120,25 @@ export function eventBody(j,origin){
   extendedProperties:{private:{jobfatherJobId:j.id}}};
 }
 
+// A job's extra visits (2, 3…): one event each, like the job's own. remove=true takes them all off the calendar.
+async function pushVisits(env,base,origin,j,remove){
+ const vs=(await env.DB.prepare('SELECT * FROM job_visits WHERE job_id=? ORDER BY position').bind(j.id).all()).results;
+ for(const [i,v] of vs.entries()){
+  const eid=eventId(v.id);
+  if(remove){if(v.gcal_event){await gApi(env,'DELETE',base+'/'+eid).catch(e=>{if(e.status!==404&&e.status!==410)throw e;});await env.DB.prepare('UPDATE job_visits SET gcal_event=0 WHERE id=?').bind(v.id).run();}continue;}
+  const body=eventBody({...j,scheduled_start:v.starts_at,scheduled_end:v.ends_at,all_day:v.all_day},origin);
+  body.description='Visit '+(i+2)+' of '+(vs.length+1)+'\n'+body.description;body.extendedProperties={private:{jobfatherJobId:j.id,jobfatherVisitId:v.id}};
+  try{await gApi(env,'PUT',base+'/'+eid,body);}
+  catch(e){if(e.status!==404)throw e;await gApi(env,'POST',base,{...body,id:eid});}
+  if(!v.gcal_event)await env.DB.prepare('UPDATE job_visits SET gcal_event=1 WHERE id=?').bind(v.id).run();
+ }
+}
+// Removes calendar events of visits taken off a job (nothing to do when Google isn't connected).
+export async function removeVisitEvents(env,visitIds){
+ const s=await getSecret(env,KEY).catch(()=>null);
+ if(!s?.tokens)return;
+ for(const id of visitIds)await gApi(env,'DELETE','/calendars/'+encodeURIComponent(s.calendarId||'primary')+'/events/'+eventId(id)).catch(e=>{if(e.status!==404&&e.status!==410)throw e;});
+}
 // Pushes one job. Clears the dirty flag first so an edit made mid-sync re-flags it.
 async function pushJob(env,calendarId,origin,id){
  await env.DB.prepare('UPDATE jobs SET gcal_sync_needed=0 WHERE id=?').bind(id).run();
@@ -131,6 +150,7 @@ async function pushJob(env,calendarId,origin,id){
    if(!j.gcal_event)return 'skipped';
    await gApi(env,'DELETE',base+'/'+eid).catch(e=>{if(e.status!==404&&e.status!==410)throw e;});
    await env.DB.prepare('UPDATE jobs SET gcal_event=0,gcal_error=NULL WHERE id=?').bind(id).run();
+   await pushVisits(env,base,origin,j,true);
    return 'removed';
   }
   const body=eventBody(j,origin);
@@ -138,6 +158,7 @@ async function pushJob(env,calendarId,origin,id){
   try{await gApi(env,'PUT',base+'/'+eid,body);}
   catch(e){if(e.status!==404)throw e;await gApi(env,'POST',base,{...body,id:eid});}
   await env.DB.prepare('UPDATE jobs SET gcal_event=1,gcal_error=NULL WHERE id=?').bind(id).run();
+  await pushVisits(env,base,origin,j,false);
   return 'synced';
  }catch(e){
   await env.DB.prepare('UPDATE jobs SET gcal_sync_needed=1,gcal_error=? WHERE id=?').bind(String(e.message).slice(0,300),id).run();
@@ -162,6 +183,8 @@ export async function removeJobEvent(env,jobId){
  const s=await getSecret(env,KEY).catch(()=>null);
  if(!s?.tokens)return;
  await gApi(env,'DELETE','/calendars/'+encodeURIComponent(s.calendarId||'primary')+'/events/'+eventId(jobId)).catch(e=>{if(e.status!==404&&e.status!==410)throw e;});
+ const vs=(await env.DB.prepare('SELECT id FROM job_visits WHERE job_id=? AND gcal_event=1').bind(jobId).all()).results.map(v=>v.id);
+ if(vs.length)await removeVisitEvents(env,vs);
 }
 // Remember the app's address so the scheduled (cron) sync can link events back to jobs.
 export async function rememberOrigin(env,origin){const s=await getSecret(env,KEY).catch(()=>null);if(s?.tokens&&s.origin!==origin)await setSecret(env,KEY,{...s,origin});}

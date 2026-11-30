@@ -103,3 +103,24 @@ test('calendar events use the job’s site address, never the billing address',a
  await c.call('customers/'+cust,'PATCH',{billing_street:'PO Box 99'});
  assert.equal(events.get(eventId(job)).location,'88 Lake Rd, Webster, NY 14580');
 });
+
+test('Google Calendar: each extra visit on a job gets its own event; removing a visit or the job removes its event',async()=>{
+ const log=[],events=new Map();globalThis.fetch=googleMock(log,events);
+ const c=await connected();
+ const cust=(await c.call('customers','POST',{name:'Adam Paulson'})).body.id;
+ const job=(await c.call('jobs','POST',{customer_id:cust,title:'Junk Removal',scheduled_start:'2026-12-07T14:00:00.000Z',scheduled_end:'2026-12-07T17:00:00.000Z',status:'scheduled'})).body.id;
+ const vs=(await c.call('jobs/'+job+'/visits','POST',{visits:[{starts_at:'2026-12-09T18:00:00.000Z',ends_at:'2026-12-09T21:00:00.000Z'},{starts_at:'2026-12-11T00:00:00.000Z',ends_at:'2026-12-12T00:00:00.000Z',all_day:true}]})).body;
+ const {googleSync}=await import('../src/google.js');await googleSync(c.env,'https://app.test');
+ assert.ok(events.has(eventId(job)));
+ const v2=events.get(eventId(vs[0].id)),v3=events.get(eventId(vs[1].id));
+ assert.equal(v2.start.dateTime,'2026-12-09T18:00:00.000Z');assert.match(v2.description,/^Visit 2 of 3/);
+ assert.deepEqual(v3.start,{date:'2026-12-11'});
+ // Drop visit 3: its event goes.
+ await c.call('jobs/'+job+'/visits','POST',{visits:[{starts_at:'2026-12-09T18:00:00.000Z',ends_at:'2026-12-09T21:00:00.000Z'}]});
+ assert.equal(events.has(eventId(vs[1].id)),false);
+ await googleSync(c.env,'https://app.test');
+ const left=(await c.call('jobs/'+job+'/visits')).body;assert.ok(events.has(eventId(left[0].id)));
+ // Delete the job: all its events go.
+ await c.call('jobs/'+job+'/delete','POST',{});
+ assert.equal([...events.keys()].filter(k=>k===eventId(job)||k===eventId(left[0].id)).length,0);
+});

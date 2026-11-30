@@ -40,6 +40,16 @@ END`,
   "UPDATE expenses SET source='mileage' WHERE id IN (SELECT expense_id FROM job_routes WHERE expense_id IS NOT NULL)",
   "CREATE INDEX expenses_job_source ON expenses(job_id,source)",
  ],
+},{
+ name:'0038_job_visits.sql',
+ applied:"SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_visits'",
+ statements:[
+  `CREATE TABLE job_visits(id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id), starts_at TEXT NOT NULL, ends_at TEXT NOT NULL,
+ all_day INTEGER NOT NULL DEFAULT 0 CHECK(all_day IN (0,1)), position INTEGER NOT NULL DEFAULT 0, gcal_event INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, CHECK(ends_at>starts_at))`,
+  "CREATE INDEX job_visits_job ON job_visits(job_id)",
+  "CREATE INDEX job_visits_start ON job_visits(starts_at)",
+ ],
 }];
 
 const ready=new WeakMap();

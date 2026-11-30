@@ -12,7 +12,7 @@ PAGES[''] = async root => {
   const u = me();
   if (u && u.role !== 'owner' && u.access === 'crew') return legacyHome(root);
   const now = new Date(), day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()), day1 = new Date(day0.getTime() + 86400000);
-  const [d, jobs, tasks] = await Promise.all([api('insights/dashboard?' + qs({tz: TZ})), api('jobs?' + qs({scheduled_start_from: day0.toISOString(), scheduled_start_to: day1.toISOString(), limit: 50})), api('tasks').catch(() => [])]);
+  const [d, jobs, tasks] = await Promise.all([api('insights/dashboard?' + qs({tz: TZ})), api('jobs?' + qs({visits: 1, scheduled_start_from: day0.toISOString(), scheduled_start_to: day1.toISOString(), limit: 50})), api('tasks').catch(() => [])]);
   const hr = now.getHours();
   const create = (t, label, ic) => btn(label, () => recordForm(t, null, {}, id => go(({customers: 'clients'}[t] || t) + '/' + enc(id))), 'sm', ic);
   root.append(pageHead(hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening', now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}),

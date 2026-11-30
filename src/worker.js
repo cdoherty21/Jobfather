@@ -129,7 +129,9 @@ export async function dataApi(request,env,url){
  const dateCol=table==='jobs'?'scheduled_start':'created_at';
  const listEnabled=['customers','requests','quotes','jobs','invoices'].includes(table);
  let order=spec.order||'id';
- const where=[],args=[],seen=new Set();for(const [k,v] of url.searchParams){if(k==='limit'||k==='offset')continue;if(seen.has(k))return json({error:'Unsupported filter'},400);seen.add(k);
+ let withVisits=false;
+ const where=[],args=[],seen=new Set();for(const [k,v] of url.searchParams){if(k==='limit'||k==='offset')continue;
+ if(table==='jobs'&&k==='visits'){withVisits=v==='1';continue;}if(seen.has(k))return json({error:'Unsupported filter'},400);seen.add(k);
  if(listEnabled&&k==='sort'){if(!Object.hasOwn(listSorts,v))return json({error:'Unsupported sort'},400);order=listSorts[v];continue;}
  if(listEnabled&&['date_from','date_to'].includes(k)){if(!/^\d{4}-\d\d-\d\d$/.test(v)||!Number.isFinite(Date.parse(v)))return json({error:'Invalid date'},400);where.push('date('+dateCol+')'+(k==='date_from'?'>=':'<=')+'?');args.push(v);continue;}
  if(listEnabled&&price&&['min_price','max_price'].includes(k)){if(!/^\d+$/.test(v)||!Number.isSafeInteger(Number(v)))return json({error:'Invalid price'},400);where.push(price+(k==='min_price'?'>=':'<=')+'?');args.push(Number(v));continue;}
@@ -140,7 +142,19 @@ export async function dataApi(request,env,url){
  if(k==='q'&&spec.search){where.push(spec.search+" LIKE ? ESCAPE '\\'");args.push('%'+v.slice(0,100).replace(/[\\%_]/g,c=>'\\'+c)+'%');continue;}
  const range=/^(.+)_(from|to)$/.exec(k);if(range&&(spec.ranges||[]).includes(range[1])){if(!Number.isFinite(Date.parse(v))||!v.endsWith('Z'))return json({error:'Use UTC ISO date'},400);where.push(range[1]+(range[2]==='from'?'>=?':'<?'));args.push(v);continue;}
  if(!(spec.filters||[]).includes(k))return json({error:'Unsupported filter'},400);where.push(k+'=?');args.push(v);}
- const rows=await env.DB.prepare(base+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY '+order+' LIMIT ? OFFSET ?').bind(...args,Math.trunc(limit),offset).all();return json(rows.results);}
+ const rows=await env.DB.prepare(base+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY '+order+' LIMIT ? OFFSET ?').bind(...args,Math.trunc(limit),offset).all();
+ // Calendars ask for visits=1: a job's extra dates (visit 2, 3…) come back as extra rows on those dates.
+ if(withVisits&&!offset){
+  const from=url.searchParams.get('scheduled_start_from'),to=url.searchParams.get('scheduled_start_to'),st=url.searchParams.get('status');
+  const vw=['1=1'],va=[];
+  if(from){vw.push('v.starts_at>=?');va.push(from);}if(to){vw.push('v.starts_at<?');va.push(to);}if(st){vw.push('b.status=?');va.push(st);}
+  const vis=(await env.DB.prepare('SELECT b.*,v.id visit_id,v.position visit_pos,v.starts_at v_start,v.ends_at v_end,v.all_day v_all,(SELECT count(*) FROM job_visits x WHERE x.job_id=b.id) visit_count FROM job_visits v JOIN ('+base+') b ON b.id=v.job_id WHERE '+vw.join(' AND ')+' ORDER BY v.starts_at LIMIT 200').bind(...va).all()).results;
+  if(vis.length){
+   const extra=vis.map(({visit_pos,v_start,v_end,v_all,visit_count,...b})=>({...b,title:(b.title||'Job')+' · visit '+(visit_pos+2)+' of '+(visit_count+1),scheduled_start:v_start,scheduled_end:v_end,all_day:v_all,visit_no:visit_pos+2,visit_count:visit_count+1}));
+   return json([...rows.results,...extra].sort((a,b)=>String(a.scheduled_start||'9').localeCompare(String(b.scheduled_start||'9'))));
+  }
+ }
+ return json(rows.results);}
  if(request.method==='GET'&&id){const row=await env.DB.prepare(base+' WHERE id=?').bind(id).first();return row?json(row):json({error:'Not found'},404);}
  if(request.method==='POST'&&!id){const body=addressFields(table,validate(table,await request.json()));await checkLinks(env.DB,table,body);
   // The same site address twice for one client: return the existing property instead of a duplicate.
