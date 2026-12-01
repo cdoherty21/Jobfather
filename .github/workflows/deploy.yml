@@ -31,4 +31,4 @@ jobs:
             echo "::error::Configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in repository Actions secrets."
             exit 1
           fi
-          npm run deploy
+                    npm run deploy:bundled
