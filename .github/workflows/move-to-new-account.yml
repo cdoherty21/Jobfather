@@ -109,11 +109,11 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/move"
           export CLOUDFLARE_API_TOKEN="$NEW_TOKEN" CLOUDFLARE_ACCOUNT_ID="$NEW_ACCOUNT"
-          # Count 10 tables per query (one huge query can be refused), and show any error.
+          # Count 10 tables per query, one column per table (D1 refuses long UNION queries), and show any error.
           python3 -c "
           import json; c=list(json.load(open('expected.json')))
           for i in range(0, len(c), 10):
-              print(' UNION ALL '.join(f\"SELECT '{t}' AS t, count(*) AS n FROM \\\"{t}\\\"\" for t in c[i:i+10]))
+              print('SELECT ' + ', '.join(f'(SELECT count(*) FROM \"{t}\") AS \"{t}\"' for t in c[i:i+10]))
           " > queries.txt
           i=0
           while IFS= read -r SQL; do
@@ -128,7 +128,7 @@ jobs:
           got = {}
           for f in glob.glob('actual*.json'):
               for block in json.load(open(f)):
-                  got.update({r['t']: r['n'] for r in block['results']})
+                  got.update(block['results'][0])
           bad = [(t, n, got.get(t)) for t, n in exp.items() if got.get(t) != n]
           for t, n, g in bad: print(f'::error::{t}: expected {n} rows, found {g}')
           if bad: raise SystemExit(1)
