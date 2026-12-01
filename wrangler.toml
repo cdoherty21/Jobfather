@@ -10,7 +10,7 @@ run_worker_first = true
 [[d1_databases]]
 binding = "DB"
 database_name = "jobfather"
-database_id = "e3d69943-bf3f-4479-96e0-1d8f018a87cc"
+database_id = "f3f69296-1ea6-43d8-b369-c786340f1358"
 migrations_dir = "migrations"
 [triggers]
 crons = ["*/10 * * * *"]
