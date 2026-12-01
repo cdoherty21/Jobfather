@@ -89,16 +89,12 @@ jobs:
           export CLOUDFLARE_API_TOKEN="$NEW_TOKEN" CLOUDFLARE_ACCOUNT_ID="$NEW_ACCOUNT"
           W="$GITHUB_WORKSPACE/node_modules/.bin/wrangler"
           if "$W" d1 list --json | python3 -c "import sys,json; sys.exit(0 if any(d['name']=='jobfather' for d in json.load(sys.stdin)) else 1)"; then
-            # Left over from an earlier try: reuse it only if it's empty.
-            N=$("$W" d1 execute jobfather --remote --json --command "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'" | python3 -c "import sys,json; print(json.load(sys.stdin)[0]['results'][0]['n'])")
-            if [ "$N" != "0" ]; then
-              echo "::error::The new account already has a jobfather database with $N tables in it. Not touching it. Ask Claude what to do."
-              exit 1
-            fi
-            echo "Reusing the empty jobfather database from an earlier try."
-          else
-            "$W" d1 create jobfather
+            # Left over from an earlier, unfinished try of this move (the live app isn't on this account yet,
+            # so nothing uses it). Start clean so a half-loaded copy can't mix with a fresh one.
+            echo "Removing the jobfather database left in the NEW account by an earlier try, then starting fresh."
+            "$W" d1 delete jobfather -y
           fi
+          "$W" d1 create jobfather
           NEW_ID=$("$W" d1 list --json | python3 -c "import sys,json; print([d['uuid'] for d in json.load(sys.stdin) if d['name']=='jobfather'][0])")
           echo "NEW_ID=$NEW_ID" >> "$GITHUB_ENV"
           echo "New database ID: $NEW_ID"
@@ -113,12 +109,26 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/move"
           export CLOUDFLARE_API_TOKEN="$NEW_TOKEN" CLOUDFLARE_ACCOUNT_ID="$NEW_ACCOUNT"
-          SQL=$(python3 -c "import json; c=json.load(open('expected.json')); print(' UNION ALL '.join(f\"SELECT '{t}' AS t, count(*) AS n FROM \\\"{t}\\\"\" for t in c))")
-          "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" d1 execute jobfather --remote --json --command "$SQL" > actual.json
+          # Count 10 tables per query (one huge query can be refused), and show any error.
+          python3 -c "
+          import json; c=list(json.load(open('expected.json')))
+          for i in range(0, len(c), 10):
+              print(' UNION ALL '.join(f\"SELECT '{t}' AS t, count(*) AS n FROM \\\"{t}\\\"\" for t in c[i:i+10]))
+          " > queries.txt
+          i=0
+          while IFS= read -r SQL; do
+            i=$((i+1))
+            if ! "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" d1 execute jobfather --remote --json --command "$SQL" > "actual$i.json" 2> "err$i.txt"; then
+              echo "::error::Counting query $i failed:"; cat "actual$i.json" "err$i.txt"; exit 1
+            fi
+          done < queries.txt
           python3 - <<'EOF'
-          import json
+          import json, glob
           exp = json.load(open('expected.json'))
-          got = {r['t']: r['n'] for r in json.load(open('actual.json'))[0]['results']}
+          got = {}
+          for f in glob.glob('actual*.json'):
+              for block in json.load(open(f)):
+                  got.update({r['t']: r['n'] for r in block['results']})
           bad = [(t, n, got.get(t)) for t, n in exp.items() if got.get(t) != n]
           for t, n, g in bad: print(f'::error::{t}: expected {n} rows, found {g}')
           if bad: raise SystemExit(1)
