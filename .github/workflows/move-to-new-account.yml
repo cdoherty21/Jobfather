@@ -64,9 +64,15 @@ jobs:
                   if buf.strip(): stmts.append(buf.strip())
                   buf = ''
           if buf.strip(): raise SystemExit('Export ended mid-statement; not continuing.')
-          is_trigger = lambda s: s.upper().startswith('CREATE TRIGGER')
-          trig = [s for s in stmts if is_trigger(s)]
-          rest = [s for s in stmts if not is_trigger(s)]
+          # Order: settings (PRAGMA), every table, the data, indexes, then triggers last.
+          # Tables first because some tables point at tables created later in the export.
+          kind = lambda s: next((k for k, p in (('pragma', 'PRAGMA'), ('table', 'CREATE TABLE'), ('index', 'CREATE INDEX'),
+                                 ('index', 'CREATE UNIQUE INDEX'), ('trigger', 'CREATE TRIGGER'), ('view', 'CREATE VIEW'))
+                                 if s.upper().startswith(p)), 'data')
+          order = ['pragma', 'table', 'data', 'index', 'view', 'trigger']
+          stmts = sorted(stmts, key=lambda s: order.index(kind(s)))  # stable: keeps export order within each group
+          trig = [s for s in stmts if kind(s) == 'trigger']
+          rest = [s for s in stmts if kind(s) != 'trigger']
           open('import.sql', 'w', encoding='utf-8').write('\n'.join(rest + trig) + '\n')
           # Count rows per table from the copy, to compare after the import.
           db = sqlite3.connect(':memory:')
@@ -83,10 +89,16 @@ jobs:
           export CLOUDFLARE_API_TOKEN="$NEW_TOKEN" CLOUDFLARE_ACCOUNT_ID="$NEW_ACCOUNT"
           W="$GITHUB_WORKSPACE/node_modules/.bin/wrangler"
           if "$W" d1 list --json | python3 -c "import sys,json; sys.exit(0 if any(d['name']=='jobfather' for d in json.load(sys.stdin)) else 1)"; then
-            echo "::error::The new account already has a database called jobfather. Delete it in the Cloudflare dashboard (only if it's empty / a failed earlier try), then run this again."
-            exit 1
+            # Left over from an earlier try: reuse it only if it's empty.
+            N=$("$W" d1 execute jobfather --remote --json --command "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'" | python3 -c "import sys,json; print(json.load(sys.stdin)[0]['results'][0]['n'])")
+            if [ "$N" != "0" ]; then
+              echo "::error::The new account already has a jobfather database with $N tables in it. Not touching it. Ask Claude what to do."
+              exit 1
+            fi
+            echo "Reusing the empty jobfather database from an earlier try."
+          else
+            "$W" d1 create jobfather
           fi
-          "$W" d1 create jobfather
           NEW_ID=$("$W" d1 list --json | python3 -c "import sys,json; print([d['uuid'] for d in json.load(sys.stdin) if d['name']=='jobfather'][0])")
           echo "NEW_ID=$NEW_ID" >> "$GITHUB_ENV"
           echo "New database ID: $NEW_ID"
